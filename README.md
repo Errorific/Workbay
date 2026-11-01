@@ -1,3 +1,72 @@
 # Workbay
 
-A space for your agents to get messy
+A space for your agents to get messy.
+
+Workbay (command `bay`) gives each task its own workbay, or "bay" for short: an
+isolated directory that holds as many project checkouts as the task turns out
+to need. Agents work inside the bay, across all of its projects, without
+colliding with agents working on other tasks.
+
+## The Problem
+
+Tasks regularly don't belong to one obvious repository, and they often need to
+read and change several. A single agent can start in its best-guess project and
+wander into other checkouts, but once several agent sessions run at the same
+time they collide and write over each other's work.
+
+Git worktrees are the usual answer, but they don't fit:
+
+- They have to be managed per repository, and which repositories a task needs
+  is rarely known in advance.
+- A branch can only be checked out in one worktree at a time.
+- Worktrees share more than they appear to. `refs/stash` is shared, so two
+  agents stashing collide. Branch names are global, so two agents creating
+  `fix-retry` collide. Concurrent fetches can fight over ref locks. Everything
+  depends on the parent checkout staying put.
+
+## The Approach
+
+Workbay moves the isolation boundary up a level, from the repository to the
+task.
+
+- Starting a task creates a bay for it.
+- The agent starts in the bay, works out which projects it is likely to need,
+  and adds them. More projects can be added at any point, for example when a
+  service change turns out to need an infrastructure change.
+- Projects are cloned into the bay from a local store of pristine checkouts, so
+  each bay has its own refs, stash, and config, and every bay can check out
+  `main` at the same time.
+- The bay persists between sessions until the task is complete. Closing it
+  checks that no unpushed or uncommitted work would be lost, then archives it.
+
+`bay` handles the mechanics that must be correct every time. Deciding which
+projects a task needs is left to the agent.
+
+## Installation
+
+Workbay is in early development and has no release yet. It is written in Rust
+and will install as a single small binary with no runtime dependencies beyond
+`git`.
+
+## Usage
+
+The initial command set:
+
+| Command | Purpose |
+|---|---|
+| `bay new <slug>` | Create a bay and its manifest |
+| `bay add <project>` | Clone a project from the store into the current bay and run its setup |
+| `bay status [slug]` | Report anything in a bay that isn't safely pushed |
+| `bay close <slug>` | Archive a bay, refusing if `status` finds unsafe work |
+
+Every command will offer `--json` output for tools and agents.
+
+## Further Reading
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) -- how the system fits together
+- [CONTRIBUTING.md](CONTRIBUTING.md) -- how to work on Workbay
+- [docs/](docs/) -- user guides, design specifications, decisions, and research
+
+## License
+
+Workbay is released under the [MIT License](LICENSE).

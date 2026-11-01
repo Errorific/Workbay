@@ -1,0 +1,69 @@
+# Architectural Decision Records
+
+This directory contains Architectural Decision Records (ADRs) for Workbay.
+ADRs capture significant decisions along with the context and reasoning behind
+them.
+
+## Rules
+
+- **Substantively immutable after merge.** An ADR may be revised while its
+  branch is under review. Once merged into the default branch, only
+  non-substantive formatting and organizational metadata may change. Changes to
+  its recorded context, options, rationale, decision, or consequences require a
+  new ADR that supersedes it.
+- **Date-prefixed.** Name files as `YYYY-MM-DD-short-description.md`.
+- **Cross-referenced.** Related ADRs link through frontmatter. Keep
+  organizational metadata current when ADRs are related, accepted, or
+  superseded without changing the substantive record.
+
+## Format
+
+Use this template for a new ADR. Keep the tone analytical and direct, state
+trade-offs plainly, and make the decision brief and definitive. Use an H3
+subsection with explicit pros and cons for each option considered. The
+`references` field is an array of relative paths to related ADRs, research, or
+design documents.
+
+```markdown
+---
+title: Short descriptive title
+date: YYYY-MM-DD
+status: proposed | accepted | superseded
+references: []
+superseded_by: null
+---
+
+# Title
+
+## Context
+
+What is the situation that calls for a decision? What forces are at play?
+
+## Options Considered
+
+### Option
+
+- Pros
+- Cons
+
+## Decision
+
+What was decided and why.
+
+## Consequences
+
+What follows from this decision -- both positive and negative.
+```
+
+## Maintenance
+
+Add every ADR to this index in the same change that creates it. Cross-reference
+related research, design documents, and decisions. When a new ADR supersedes a
+merged ADR, update its organizational metadata without changing the substantive
+record.
+
+## Index
+
+| Date | Decision | Status |
+|---|---|---|
+| 2026-11-02 | [Implement bay in Rust](2026-11-02-implement-bay-in-rust.md) | Accepted |
