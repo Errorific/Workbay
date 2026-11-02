@@ -82,3 +82,7 @@ cargo build --release                        # Size-tuned release binary
 - The safety check guards against data loss, so every condition it reports
   needs a test showing it is detected, and a test showing the safe case passes.
 - Test output must be clean: no unexpected warnings or errors.
+- CI runs formatting, lints, and tests on Linux only, because macOS runners
+  cost about ten times as much while the repository is private. macOS is the
+  primary platform, so run the full checks locally on macOS before pushing;
+  that local run is the only macOS coverage a change gets.

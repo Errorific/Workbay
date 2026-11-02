@@ -10,12 +10,10 @@ env:
 
 jobs:
   check:
-    name: Check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: Check
+    # Linux only: macOS runners cost about 10x as much on a private repository,
+    # and macOS is covered by local runs. See CONTRIBUTING.md.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       # Installs the toolchain and components pinned in rust-toolchain.toml
