@@ -67,3 +67,4 @@ record.
 | Date | Decision | Status |
 |---|---|---|
 | 2026-11-02 | [Implement bay in Rust](2026-11-02-implement-bay-in-rust.md) | Accepted |
+| 2026-11-13 | [Store user configuration in an XDG TOML file](2026-11-13-store-user-configuration-in-xdg-toml.md) | Accepted |

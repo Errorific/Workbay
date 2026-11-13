@@ -10,4 +10,8 @@ aspects explicitly rather than leaving silent gaps.
 
 Add every design document to this index in the same change that creates it.
 
-No design documents have been added yet.
+## Index
+
+| Document | Description |
+|---|---|
+| [Configuration](configuration.md) | Where the user configuration lives, its format, and how it is loaded |

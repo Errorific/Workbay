@@ -53,8 +53,11 @@ directories themselves plus a manifest in each bay.
 
 ## Code Map
 
-Only `Cli` exists so far. The major responsibilities are:
+The major responsibilities are:
 
+- **Config** -- resolves the user configuration file, applies defaults when it
+  is absent, and seeds a starter file. See
+  [Configuration](docs/design/configuration.md).
 - **Store** -- resolves a project name to a pristine checkout and its upstream
   remote.
 - **Bay** -- a task's directory, with operations to create it, add projects to
