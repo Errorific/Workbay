@@ -1,11 +1,12 @@
 //! The user configuration: where it lives, how it is loaded, and how a starter
 //! file is seeded.
 
+use std::borrow::Cow;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,13 @@ const APP_DIRECTORY: &str = "workbay";
 /// File name of the configuration within [`APP_DIRECTORY`].
 const FILE_NAME: &str = "config.toml";
 
+/// Directory below the home directory that holds bays when `workbays_root` is
+/// not set, written in the syntax a path setting accepts.
+const DEFAULT_WORKBAYS_ROOT: &str = "~/workbays";
+
+/// Name of the setting that holds the workbays root, as written in errors.
+const WORKBAYS_ROOT_SETTING: &str = "workbays_root";
+
 /// The comment block written at the top of a seeded configuration file.
 const TEMPLATE: &str = "\
 # Workbay user configuration.
@@ -28,16 +36,48 @@ const TEMPLATE: &str = "\
 #
 # Every setting is optional. A missing file, or a missing setting within it,
 # means bay uses its default. Settings are added here as features land.
+#
+# The directory that holds bays. Defaults to ~/workbays. A leading ~ expands to
+# the home directory; relative paths are rejected.
+# workbays_root = \"~/workbays\"
 ";
 
-/// User configuration, as read from the configuration file.
+/// The user configuration with defaults applied.
 ///
-/// Unknown fields are ignored rather than rejected, so a newer configuration
-/// file does not break an older binary. Every field is optional, so an empty
-/// file loads the same as a missing one.
-#[derive(Debug, Default, Deserialize, Serialize)]
+/// A leading `~` is expanded when the home directory is available and kept as
+/// written when it is not, so reading the configuration never fails because
+/// the home directory cannot be resolved. Commands that need a directory call
+/// [`Config::absolute_workbays_root`].
+#[derive(Debug)]
+pub struct Config {
+    workbays_root: PathBuf,
+}
+
+impl Config {
+    /// The directory that holds bays, as an absolute path.
+    ///
+    /// Fails when the setting still needs the home directory to expand it, so
+    /// a command that creates directories reports the environment problem
+    /// rather than writing next to the working directory. A value that is not
+    /// absolute can only be an unexpanded `~`, because loading rejects every
+    /// other relative form.
+    pub fn absolute_workbays_root(&self) -> Result<&Path, Error> {
+        if self.workbays_root.is_absolute() {
+            Ok(&self.workbays_root)
+        } else {
+            Err(Error::NoHomeForSetting {
+                setting: WORKBAYS_ROOT_SETTING,
+            })
+        }
+    }
+}
+
+/// The configuration file's contents, before defaults are applied.
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct Config {}
+struct FileConfig {
+    workbays_root: Option<PathBuf>,
+}
 
 /// A configuration and the file it was resolved from.
 #[derive(Debug)]
@@ -57,13 +97,20 @@ impl Resolved {
         struct View<'a> {
             path: String,
             present: bool,
-            config: &'a Config,
+            config: ConfigView<'a>,
+        }
+
+        #[derive(Serialize)]
+        struct ConfigView<'a> {
+            workbays_root: Cow<'a, str>,
         }
 
         let view = View {
             path: self.path.to_string_lossy().into_owned(),
             present: self.present,
-            config: &self.config,
+            config: ConfigView {
+                workbays_root: self.config.workbays_root.to_string_lossy(),
+            },
         };
 
         Ok(serde_json::to_string_pretty(&view)?)
@@ -74,6 +121,13 @@ impl Resolved {
         let mut out = format!("config file: {}", self.path.display());
         if !self.present {
             out.push_str(" (not found, using defaults)");
+        }
+        out.push_str(&format!(
+            "\nworkbays_root: {}",
+            self.config.workbays_root.display()
+        ));
+        if !self.config.workbays_root.is_absolute() {
+            out.push_str(" (unexpanded: HOME is not set to an absolute path)");
         }
         out
     }
@@ -118,7 +172,7 @@ pub fn path() -> Result<PathBuf, Error> {
 
 /// Reads the user configuration, applying defaults when the file is absent.
 pub fn load() -> Result<Resolved, Error> {
-    load_from(path()?)
+    load_from(path()?, env::var_os("HOME"))
 }
 
 /// Writes a starter configuration file, refusing to overwrite an existing one.
@@ -139,6 +193,66 @@ fn absolute_directory(value: Option<OsString>) -> Option<PathBuf> {
         .filter(|directory| directory.is_absolute())
 }
 
+/// Applies defaults to the configuration file's contents.
+fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
+    let value = file
+        .workbays_root
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_WORKBAYS_ROOT));
+
+    Ok(Config {
+        workbays_root: setting_path(value, WORKBAYS_ROOT_SETTING, home)?,
+    })
+}
+
+/// Validates a path setting, expanding a leading `~` when the home directory
+/// is available.
+///
+/// A `~` that cannot be expanded is kept as written. Reading the configuration
+/// then still succeeds, and a command that needs the path reports the
+/// environment problem through [`Config::absolute_workbays_root`].
+fn setting_path(
+    value: PathBuf,
+    setting: &'static str,
+    home: Option<OsString>,
+) -> Result<PathBuf, Error> {
+    if value.as_os_str().is_empty() {
+        return Err(Error::SettingPathEmpty { setting });
+    }
+
+    if value.is_absolute() {
+        return Ok(value);
+    }
+
+    match value.strip_prefix("~") {
+        Ok(rest) => match absolute_directory(home) {
+            Some(home) => Ok(home.join(rest)),
+            None => Ok(value),
+        },
+        Err(_) => {
+            let unsupported = value
+                .components()
+                .next()
+                .and_then(|component| match component {
+                    Component::Normal(name) => name.to_str(),
+                    _ => None,
+                })
+                .is_some_and(|name| name.starts_with('~'));
+
+            if unsupported {
+                Err(Error::SettingPathUnsupportedTilde {
+                    setting,
+                    path: value,
+                })
+            } else {
+                Err(Error::SettingPathNotAbsolute {
+                    setting,
+                    path: value,
+                })
+            }
+        }
+    }
+}
+
 fn path_from(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, Error> {
     let base = match absolute_directory(xdg_config_home) {
         Some(directory) => directory,
@@ -151,12 +265,12 @@ fn path_from(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Resul
     Ok(base.join(APP_DIRECTORY).join(FILE_NAME))
 }
 
-fn load_from(path: PathBuf) -> Result<Resolved, Error> {
+fn load_from(path: PathBuf, home: Option<OsString>) -> Result<Resolved, Error> {
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(source) if source.kind() == io::ErrorKind::NotFound => {
             return Ok(Resolved {
-                config: Config::default(),
+                config: resolve(FileConfig::default(), home)?,
                 path,
                 present: false,
             });
@@ -164,10 +278,11 @@ fn load_from(path: PathBuf) -> Result<Resolved, Error> {
         Err(source) => return Err(Error::ReadConfig { path, source }),
     };
 
-    let config = toml::from_str(&text).map_err(|source| Error::ParseConfig {
+    let file = toml::from_str(&text).map_err(|source| Error::ParseConfig {
         path: path.clone(),
         source,
     })?;
+    let config = resolve(file, home)?;
 
     Ok(Resolved {
         config,
@@ -217,8 +332,19 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    const HOME: &str = "/home/woba";
+
     fn path_in(directory: &Path) -> PathBuf {
         directory.join(APP_DIRECTORY).join(FILE_NAME)
+    }
+
+    fn home() -> Option<OsString> {
+        Some(OsString::from(HOME))
+    }
+
+    fn write_config(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
+        fs::write(path, text).expect("writes file");
     }
 
     #[test]
@@ -289,55 +415,193 @@ mod tests {
     }
 
     #[test]
-    fn absent_file_loads_defaults() {
+    fn absent_file_uses_the_default_root() {
         let directory = TempDir::new().expect("temp dir");
         let path = path_in(directory.path());
 
-        let resolved = load_from(path.clone()).expect("loads");
+        let resolved = load_from(path.clone(), home()).expect("loads");
 
         assert!(!resolved.present);
         assert_eq!(resolved.path, path);
-    }
-
-    #[test]
-    fn empty_file_loads_defaults() {
-        let directory = TempDir::new().expect("temp dir");
-        let path = path_in(directory.path());
-        fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
-        fs::write(&path, "").expect("writes file");
-
-        let resolved = load_from(path.clone()).expect("loads");
-
-        assert!(resolved.present);
-        assert_eq!(resolved.path, path);
-        assert!(
-            resolved
-                .describe()
-                .starts_with(&format!("config file: {}", path.display())),
-            "describe names the file"
+        assert_eq!(
+            resolved.config.workbays_root,
+            PathBuf::from(HOME).join("workbays")
         );
     }
 
     #[test]
-    fn unknown_settings_are_ignored() {
+    fn default_root_is_kept_unexpanded_without_a_usable_home() {
         let directory = TempDir::new().expect("temp dir");
         let path = path_in(directory.path());
-        fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
-        fs::write(&path, "not_a_setting = \"value\"\n").expect("writes file");
 
-        let resolved = load_from(path).expect("loads");
+        for unusable in [None, Some(OsString::new()), Some(OsString::from("."))] {
+            let resolved = load_from(path.clone(), unusable).expect("loads");
+
+            assert_eq!(resolved.config.workbays_root, PathBuf::from("~/workbays"));
+            assert!(matches!(
+                resolved.config.absolute_workbays_root(),
+                Err(Error::NoHomeForSetting {
+                    setting: WORKBAYS_ROOT_SETTING
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn configured_absolute_root_ignores_an_unusable_home() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"/mnt/workbays\"\n");
+
+        let resolved = load_from(path, None).expect("loads");
+
+        assert_eq!(
+            resolved.config.absolute_workbays_root().expect("absolute"),
+            Path::new("/mnt/workbays")
+        );
+    }
+
+    #[test]
+    fn configured_root_is_used_as_is() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"/mnt/workbays\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(
+            resolved.config.workbays_root,
+            PathBuf::from("/mnt/workbays")
+        );
+    }
+
+    #[test]
+    fn tilde_in_a_configured_root_expands_against_home() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"~/bays\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(
+            resolved.config.workbays_root,
+            PathBuf::from("/home/woba/bays")
+        );
+    }
+
+    #[test]
+    fn a_bare_tilde_is_the_home_directory() {
+        let expanded =
+            setting_path(PathBuf::from("~"), WORKBAYS_ROOT_SETTING, home()).expect("expands");
+
+        assert_eq!(expanded, PathBuf::from(HOME));
+    }
+
+    #[test]
+    fn tilde_is_kept_when_home_is_unusable() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"~/bays\"\n");
+
+        let resolved = load_from(path, None).expect("loads");
+
+        assert_eq!(resolved.config.workbays_root, PathBuf::from("~/bays"));
+        assert!(matches!(
+            resolved.config.absolute_workbays_root(),
+            Err(Error::NoHomeForSetting {
+                setting: WORKBAYS_ROOT_SETTING
+            })
+        ));
+    }
+
+    #[test]
+    fn empty_root_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"\"\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathEmpty {
+                setting: WORKBAYS_ROOT_SETTING
+            }
+        ));
+    }
+
+    #[test]
+    fn tilde_user_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"~woba/bays\"\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathUnsupportedTilde {
+                setting: WORKBAYS_ROOT_SETTING,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn relative_root_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"bays\"\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathNotAbsolute {
+                setting: WORKBAYS_ROOT_SETTING,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn absent_configured_setting_falls_back_to_the_default_root() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "not_a_setting = \"value\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
 
         assert!(resolved.present);
+        assert_eq!(
+            resolved.config.workbays_root,
+            PathBuf::from(HOME).join("workbays")
+        );
+    }
+
+    #[test]
+    fn describe_names_the_resolved_root() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+
+        assert_eq!(
+            resolved.describe(),
+            format!(
+                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays",
+                path.display()
+            )
+        );
     }
 
     #[test]
     fn invalid_toml_names_the_file() {
         let directory = TempDir::new().expect("temp dir");
         let path = path_in(directory.path());
-        fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
-        fs::write(&path, "this is not toml\n").expect("writes file");
+        write_config(&path, "this is not toml\n");
 
-        let error = load_from(path.clone()).expect_err("fails");
+        let error = load_from(path.clone(), home()).expect_err("fails");
 
         match error {
             Error::ParseConfig { path: reported, .. } => assert_eq!(reported, path),
@@ -351,7 +615,7 @@ mod tests {
         let path = path_in(directory.path());
         fs::create_dir_all(&path).expect("creates a directory at the config path");
 
-        let error = load_from(path.clone()).expect_err("fails");
+        let error = load_from(path.clone(), home()).expect_err("fails");
 
         assert!(matches!(error, Error::ReadConfig { path: reported, .. } if reported == path));
     }
@@ -378,14 +642,15 @@ mod tests {
             fs::read_to_string(&path).expect("reads the seeded file"),
             TEMPLATE
         );
+        assert!(TEMPLATE.contains("workbays_root"));
 
-        let resolved = load_from(path.clone()).expect("loads");
+        let resolved = load_from(path.clone(), home()).expect("loads");
 
         assert!(resolved.present);
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{}}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\"\n  }}\n}}",
                 path.display()
             )
         );
@@ -393,11 +658,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn json_output_replaces_a_path_that_is_not_text() {
+    fn json_output_replaces_paths_that_are_not_text() {
         use std::os::unix::ffi::OsStrExt;
 
         let resolved = Resolved {
-            config: Config::default(),
+            config: Config {
+                workbays_root: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bays")),
+            },
             path: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/config.toml")),
             present: true,
         };
@@ -405,6 +672,7 @@ mod tests {
         let json = resolved.to_json().expect("renders");
 
         assert!(json.contains("/tmp/\u{fffd}/config.toml"), "{json}");
+        assert!(json.contains("/tmp/\u{fffd}/bays"), "{json}");
     }
 
     #[test]

@@ -14,4 +14,5 @@ Add every design document to this index in the same change that creates it.
 
 | Document | Description |
 |---|---|
+| [Bays](bays.md) | Where bays live, the manifest that identifies one, and how `bay new` creates it |
 | [Configuration](configuration.md) | Where the user configuration lives, its format, and how it is loaded |

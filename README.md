@@ -59,20 +59,29 @@ The initial command set:
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
 | `bay close <slug>` | Archive a bay, refusing if `status` finds unsafe work |
 
+Creating a bay:
+
+```console
+$ bay new fix-retry
+✓ Created bay fix-retry at ~/workbays/fix-retry
+```
+
 Every command will offer `--json` output for tools and agents.
 
 ### Configuration
 
 User settings live in `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
-`~/.config/workbay/config.toml` when it is unset or not an absolute path. No
-settings exist yet; they arrive with the commands that read them.
+`~/.config/workbay/config.toml` when it is unset or not an absolute path.
+`workbays_root` sets the directory that holds bays and defaults to
+`~/workbays`.
 
 | Command | Purpose |
 |---|---|
 | `bay config init` | Write a starter configuration file |
-| `bay config show` | Report the resolved configuration and the file it came from |
+| `bay config show` | Report the effective configuration and the file it came from |
 
-See [Configuration](docs/design/configuration.md) for the loading rules.
+See [Configuration](docs/design/configuration.md) for the loading and path
+rules.
 
 ## Further Reading
 

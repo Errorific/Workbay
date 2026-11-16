@@ -61,9 +61,10 @@ The major responsibilities are:
 - **Store** -- resolves a project name to a pristine checkout and its upstream
   remote.
 - **Bay** -- a task's directory, with operations to create it, add projects to
-  it, and archive it.
-- **Manifest** -- the machine-readable record of a bay's task, status, and
-  projects.
+  it, and archive it. See [Bays](docs/design/bays.md).
+- **Manifest** -- the versioned marker that identifies a bay, holding its slug
+  and dates. Anything the disk can answer is derived when it is needed rather
+  than stored.
 - **Safety check** -- inspects every repository in a bay for uncommitted files,
   stashes, unpushed branches, and detached commits, and decides whether the bay
   can be closed.

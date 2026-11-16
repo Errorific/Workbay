@@ -1,8 +1,12 @@
 //! Workbay gives each agent task its own workspace, a bay, holding as many
 //! project checkouts as the task needs.
 
+pub mod bay;
 pub mod config;
 pub mod error;
+pub mod manifest;
+
+use std::env;
 
 use clap::{Parser, Subcommand};
 
@@ -18,6 +22,14 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Create a bay and its manifest
+    New {
+        /// Name of the new bay, which becomes its directory name
+        slug: String,
+        /// Render the created bay as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Read or write the user configuration
     Config {
         #[command(subcommand)]
@@ -45,6 +57,17 @@ impl Cli {
     /// Runs the requested command.
     pub fn run(self) -> Result<(), Error> {
         match self.command {
+            Command::New { slug, json } => {
+                let slug = bay::Slug::parse(&slug)?;
+                let resolved = config::load()?;
+                let root = resolved.config.absolute_workbays_root()?;
+                let created = bay::create(root, &slug)?;
+                if json {
+                    println!("{}", created.to_json()?);
+                } else {
+                    println!("{}", created.describe(env::var_os("HOME")));
+                }
+            }
             Command::Config { command } => match command {
                 ConfigCommand::Init { json } => {
                     let seeded = config::seed()?;
