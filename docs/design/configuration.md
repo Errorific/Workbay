@@ -52,7 +52,7 @@ path that quietly means something else is worse than an error.
 configuration is loaded when `HOME` is an absolute path. When `HOME` is empty
 or relative the setting is kept as written, so reading the configuration still
 succeeds and `bay config show` reports `~/workbays` and marks it as unexpanded.
-A command that needs a directory, such as `bay new`, then fails with
+A command that needs a directory, such as `bay create`, then fails with
 `workbays_root uses ~ but HOME is not set to an absolute path` rather than
 resolving against its working directory.
 

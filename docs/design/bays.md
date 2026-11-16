@@ -2,9 +2,10 @@
 
 A bay is the directory that holds one task's work. It contains the task's
 manifest and, as the task grows, the projects it touches. This document covers
-where bays live, what the manifest holds, and how `bay new` creates one. Adding
-a project (`bay add`), checking a bay for unsafe work (`bay status`), and
-archiving it (`bay close`) are described with the commands that implement them.
+where bays live, what the manifest holds, and how `bay create` makes one.
+Adding a project (`bay add`), checking a bay for unsafe work (`bay status`),
+and archiving it (`bay close`) are described with the commands that implement
+them.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -18,9 +19,9 @@ the [user configuration](configuration.md), and it defaults to `~/workbays`.
 |---|---|
 | `workbays_root` is set and absolute | That path |
 | `workbays_root` is set with a leading `~` and `HOME` is an absolute path | That path, with `~` expanded |
-| `workbays_root` is set with a leading `~` and `HOME` is empty or relative | Kept as written; `bay new` fails until `HOME` is absolute |
+| `workbays_root` is set with a leading `~` and `HOME` is empty or relative | Kept as written; `bay create` fails until `HOME` is absolute |
 | `workbays_root` is unset and `HOME` is an absolute path | `~/workbays` |
-| `workbays_root` is unset and `HOME` is empty or relative | `~/workbays`, unexpanded; `bay new` fails until `HOME` is absolute |
+| `workbays_root` is unset and `HOME` is empty or relative | `~/workbays`, unexpanded; `bay create` fails until `HOME` is absolute |
 
 A bay is a directory directly inside the root, named after its slug, so a bay
 named `fix-retry` lives at `<root>/fix-retry`.
@@ -67,11 +68,11 @@ Tools learn about a bay by reading them, not by linking against `bay`.
 A directory under the root is a bay when it contains `workbay.json`. Nothing
 else records a bay's existence: no index, no database, and no daemon. A
 directory without a manifest is not a bay, and `bay` never adopts it or writes
-into it. `bay new` refuses an existing path of any kind for the same reason.
+into it. `bay create` refuses an existing path of any kind for the same reason.
 
-## `bay new <slug>`
+## `bay create <slug>`
 
-`bay new` creates the bay directory and its manifest:
+`bay create` creates the bay directory and its manifest:
 
 1. Validate the slug. A name that could not be a single safe directory name is
    rejected before anything is written.
@@ -100,7 +101,7 @@ case collide.
 ### Output
 
 ```console
-$ bay new fix-retry
+$ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
 

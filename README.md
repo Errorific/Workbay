@@ -54,7 +54,7 @@ The initial command set:
 
 | Command | Purpose |
 |---|---|
-| `bay new <slug>` | Create a bay and its manifest |
+| `bay create <slug>` | Create a bay and its manifest |
 | `bay add <project>` | Clone a project from the store into the current bay and run its setup |
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
 | `bay close <slug>` | Archive a bay, refusing if `status` finds unsafe work |
@@ -62,7 +62,7 @@ The initial command set:
 Creating a bay:
 
 ```console
-$ bay new fix-retry
+$ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
 

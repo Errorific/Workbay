@@ -23,7 +23,7 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Create a bay and its manifest
-    New {
+    Create {
         /// Name of the new bay, which becomes its directory name
         slug: String,
         /// Render the created bay as JSON
@@ -57,7 +57,7 @@ impl Cli {
     /// Runs the requested command.
     pub fn run(self) -> Result<(), Error> {
         match self.command {
-            Command::New { slug, json } => {
+            Command::Create { slug, json } => {
                 let slug = bay::Slug::parse(&slug)?;
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;

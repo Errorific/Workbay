@@ -316,10 +316,10 @@ fn config_show_names_the_file_it_cannot_parse() {
 }
 
 #[test]
-fn new_creates_the_bay_and_its_manifest() {
+fn create_writes_the_bay_and_its_manifest() {
     let directory = TempDir::new().expect("temp dir");
 
-    let stdout = success(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
 
@@ -348,10 +348,13 @@ fn new_creates_the_bay_and_its_manifest() {
 }
 
 #[test]
-fn new_prints_the_created_bay_as_json() {
+fn create_prints_the_created_bay_as_json() {
     let directory = TempDir::new().expect("temp dir");
 
-    let stdout = success(&run_in(directory.path(), &["new", "fix-retry", "--json"]));
+    let stdout = success(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--json"],
+    ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
 
     assert_eq!(
@@ -369,7 +372,7 @@ fn new_prints_the_created_bay_as_json() {
 }
 
 #[test]
-fn new_uses_the_configured_root() {
+fn create_uses_the_configured_root() {
     let directory = TempDir::new().expect("temp dir");
     let root = directory.path().join("custom");
     write_config(
@@ -377,18 +380,18 @@ fn new_uses_the_configured_root() {
         &format!("workbays_root = \"{}\"\n", root.display()),
     );
 
-    let stdout = success(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(stdout, "✓ Created bay fix-retry at ~/custom/fix-retry\n");
     assert!(root.join("fix-retry").join("workbay.json").is_file());
 }
 
 #[test]
-fn new_expands_a_tilde_root() {
+fn create_expands_a_tilde_root() {
     let directory = TempDir::new().expect("temp dir");
     write_config(directory.path(), "workbays_root = \"~/bays\"\n");
 
-    let stdout = success(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(stdout, "✓ Created bay fix-retry at ~/bays/fix-retry\n");
     assert!(
@@ -402,11 +405,11 @@ fn new_expands_a_tilde_root() {
 }
 
 #[test]
-fn new_rejects_a_relative_root() {
+fn create_rejects_a_relative_root() {
     let directory = TempDir::new().expect("temp dir");
     write_config(directory.path(), "workbays_root = \"bays\"\n");
 
-    let stderr = failure(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(
         stderr,
@@ -416,13 +419,13 @@ fn new_rejects_a_relative_root() {
 }
 
 #[test]
-fn new_refuses_an_existing_bay() {
+fn create_refuses_an_existing_bay() {
     let directory = TempDir::new().expect("temp dir");
     let bay = workbays_root(directory.path()).join("fix-retry");
     fs::create_dir_all(&bay).expect("creates the bay directory");
     fs::write(bay.join("notes.md"), "work in progress").expect("writes a file");
 
-    let stderr = failure(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(
         stderr,
@@ -440,10 +443,10 @@ fn new_refuses_an_existing_bay() {
 }
 
 #[test]
-fn new_rejects_an_invalid_slug() {
+fn create_rejects_an_invalid_slug() {
     let directory = TempDir::new().expect("temp dir");
 
-    let stderr = failure(&run_in(directory.path(), &["new", "Fix-Retry"]));
+    let stderr = failure(&run_in(directory.path(), &["create", "Fix-Retry"]));
 
     assert_eq!(
         stderr,
@@ -456,10 +459,13 @@ fn new_rejects_an_invalid_slug() {
 }
 
 #[test]
-fn new_fails_without_a_home_directory() {
+fn create_fails_without_a_home_directory() {
     let directory = TempDir::new().expect("temp dir");
 
-    let stderr = failure(&run_without_home(directory.path(), &["new", "fix-retry"]));
+    let stderr = failure(&run_without_home(
+        directory.path(),
+        &["create", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -473,11 +479,11 @@ fn new_fails_without_a_home_directory() {
 }
 
 #[test]
-fn new_rejects_a_tilde_user_root() {
+fn create_rejects_a_tilde_user_root() {
     let directory = TempDir::new().expect("temp dir");
     write_config(directory.path(), "workbays_root = \"~woba/bays\"\n");
 
-    let stderr = failure(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(
         stderr,
@@ -487,20 +493,20 @@ fn new_rejects_a_tilde_user_root() {
 }
 
 #[test]
-fn new_rejects_an_empty_root() {
+fn create_rejects_an_empty_root() {
     let directory = TempDir::new().expect("temp dir");
     write_config(directory.path(), "workbays_root = \"\"\n");
 
-    let stderr = failure(&run_in(directory.path(), &["new", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["create", "fix-retry"]));
 
     assert_eq!(stderr, "bay: workbays_root must not be empty\n");
 }
 
 #[test]
-fn new_rejects_a_slug_that_would_escape_the_root() {
+fn create_rejects_a_slug_that_would_escape_the_root() {
     let directory = TempDir::new().expect("temp dir");
 
-    let stderr = failure(&run_in(directory.path(), &["new", "../escape"]));
+    let stderr = failure(&run_in(directory.path(), &["create", "../escape"]));
 
     assert!(
         stderr.starts_with("bay: invalid slug \"../escape\":"),
