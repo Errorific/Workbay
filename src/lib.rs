@@ -30,6 +30,14 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Report which bay a command targets and what its manifest records
+    Status {
+        /// Bay to report, defaulting to the bay holding the working directory
+        slug: Option<String>,
+        /// Render the bay as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Read or write the user configuration
     Config {
         #[command(subcommand)]
@@ -67,6 +75,38 @@ impl Cli {
                 } else {
                     println!("{}", created.describe(env::var_os("HOME")));
                 }
+            }
+            Command::Status { slug, json } => {
+                let slug = slug.map(|slug| bay::Slug::parse(&slug)).transpose()?;
+                let resolved = config::load()?;
+                let root = resolved.config.absolute_workbays_root()?;
+                let path = match slug {
+                    Some(slug) => bay::find_named(root, &slug)?,
+                    None => {
+                        let from = env::current_dir()
+                            .map_err(|source| Error::WorkingDirectory { source })?;
+                        bay::find_containing(root, &from)?
+                    }
+                };
+                let status = bay::status(&path)?;
+
+                if json {
+                    println!("{}", status.to_json()?);
+                } else {
+                    println!("{}", status.describe(env::var_os("HOME")));
+                }
+
+                if status.manifest.version != manifest::VERSION {
+                    eprintln!(
+                        "warning: {} was written as manifest version {}; this version of bay understands version {}",
+                        path.join(manifest::FILE_NAME).display(),
+                        status.manifest.version,
+                        manifest::VERSION
+                    );
+                }
+                eprintln!(
+                    "warning: bay status does not yet check the bay's projects, so uncommitted, stashed, and unpushed work is not reported"
+                );
             }
             Command::Config { command } => match command {
                 ConfigCommand::Init { json } => {

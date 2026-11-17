@@ -48,6 +48,44 @@ impl Manifest {
     }
 }
 
+/// Reads and parses a bay's manifest.
+///
+/// A missing manifest is reported as a read failure like any other. Callers
+/// that need to tell a directory that is not a bay from a bay whose manifest
+/// cannot be read check for the file before calling this.
+///
+/// A manifest whose shape this binary can read is read whatever version it
+/// records, so a field added by a later version does not make an older bay
+/// unusable. One whose shape it cannot read is reported against its version
+/// when it names a version ahead of this binary, rather than as plain corrupt
+/// JSON, because the two need different fixes.
+pub fn read(bay: &Path) -> Result<Manifest, Error> {
+    let path = bay.join(FILE_NAME);
+    let text = fs::read_to_string(&path).map_err(|source| Error::ReadManifest {
+        path: path.clone(),
+        source,
+    })?;
+
+    serde_json::from_str(&text).map_err(|source| match version_in(&text) {
+        Some(version) if version > VERSION => Error::ManifestVersionAhead { path, version },
+        _ => Error::ParseManifest { path, source },
+    })
+}
+
+/// The version a manifest records, if its text records one at all.
+fn version_in(text: &str) -> Option<u32> {
+    /// The one field worth reading from a manifest that does not otherwise
+    /// parse.
+    #[derive(Deserialize)]
+    struct VersionOnly {
+        version: u32,
+    }
+
+    serde_json::from_str::<VersionOnly>(text)
+        .ok()
+        .map(|probe| probe.version)
+}
+
 /// Writes the manifest, replacing any existing one.
 ///
 /// The manifest is written to a temporary file in the bay and renamed into
@@ -135,6 +173,93 @@ mod tests {
         );
         assert!(read.archived_at.is_none());
         assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn a_written_manifest_reads_back_through_the_reader() {
+        let directory = TempDir::new().expect("temp dir");
+        write(directory.path(), &manifest()).expect("writes");
+
+        let parsed = read(directory.path()).expect("reads");
+
+        assert_eq!(parsed.version, VERSION);
+        assert_eq!(parsed.slug, "fix-retry");
+        assert_eq!(
+            parsed.created_at.to_string(),
+            "2026-11-16T05:12:34Z".to_owned()
+        );
+        assert!(parsed.archived_at.is_none());
+    }
+
+    #[test]
+    fn reading_names_the_manifest_that_is_missing() {
+        let directory = TempDir::new().expect("temp dir");
+
+        let error = read(directory.path()).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ReadManifest { path, .. } if path == directory.path().join(FILE_NAME))
+        );
+    }
+
+    #[test]
+    fn reading_names_the_manifest_it_cannot_parse() {
+        let directory = TempDir::new().expect("temp dir");
+        fs::write(directory.path().join(FILE_NAME), "not json").expect("writes");
+
+        let error = read(directory.path()).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ParseManifest { path, .. } if path == directory.path().join(FILE_NAME))
+        );
+    }
+
+    #[test]
+    fn a_manifest_this_binary_cannot_parse_names_its_later_version() {
+        let directory = TempDir::new().expect("temp dir");
+        fs::write(
+            directory.path().join(FILE_NAME),
+            "{\"version\": 2, \"slug\": \"fix-retry\", \"started_at\": \"2026-11-16T05:12:34Z\"}",
+        )
+        .expect("writes");
+
+        let error = read(directory.path()).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ManifestVersionAhead { version: 2, .. }),
+            "a later manifest was reported as corrupt JSON"
+        );
+    }
+
+    #[test]
+    fn a_manifest_this_binary_cannot_parse_but_that_is_not_ahead_is_corrupt() {
+        let directory = TempDir::new().expect("temp dir");
+        fs::write(
+            directory.path().join(FILE_NAME),
+            format!("{{\"version\": {VERSION}, \"slug\": \"fix-retry\"}}"),
+        )
+        .expect("writes");
+
+        let error = read(directory.path()).expect_err("fails");
+
+        assert!(matches!(error, Error::ParseManifest { .. }));
+    }
+
+    #[test]
+    fn reading_tolerates_a_field_this_binary_does_not_know() {
+        let directory = TempDir::new().expect("temp dir");
+        fs::write(
+            directory.path().join(FILE_NAME),
+            format!(
+                "{{\"version\": {VERSION}, \"slug\": \"fix-retry\", \"created_at\": \"2026-11-16T05:12:34Z\", \"notes\": []}}"
+            ),
+        )
+        .expect("writes");
+
+        let manifest = read(directory.path()).expect("reads");
+
+        assert_eq!(manifest.slug, "fix-retry");
+        assert_eq!(manifest.version, VERSION);
     }
 
     #[test]

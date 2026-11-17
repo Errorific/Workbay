@@ -1,9 +1,9 @@
-//! Bays: their names, and creating one.
+//! Bays: their names, and finding, creating, and reporting them.
 
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -46,6 +46,33 @@ impl Slug {
     }
 }
 
+/// The fields `bay create` and `bay status` report for a bay.
+///
+/// Both commands describe a bay by the same manifest fields, so they share one
+/// definition and a change reaches both outputs together.
+#[derive(Serialize)]
+struct View<'a> {
+    path: String,
+    version: u32,
+    slug: &'a str,
+    created_at: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archived_at: Option<Timestamp>,
+}
+
+/// Renders a bay's path and manifest as JSON.
+fn to_json(path: &Path, manifest: &Manifest) -> Result<String, Error> {
+    let view = View {
+        path: path.to_string_lossy().into_owned(),
+        version: manifest.version,
+        slug: &manifest.slug,
+        created_at: manifest.created_at,
+        archived_at: manifest.archived_at,
+    };
+
+    Ok(serde_json::to_string_pretty(&view)?)
+}
+
 /// A bay that was created.
 #[derive(Debug)]
 pub struct Created {
@@ -67,22 +94,43 @@ impl Created {
 
     /// Renders the created bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
-        #[derive(Serialize)]
-        struct View<'a> {
-            path: String,
-            version: u32,
-            slug: &'a str,
-            created_at: Timestamp,
+        to_json(&self.path, &self.manifest)
+    }
+}
+
+/// A bay that a command is acting on, as reported by `bay status`.
+///
+/// Only the bay's identity is known yet. The safety check will add what it
+/// finds in the bay's projects here, so a command such as `bay close` gets the
+/// bay's identity and its safety from one place.
+#[derive(Debug)]
+pub struct Status {
+    /// The bay's directory.
+    pub path: PathBuf,
+    /// The manifest read from it.
+    pub manifest: Manifest,
+}
+
+impl Status {
+    /// Renders the bay for a person, abbreviating a path below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        let mut out = format!(
+            "✓ Bay {} at {}, created {}",
+            self.manifest.slug,
+            abbreviate_home(&self.path, home),
+            self.manifest.created_at
+        );
+
+        if let Some(archived_at) = self.manifest.archived_at {
+            out.push_str(&format!(", archived {archived_at}"));
         }
 
-        let view = View {
-            path: self.path.to_string_lossy().into_owned(),
-            version: self.manifest.version,
-            slug: &self.manifest.slug,
-            created_at: self.manifest.created_at,
-        };
+        out
+    }
 
-        Ok(serde_json::to_string_pretty(&view)?)
+    /// Renders the bay as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        to_json(&self.path, &self.manifest)
     }
 }
 
@@ -130,6 +178,118 @@ fn create_with(
     Ok(Created { path, manifest })
 }
 
+/// Finds the bay that `slug` names in `root`.
+pub fn find_named(root: &Path, slug: &Slug) -> Result<PathBuf, Error> {
+    let not_a_root = || Error::WorkbaysRootNotDirectory {
+        path: root.join(slug.as_str()),
+        root: root.to_path_buf(),
+    };
+
+    match fs::metadata(root) {
+        Ok(metadata) if metadata.is_dir() => require_bay(root.join(slug.as_str())),
+        Ok(_) => Err(not_a_root()),
+        // A root that cannot be reached because a path above it is a file is
+        // as absent as one that is not there at all, and the fix is the same.
+        Err(source)
+            if matches!(
+                source.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Err(not_a_root())
+        }
+        Err(source) => Err(Error::ReadBay {
+            path: root.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Finds the bay that contains `from`, a directory below `root`.
+///
+/// The bay is the topmost directory below the root on the way to `from`, so a
+/// working directory inside a project inside a bay still names the bay. Only a
+/// directory directly below the root can be a bay: the root itself holds no
+/// bay, and nothing outside the root does either.
+pub fn find_containing(root: &Path, from: &Path) -> Result<PathBuf, Error> {
+    // The working directory arrives from the operating system with symlinks
+    // already resolved, while the root is the configured path as written.
+    // Resolving both finds a bay below a root that is itself a symbolic link.
+    // Falling back to the path as written covers a root that does not exist,
+    // where nothing below it can be a bay either way.
+    let resolved_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let resolved_from = from.canonicalize().unwrap_or_else(|_| from.to_path_buf());
+
+    let name = resolved_from
+        .strip_prefix(&resolved_root)
+        .ok()
+        .and_then(|rest| rest.components().next())
+        .and_then(|component| match component {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        });
+
+    let Some(name) = name else {
+        return Err(Error::NotInsideBay {
+            from: from.to_path_buf(),
+            root: root.to_path_buf(),
+        });
+    };
+
+    // Joining the name onto the configured root rather than the resolved one
+    // reports the bay at the path the user configured.
+    require_bay(root.join(name))
+}
+
+/// Reports a bay's identity from its manifest.
+///
+/// The bay's directory is confirmed to hold a manifest first, so a command
+/// pointed at the wrong path reports a missing bay rather than an unreadable
+/// manifest. Nothing inside the bay's projects is inspected yet; the safety
+/// check's findings will be added here.
+pub fn status(bay: &Path) -> Result<Status, Error> {
+    let path = require_bay(bay.to_path_buf())?;
+
+    Ok(Status {
+        manifest: manifest::read(&path)?,
+        path,
+    })
+}
+
+/// Confirms that a directory is a bay and returns its path.
+///
+/// A bay is a real directory in the root holding a manifest that is a real
+/// file. Symbolic links are refused rather than followed: a bay is archived by
+/// renaming it, so archiving a link would move the link and leave the bay's
+/// contents where they are.
+fn require_bay(path: PathBuf) -> Result<PathBuf, Error> {
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::BayIsSymbolicLink { path });
+        }
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(Error::BayNotFound { path }),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            return Err(Error::BayNotFound { path });
+        }
+        Err(source) => return Err(Error::ReadBay { path, source }),
+    }
+
+    let manifest = path.join(manifest::FILE_NAME);
+    match fs::symlink_metadata(&manifest) {
+        Ok(metadata) if metadata.is_file() => Ok(path),
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(Error::ManifestIsSymbolicLink { path: manifest })
+        }
+        Ok(_) => Err(Error::ManifestNotAFile { path: manifest }),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Err(Error::NotABay { path }),
+        Err(source) => Err(Error::ReadManifest {
+            path: manifest,
+            source,
+        }),
+    }
+}
+
 /// A lowercase ASCII letter or a digit, the only characters a slug may
 /// start or end with.
 fn is_letter_or_digit(character: char) -> bool {
@@ -162,6 +322,19 @@ mod tests {
 
     fn slug(value: &str) -> Slug {
         Slug::parse(value).expect("valid slug")
+    }
+
+    fn manifest_for(name: &str) -> Manifest {
+        Manifest::new(
+            name.to_owned(),
+            "2026-11-16T05:12:34Z".parse().expect("timestamp"),
+        )
+    }
+
+    /// Creates a directory holding a manifest that names `name`.
+    fn write_bay(path: &Path, name: &str) {
+        fs::create_dir_all(path).expect("creates the bay directory");
+        manifest::write(path, &manifest_for(name)).expect("writes the manifest");
     }
 
     #[test]
@@ -322,6 +495,405 @@ mod tests {
         assert_eq!(value["version"], serde_json::json!(manifest::VERSION));
         assert_eq!(value["slug"], serde_json::json!("fix-retry"));
         assert!(value["created_at"].is_string());
+    }
+
+    #[test]
+    fn finds_a_bay_by_slug() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        write_bay(&bay, "fix-retry");
+
+        assert_eq!(
+            find_named(directory.path(), &slug("fix-retry")).expect("finds"),
+            bay
+        );
+    }
+
+    #[test]
+    fn find_named_reports_a_bay_that_is_not_there() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+
+        let error = find_named(&root, &slug("fix-retry")).expect_err("fails");
+
+        assert!(matches!(error, Error::BayNotFound { path } if path == root.join("fix-retry")));
+    }
+
+    #[test]
+    fn find_named_names_the_root_when_it_is_missing() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        let error = find_named(&root, &slug("fix-retry")).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::WorkbaysRootNotDirectory { path, root: reported }
+                if path == root.join("fix-retry") && reported == root),
+            "a missing root was reported as a missing bay"
+        );
+    }
+
+    #[test]
+    fn find_named_reports_a_root_that_is_not_a_directory() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::write(&root, "not a directory").expect("writes a file");
+
+        let error = find_named(&root, &slug("fix-retry")).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::WorkbaysRootNotDirectory { root: reported, .. } if reported == root)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_named_reports_a_root_below_a_file() {
+        let directory = TempDir::new().expect("temp dir");
+        let blocker = directory.path().join("blocker");
+        fs::write(&blocker, "not a directory").expect("writes a file");
+        let root = blocker.join("workbays");
+
+        let error = find_named(&root, &slug("fix-retry")).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::WorkbaysRootNotDirectory { root: reported, .. } if reported == root)
+        );
+    }
+
+    #[test]
+    fn find_named_reports_a_directory_without_a_manifest() {
+        let directory = TempDir::new().expect("temp dir");
+        let unknown = directory.path().join("notes");
+        fs::create_dir_all(&unknown).expect("creates the directory");
+
+        let error = find_named(directory.path(), &slug("notes")).expect_err("fails");
+
+        assert!(matches!(error, Error::NotABay { path } if path == unknown));
+    }
+
+    #[test]
+    fn require_bay_reports_a_manifest_that_is_not_a_file() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        fs::create_dir_all(bay.join(manifest::FILE_NAME))
+            .expect("creates a directory as a manifest");
+
+        let error = status(&bay).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ManifestNotAFile { path } if path == bay.join(manifest::FILE_NAME))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_reports_a_bay_it_cannot_inspect() {
+        let directory = TempDir::new().expect("temp dir");
+        let blocker = directory.path().join("blocker");
+        fs::write(&blocker, "not a directory").expect("writes a file");
+        let bay = blocker.join("fix-retry");
+
+        let error = status(&bay).expect_err("fails");
+
+        assert!(matches!(error, Error::ReadBay { path, .. } if path == bay));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn require_bay_reports_a_symbolic_link_manifest() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        fs::create_dir_all(&bay).expect("creates the bay directory");
+        let elsewhere = directory.path().join("manifest.json");
+        fs::write(&elsewhere, "{}").expect("writes a file");
+        symlink(&elsewhere, bay.join(manifest::FILE_NAME)).expect("links the manifest");
+
+        let error = status(&bay).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ManifestIsSymbolicLink { path } if path == bay.join(manifest::FILE_NAME))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_in_the_root_is_not_a_bay() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let real = directory.path().join("real").join("fix-retry");
+        write_bay(&real, "fix-retry");
+        fs::create_dir_all(&root).expect("creates the root");
+        let link = root.join("fix-retry");
+        symlink(&real, &link).expect("links the bay");
+
+        let named = find_named(&root, &slug("fix-retry")).expect_err("fails");
+        let containing = find_containing(&root, &real).expect_err("fails");
+
+        assert!(matches!(named, Error::BayIsSymbolicLink { path } if path == link));
+        assert!(
+            matches!(containing, Error::NotInsideBay { .. }),
+            "the bay's real directory is outside the root"
+        );
+    }
+
+    #[test]
+    fn finds_the_bay_when_the_working_directory_is_the_bay_itself() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        write_bay(&bay, "fix-retry");
+
+        assert_eq!(find_containing(directory.path(), &bay).expect("finds"), bay);
+    }
+
+    #[test]
+    fn finds_the_bay_that_contains_a_directory_in_one_of_its_projects() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let nested = bay.join("project-x").join("src");
+        fs::create_dir_all(&nested).expect("creates the nested directory");
+
+        assert_eq!(
+            find_containing(directory.path(), &nested).expect("finds"),
+            bay
+        );
+    }
+
+    #[test]
+    fn find_containing_reports_the_root_as_holding_no_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+
+        let error = find_containing(&root, &root).expect_err("fails");
+
+        assert!(matches!(error, Error::NotInsideBay { root: reported, .. } if reported == root));
+    }
+
+    #[test]
+    fn find_containing_reports_a_directory_outside_the_root() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+
+        let error = find_containing(&root, directory.path()).expect_err("fails");
+
+        assert!(matches!(error, Error::NotInsideBay { .. }));
+    }
+
+    #[test]
+    fn find_containing_does_not_treat_a_sibling_of_the_root_as_below_it() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+        let sibling = directory.path().join("workbays-old").join("fix-retry");
+        write_bay(&sibling, "fix-retry");
+
+        let error = find_containing(&root, &sibling).expect_err("fails");
+
+        assert!(matches!(error, Error::NotInsideBay { .. }));
+    }
+
+    #[test]
+    fn find_containing_reports_a_top_directory_that_is_not_a_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let unknown = directory.path().join("notes");
+        let nested = unknown.join("scratch");
+        fs::create_dir_all(&nested).expect("creates the directories");
+
+        let error = find_containing(directory.path(), &nested).expect_err("fails");
+
+        assert!(matches!(error, Error::NotABay { path } if path == unknown));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_containing_reports_a_bay_below_a_root_reached_through_a_symbolic_link() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let real = directory.path().join("real");
+        let bay = real.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let nested = bay.join("notes");
+        fs::create_dir_all(&nested).expect("creates the nested directory");
+        let link = directory.path().join("workbays");
+        symlink(&real, &link).expect("links the root");
+
+        assert_eq!(
+            find_containing(&link, &nested).expect("finds"),
+            link.join("fix-retry")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_named_finds_a_bay_below_a_root_reached_through_a_symbolic_link() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let real = directory.path().join("real");
+        let bay = real.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let link = directory.path().join("workbays");
+        symlink(&real, &link).expect("links the root");
+
+        assert_eq!(
+            find_named(&link, &slug("fix-retry")).expect("finds"),
+            link.join("fix-retry")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_the_root_names_the_bay_it_points_at() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("real-bay");
+        write_bay(&bay, "real-bay");
+        let alias = root.join("alias");
+        symlink(&bay, &alias).expect("links the bay");
+
+        assert_eq!(find_containing(&root, &alias).expect("finds"), bay);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_working_directory_reached_through_a_symbolic_link_is_outside_the_bay() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let elsewhere = directory.path().join("elsewhere").join("project-x");
+        fs::create_dir_all(&elsewhere).expect("creates the directory");
+        symlink(&elsewhere, bay.join("project-x")).expect("links the project");
+
+        // The operating system reports the resolved working directory, so the
+        // bay cannot be recovered from a project that links out of it.
+        let from = elsewhere.canonicalize().expect("resolves");
+        let error = find_containing(&root, &from).expect_err("fails");
+
+        assert!(matches!(error, Error::NotInsideBay { .. }));
+    }
+
+    #[test]
+    fn status_reports_the_manifest_of_the_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        write_bay(&bay, "fix-retry");
+
+        let status = status(&bay).expect("reports");
+
+        assert_eq!(status.path, bay);
+        assert_eq!(status.manifest.version, manifest::VERSION);
+        assert_eq!(status.manifest.slug, "fix-retry");
+        assert_eq!(
+            status.manifest.created_at.to_string(),
+            "2026-11-16T05:12:34Z"
+        );
+        assert!(status.manifest.archived_at.is_none());
+    }
+
+    #[test]
+    fn status_reports_a_missing_bay_before_reading_a_manifest() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+
+        let error = status(&bay).expect_err("fails");
+
+        assert!(matches!(error, Error::BayNotFound { path } if path == bay));
+    }
+
+    #[test]
+    fn status_names_the_manifest_it_cannot_parse() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        fs::create_dir_all(&bay).expect("creates the bay directory");
+        fs::write(bay.join(manifest::FILE_NAME), "not json").expect("writes the manifest");
+
+        let error = status(&bay).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ParseManifest { path, .. } if path == bay.join(manifest::FILE_NAME))
+        );
+    }
+
+    #[test]
+    fn describes_the_bay_with_an_abbreviated_path() {
+        let status = Status {
+            path: PathBuf::from("/home/woba/workbays/fix-retry"),
+            manifest: manifest_for("fix-retry"),
+        };
+
+        assert_eq!(
+            status.describe(Some(OsString::from("/home/woba"))),
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created 2026-11-16T05:12:34Z"
+        );
+    }
+
+    #[test]
+    fn describes_an_archived_bay_with_its_archive_date() {
+        let mut manifest = manifest_for("fix-retry");
+        manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
+        let status = Status {
+            path: PathBuf::from("/mnt/workbays/fix-retry"),
+            manifest,
+        };
+
+        assert_eq!(
+            status.describe(None),
+            "✓ Bay fix-retry at /mnt/workbays/fix-retry, created 2026-11-16T05:12:34Z, archived 2026-11-20T01:02:03Z"
+        );
+    }
+
+    #[test]
+    fn json_names_the_bay_and_the_manifest_it_was_read_from() {
+        let status = Status {
+            path: PathBuf::from("/home/woba/workbays/fix-retry"),
+            manifest: manifest_for("fix-retry"),
+        };
+
+        let value: serde_json::Value =
+            serde_json::from_str(&status.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "path": "/home/woba/workbays/fix-retry",
+                "version": manifest::VERSION,
+                "slug": "fix-retry",
+                "created_at": "2026-11-16T05:12:34Z",
+            })
+        );
+    }
+
+    #[test]
+    fn json_records_the_archive_date_of_an_archived_bay() {
+        let mut manifest = manifest_for("fix-retry");
+        manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
+        let status = Status {
+            path: PathBuf::from("/mnt/workbays/fix-retry"),
+            manifest,
+        };
+
+        let value: serde_json::Value =
+            serde_json::from_str(&status.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value["archived_at"],
+            serde_json::json!("2026-11-20T01:02:03Z")
+        );
+        assert_eq!(value.as_object().expect("an object").len(), 5);
     }
 
     #[test]

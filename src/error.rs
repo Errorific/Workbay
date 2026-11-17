@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::bay::MAX_SLUG_LENGTH;
+use crate::manifest::{FILE_NAME, VERSION};
 
 /// A failure that `bay` reports to the user.
 #[derive(Debug, thiserror::Error)]
@@ -98,6 +99,93 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+
+    /// The bay's manifest could not be read.
+    #[error("reading manifest {}: {source}", path.display())]
+    ReadManifest {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A path a command must inspect cannot be inspected.
+    #[error("reading {}: {source}", path.display())]
+    ReadBay {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A symbolic link stands where a bay belongs.
+    #[error(
+        "no bay at {}: it is a symbolic link, and a bay is a real directory",
+        path.display()
+    )]
+    BayIsSymbolicLink { path: PathBuf },
+
+    /// The manifest was read but is not valid JSON.
+    #[error("parsing manifest {}: {source}", path.display())]
+    ParseManifest {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    /// The manifest records a version from a later bay than this one.
+    #[error(
+        "manifest {} is version {}, and this version of bay reads up to version {}",
+        path.display(),
+        version,
+        VERSION
+    )]
+    ManifestVersionAhead { path: PathBuf, version: u32 },
+
+    /// The manifest is there but cannot be read as a manifest.
+    #[error("reading manifest {}: not a regular file", path.display())]
+    ManifestNotAFile { path: PathBuf },
+
+    /// A symbolic link stands where a manifest belongs.
+    #[error(
+        "reading manifest {}: it is a symbolic link, and a manifest is a real file",
+        path.display()
+    )]
+    ManifestIsSymbolicLink { path: PathBuf },
+
+    /// No bay exists at the path a command was pointed at.
+    #[error("no bay at {}", path.display())]
+    BayNotFound { path: PathBuf },
+
+    /// A directory is there, but nothing in it marks it as a bay.
+    #[error(
+        "no bay at {}: the directory has no {} manifest",
+        path.display(),
+        FILE_NAME
+    )]
+    NotABay { path: PathBuf },
+
+    /// The directory that holds bays is not there, so no bay can be named.
+    #[error(
+        "no bay at {}: workbays root {} is not a directory",
+        path.display(),
+        root.display()
+    )]
+    WorkbaysRootNotDirectory { path: PathBuf, root: PathBuf },
+
+    /// The working directory could not be read, so there is no bay to act on.
+    #[error("reading the working directory: {source}")]
+    WorkingDirectory {
+        #[source]
+        source: io::Error,
+    },
+
+    /// The working directory is not below the workbays root, so no bay holds
+    /// it.
+    #[error(
+        "no bay contains {}: bays live directly in {}",
+        from.display(),
+        root.display()
+    )]
+    NotInsideBay { from: PathBuf, root: PathBuf },
 
     /// A value could not be rendered as JSON.
     #[error("rendering JSON: {0}")]

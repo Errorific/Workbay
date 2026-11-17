@@ -59,6 +59,10 @@ The initial command set:
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
 | `bay close <slug>` | Archive a bay, refusing if `status` finds unsafe work |
 
+The command set is landing one command at a time. `bay status` currently reports
+the bay it targets and its manifest; scanning the bay's projects for work that
+is not safely pushed has not been implemented yet.
+
 Creating a bay:
 
 ```console
