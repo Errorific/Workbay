@@ -32,7 +32,6 @@ Every bay has a `workbay.json` manifest in its root:
 ```json
 {
   "version": 1,
-  "slug": "fix-retry",
   "created_at": "2026-11-16T05:12:34Z"
 }
 ```
@@ -40,15 +39,19 @@ Every bay has a `workbay.json` manifest in its root:
 | Field | Type | Meaning |
 |---|---|---|
 | `version` | integer | Version of the manifest format, currently `1` |
-| `slug` | string | The task's name. It need not match the directory name once archived |
 | `created_at` | string | When the bay was created, as RFC 3339 in UTC to the second |
 | `archived_at` | string, optional | When the bay was archived. Absent while the bay is live, except after a failed move or a restore, until the bay is closed again |
 
-Only facts that cannot be derived from the disk are stored. The projects a bay
-holds, the files that are not in any project, uncommitted changes, stashes, and
-branches with commits on no remote are all read from the bay when they are
-needed. A stored copy would be a second answer to a question the disk already
-answers, and the copy is the one that goes stale.
+The bay's name is the name of its directory. Nothing stores it, so a rename is
+a rename: every command reports and archives the bay under the name the
+directory has. See
+[Name bays by their directory](../decisions/2026-11-18-name-bays-by-their-directory.md).
+
+Only facts that cannot be derived from the disk are stored. The bay's name,
+the projects a bay holds, the files that are not in any project, uncommitted
+changes, stashes, and branches with commits on no remote are all read from the
+bay when they are needed. A stored copy would be a second answer to a question
+the disk already answers, and the copy is the one that goes stale.
 
 The manifest is written atomically: a temporary file in the bay, synced, then
 renamed over `workbay.json`, then the directory itself is synced. An
@@ -100,7 +103,9 @@ directory, and a working directory outside the root each report a distinct
 error rather than being treated as an empty bay. Reading a bay never creates
 the root; only `bay create` does that. A slug given to a command is validated
 exactly as `bay create` validates one, which also stops a value such as
-`../elsewhere` from naming a directory outside the root.
+`../elsewhere` from naming a directory outside the root. A bay renamed by hand
+to a name outside that grammar therefore cannot be named on the command line;
+it is reached by the working directory instead.
 
 An archived bay is not the bay a command targets, wherever the archive turns out
 to live, so a command run inside one reports an error rather than acting on it.
@@ -130,11 +135,16 @@ touch it; remove it by hand before reusing the name.
 A slug is lowercase ASCII letters, digits, and hyphens. It must start and end
 with a letter or digit, and it is at most 64 characters.
 
-Names are rejected rather than normalised, so the slug in the manifest is
-always what was typed. Lowercase is required because a slug becomes a directory
+Names are rejected rather than normalised, so a bay is created in a directory
+named what was typed. Lowercase is required because a slug becomes a directory
 name, an archive name, and someday part of a git ref, and because a
 case-insensitive filesystem would let two bays with names differing only in
 case collide.
+
+The grammar applies to the name `bay create` is given and to one given to a
+command that targets a bay, because each identifies a directory. A bay renamed
+by hand carries whatever name its directory has, which need not be one `bay`
+would have created.
 
 ### Output
 
@@ -156,10 +166,11 @@ The path is abbreviated with `~` when it is below the home directory.
 }
 ```
 
-`path` is absolute, rendered lossily when it is not valid UTF-8. The other
-fields are the manifest's, with the same meaning. Fields may be added, so
-consumers must ignore keys they do not recognise; existing fields are not
-renamed or removed.
+`path` is absolute, rendered lossily when it is not valid UTF-8. `created_at`
+and `archived_at` are the manifest's. `slug` is the bay's name, which is the
+name of its directory, and it is rendered lossily the same way `path` is.
+Fields may be added, so consumers must ignore keys they do not recognise;
+existing fields are not renamed or removed.
 
 ## `bay status [slug]`
 
@@ -243,10 +254,9 @@ to stderr in both forms. A manifest whose version is not the one this binary
 writes is reported on stderr, as `bay status` reports it, because close
 rewrites the manifest.
 
-The final component of `path` is the archive date and the slug, unless the
-manifest's slug is not a valid bay name, in which case it is the bay's
-directory name instead. `slug` always reports what the manifest holds, so it
-is not always the suffix of `path`.
+The final component of `path` is the archive date and the bay's name, which is
+its live directory name. `slug` reports that same name, so it is the suffix of
+`path` after the date.
 
 The manifest is written before the rename, so a failure in the last step leaves
 a live bay whose manifest records an archive date. Until it is closed again,
@@ -264,19 +274,20 @@ differ by that second.
 
 ### The archive
 
-An archived bay lives at `<root>/.archive/<YYYYMMDDTHHMMSSZ>-<slug>`. The
-archive is nested inside the workbays root so that closing is a rename on one
-filesystem rather than a copy, and so that one setting configures both. The
-archive is a dotfile, so a scan of the root for live bays excludes it.
+An archived bay lives at `<root>/.archive/<YYYYMMDDTHHMMSSZ>-<name>`, where the
+name is the bay's live directory name. The archive is nested inside the
+workbays root so that closing is a rename on one filesystem rather than a copy,
+and so that one setting configures both. The archive is a dotfile, so a scan of
+the root for live bays excludes it.
 
 The timestamp is UTC to the second, written so that lexical order is
-chronological, which is what retention will read. The slug comes from the
-manifest, or from the bay's directory name when the manifest does not hold a
-valid [slug](#slugs). A manifest is not trusted to decide where its own bay
-moves, so a value outside the name grammar is replaced rather than used.
-`archived_at` in the manifest is the record of when the bay was archived; the
-directory name is a convenience for sorting and collision avoidance. See
-[Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md).
+chronological, which is what retention will read. The archive date is the only
+part of the name `bay` chooses: the rest is the live directory name, whatever
+it is, so nothing inside a bay can decide where that bay moves. `archived_at`
+in the manifest is the record of when the bay was archived; the directory name
+is a convenience for sorting and collision avoidance. See
+[Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md)
+and [Name bays by their directory](../decisions/2026-11-18-name-bays-by-their-directory.md).
 
 A symbolic link at `.archive` is followed, so the archive may be a directory
 reached through a link, which is how the root itself may be set up. An archive
@@ -318,7 +329,9 @@ These are deliberately absent until something needs them:
   reversing the rename, and no command does it yet. A bay restored by hand
   keeps its archive date until it is closed again.
 - **Archived bays as targets.** Recognising an archived bay as the bay a
-  command targets, including from a path that is not the configured root.
+  command targets, including from a path that is not the configured root. A
+  command that reports one will decode the bay's name from the archive
+  directory name.
 - **Moving the caller.** `bay close` cannot change the working directory of the
   process that ran it. Doing so needs a shell function installed in the user's
   shell that reads the target directory from the binary, as worktrunk does.

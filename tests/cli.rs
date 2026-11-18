@@ -404,7 +404,10 @@ fn create_writes_the_bay_and_its_manifest() {
         serde_json::from_str(&text).expect("the manifest is not JSON");
 
     assert_eq!(manifest["version"], serde_json::json!(1));
-    assert_eq!(manifest["slug"], serde_json::json!("fix-retry"));
+    assert!(
+        manifest.get("slug").is_none(),
+        "the manifest stored the bay's name: {manifest}"
+    );
     assert!(manifest.get("archived_at").is_none());
     let created_at = manifest["created_at"]
         .as_str()
@@ -650,6 +653,79 @@ fn status_reports_the_bay_from_a_directory_inside_one_of_its_projects() {
 }
 
 #[test]
+fn status_reports_a_bay_renamed_by_hand_under_its_directory_name() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let root = workbays_root(directory.path());
+    let renamed = root.join("fix-retry-two");
+    fs::rename(root.join("fix-retry"), &renamed).expect("renames the bay");
+    let created_at = manifest_field(&renamed, "created_at");
+
+    let (stdout, stderr) = success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["status", "fix-retry-two"],
+    ));
+
+    assert_eq!(
+        stdout,
+        format!("✓ Bay fix-retry-two at ~/workbays/fix-retry-two, created {created_at}\n")
+    );
+    assert_eq!(stderr, STATUS_WARNING);
+}
+
+#[test]
+fn status_and_close_follow_a_directory_name_that_is_not_a_slug() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let root = workbays_root(directory.path());
+    let renamed = root.join("My Bay");
+    fs::rename(root.join("fix-retry"), &renamed).expect("renames the bay");
+    let created_at = manifest_field(&renamed, "created_at");
+
+    // The name is outside the slug grammar, so only the working directory can
+    // name this bay.
+    let (stdout, stderr) =
+        success_reporting(&run_from(directory.path(), &renamed, &["status", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": &renamed,
+            "version": 1,
+            "slug": "My Bay",
+            "created_at": &created_at,
+        })
+    );
+    assert_eq!(stderr, STATUS_WARNING);
+
+    let (stdout, stderr) =
+        success_reporting(&run_from(directory.path(), &renamed, &["close", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    let archived = only_archived(directory.path());
+    let archived_at = manifest_field(&archived, "archived_at");
+    assert_eq!(
+        archived.file_name().expect("a name"),
+        format!("{}-My Bay", archive_stamp(&archived_at)).as_str()
+    );
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": &archived,
+            "version": 1,
+            "slug": "My Bay",
+            "created_at": &created_at,
+            "archived_at": &archived_at,
+        })
+    );
+    assert_eq!(
+        stderr,
+        format!("{CLOSE_LEFT_BEHIND_WARNING}{CLOSE_WARNING}")
+    );
+}
+
+#[test]
 fn status_prints_the_bay_as_json() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
@@ -824,7 +900,7 @@ fn status_warns_about_a_manifest_version_it_does_not_know() {
     let manifest = bay.join("workbay.json");
     fs::write(
         &manifest,
-        format!("{{\"version\": 2, \"slug\": \"fix-retry\", \"created_at\": \"{created_at}\"}}"),
+        format!("{{\"version\": 2, \"created_at\": \"{created_at}\"}}"),
     )
     .expect("writes a newer manifest");
 
@@ -851,7 +927,7 @@ fn status_refuses_a_manifest_from_a_later_version() {
     let manifest = bay.join("workbay.json");
     fs::write(
         &manifest,
-        "{\"version\": 2, \"slug\": \"fix-retry\", \"started_at\": \"2026-11-16T05:12:34Z\"}",
+        "{\"version\": 2, \"started_at\": \"2026-11-16T05:12:34Z\"}",
     )
     .expect("writes a manifest this binary cannot read");
 
@@ -876,7 +952,7 @@ fn status_reports_an_archived_bay() {
     fs::write(
         bay.join("workbay.json"),
         format!(
-            "{{\"version\": 1, \"slug\": \"fix-retry\", \"created_at\": \"{created_at}\", \"archived_at\": \"{archived_at}\"}}"
+            "{{\"version\": 1, \"created_at\": \"{created_at}\", \"archived_at\": \"{archived_at}\"}}"
         ),
     )
     .expect("writes an archived manifest");
@@ -1108,7 +1184,7 @@ fn close_warns_about_a_manifest_version_it_does_not_know() {
     let created_at = manifest_field(&bay, "created_at");
     fs::write(
         bay.join("workbay.json"),
-        format!("{{\"version\": 2, \"slug\": \"fix-retry\", \"created_at\": \"{created_at}\"}}"),
+        format!("{{\"version\": 2, \"created_at\": \"{created_at}\"}}"),
     )
     .expect("writes a newer manifest");
 

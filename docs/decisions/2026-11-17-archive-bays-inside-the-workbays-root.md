@@ -5,6 +5,7 @@ status: accepted
 references:
   - ../design/bays.md
   - 2026-11-16-locate-bays-by-a-manifest-in-each-bay.md
+  - 2026-11-18-name-bays-by-their-directory.md
 superseded_by: null
 ---
 

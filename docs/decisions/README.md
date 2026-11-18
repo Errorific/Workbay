@@ -10,7 +10,13 @@ them.
   branch is under review. Once merged into the default branch, only
   non-substantive formatting and organizational metadata may change. Changes to
   its recorded context, options, rationale, decision, or consequences require a
-  new ADR that supersedes it.
+  new ADR that supersedes or narrows it.
+- **Narrowing is partial supersession.** When a new decision replaces part of a
+  merged ADR and leaves the rest in force, do not mark the old ADR `superseded`:
+  that retires reasoning which still governs. Add the new ADR to the old one's
+  `references`, leave `superseded_by` null, and give the index row a status such
+  as `Accepted, narrowed by`, so a reader of the old record is sent to what
+  changed.
 - **Date-prefixed.** Name files as `YYYY-MM-DD-short-description.md`.
 - **Cross-referenced.** Related ADRs link through frontmatter. Keep
   organizational metadata current when ADRs are related, accepted, or
@@ -68,5 +74,6 @@ record.
 |---|---|---|
 | 2026-11-02 | [Implement bay in Rust](2026-11-02-implement-bay-in-rust.md) | Accepted |
 | 2026-11-13 | [Store user configuration in an XDG TOML file](2026-11-13-store-user-configuration-in-xdg-toml.md) | Accepted |
-| 2026-11-16 | [Locate bays by a manifest inside each bay](2026-11-16-locate-bays-by-a-manifest-in-each-bay.md) | Accepted |
-| 2026-11-17 | [Archive bays inside the workbays root](2026-11-17-archive-bays-inside-the-workbays-root.md) | Accepted |
+| 2026-11-16 | [Locate bays by a manifest inside each bay](2026-11-16-locate-bays-by-a-manifest-in-each-bay.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) |
+| 2026-11-17 | [Archive bays inside the workbays root](2026-11-17-archive-bays-inside-the-workbays-root.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) |
+| 2026-11-18 | [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) | Accepted |

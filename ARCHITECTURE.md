@@ -63,9 +63,10 @@ The major responsibilities are:
 - **Bay** -- a task's directory, with operations to create it, report it, add
   projects to it, and archive it. A command targets a bay by slug or by the
   working directory. See [Bays](docs/design/bays.md).
-- **Manifest** -- the versioned marker that identifies a bay, holding its slug
-  and dates. Anything the disk can answer is derived when it is needed rather
-  than stored.
+- **Manifest** -- the versioned marker that identifies a bay, holding its
+  creation date and, while archived, its archive date. Anything the disk can
+  answer, including the bay's name, is derived when it is needed rather than
+  stored.
 - **Safety check** -- inspects every repository in a bay for uncommitted files,
   stashes, unpushed branches, and detached commits, and decides whether the bay
   can be closed.

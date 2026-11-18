@@ -26,13 +26,13 @@ pub const ARCHIVE_DIRECTORY: &str = ".archive";
 pub struct Slug(String);
 
 impl Slug {
-    /// Whether a value could be a bay's name.
+    /// Whether a value could be a name `bay` gives a bay.
     ///
-    /// The grammar is stricter than what a filesystem allows, because a bay
-    /// name is also embedded in an archive name. A manifest slug outside it is
-    /// never embedded: the archive falls back to the bay's directory name,
-    /// which may itself be outside the grammar.
-    pub(crate) fn is_valid(value: &str) -> bool {
+    /// The grammar is stricter than what a filesystem allows, because a bay's
+    /// name is also embedded in an archive name. It applies to names `bay`
+    /// creates and to names given on the command line: a bay renamed by hand
+    /// carries whatever name its directory has.
+    fn is_valid(value: &str) -> bool {
         !value.is_empty()
             && value.chars().count() <= MAX_SLUG_LENGTH
             && value.chars().next().is_some_and(is_letter_or_digit)
@@ -57,26 +57,27 @@ impl Slug {
     }
 }
 
-/// The fields `bay create` and `bay status` report for a bay.
+/// The fields `bay create`, `bay status` and `bay close` report for a bay.
 ///
-/// Both commands describe a bay by the same manifest fields, so they share one
-/// definition and a change reaches both outputs together.
+/// All three describe a bay the same way, so they share one definition and a
+/// change reaches every output together. `slug` is the bay's name, which is
+/// the name of its directory.
 #[derive(Serialize)]
-struct View<'a> {
+struct View {
     path: String,
     version: u32,
-    slug: &'a str,
+    slug: String,
     created_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     archived_at: Option<Timestamp>,
 }
 
-/// Renders a bay's path and manifest as JSON.
-fn to_json(path: &Path, manifest: &Manifest) -> Result<String, Error> {
+/// Renders a bay's path, name and manifest as JSON.
+fn to_json(path: &Path, name: &OsStr, manifest: &Manifest) -> Result<String, Error> {
     let view = View {
         path: path.to_string_lossy().into_owned(),
         version: manifest.version,
-        slug: &manifest.slug,
+        slug: name.to_string_lossy().into_owned(),
         created_at: manifest.created_at,
         archived_at: manifest.archived_at,
     };
@@ -89,6 +90,8 @@ fn to_json(path: &Path, manifest: &Manifest) -> Result<String, Error> {
 pub struct Created {
     /// The bay's directory.
     pub path: PathBuf,
+    /// The bay's name, which is the name of its directory.
+    pub name: OsString,
     /// The manifest written to it.
     pub manifest: Manifest,
 }
@@ -98,14 +101,14 @@ impl Created {
     pub fn describe(&self, home: Option<OsString>) -> String {
         format!(
             "✓ Created bay {} at {}",
-            self.manifest.slug,
+            self.name.to_string_lossy(),
             abbreviate_home(&self.path, home)
         )
     }
 
     /// Renders the created bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
-        to_json(&self.path, &self.manifest)
+        to_json(&self.path, &self.name, &self.manifest)
     }
 }
 
@@ -118,6 +121,8 @@ impl Created {
 pub struct Status {
     /// The bay's directory.
     pub path: PathBuf,
+    /// The bay's name, which is the name of its directory.
+    pub name: OsString,
     /// The manifest read from it.
     pub manifest: Manifest,
 }
@@ -137,7 +142,7 @@ impl Status {
     pub fn describe(&self, home: Option<OsString>) -> String {
         let mut out = format!(
             "✓ Bay {} at {}, created {}",
-            self.manifest.slug,
+            self.name.to_string_lossy(),
             abbreviate_home(&self.path, home),
             self.manifest.created_at
         );
@@ -151,7 +156,7 @@ impl Status {
 
     /// Renders the bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
-        to_json(&self.path, &self.manifest)
+        to_json(&self.path, &self.name, &self.manifest)
     }
 }
 
@@ -160,6 +165,8 @@ impl Status {
 pub struct Archived {
     /// The bay's directory below the archive.
     pub path: PathBuf,
+    /// The bay's name, which is the name of its live directory.
+    pub name: OsString,
     /// The manifest written to it.
     pub manifest: Manifest,
 }
@@ -169,14 +176,14 @@ impl Archived {
     pub fn describe(&self, home: Option<OsString>) -> String {
         format!(
             "✓ Archived bay {} to {}",
-            self.manifest.slug,
+            self.name.to_string_lossy(),
             abbreviate_home(&self.path, home)
         )
     }
 
     /// Renders the archived bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
-        to_json(&self.path, &self.manifest)
+        to_json(&self.path, &self.name, &self.manifest)
     }
 }
 
@@ -197,7 +204,7 @@ fn create_with(
 ) -> Result<Created, Error> {
     // Read the clock before creating anything, so a broken system clock cannot
     // leave a directory without a manifest behind.
-    let manifest = Manifest::new(slug.as_str().to_owned(), now_to_the_second());
+    let manifest = Manifest::new(now_to_the_second());
 
     fs::create_dir_all(root).map_err(|source| Error::CreateWorkbaysRoot {
         path: root.to_path_buf(),
@@ -221,7 +228,11 @@ fn create_with(
         return Err(error);
     }
 
-    Ok(Created { path, manifest })
+    Ok(Created {
+        path,
+        name: OsString::from(slug.as_str()),
+        manifest,
+    })
 }
 
 /// Finds the bay that `slug` names in `root`.
@@ -302,10 +313,13 @@ pub fn find_containing(root: &Path, from: &Path) -> Result<PathBuf, Error> {
 /// check's findings will be added here.
 pub fn status(bay: &Path) -> Result<Status, Error> {
     let path = require_bay(bay.to_path_buf())?;
+    let name = bay_name(&path);
+    let manifest = manifest::read(&path)?;
 
     Ok(Status {
-        manifest: manifest::read(&path)?,
         path,
+        name,
+        manifest,
     })
 }
 
@@ -334,15 +348,18 @@ fn close_at(
 
     let Status {
         path: live,
+        name,
         mut manifest,
     } = status;
 
     // The manifest and the directory name record the same moment, so
     // restoring an archive never has to choose between them.
     let archive_directory = root.join(ARCHIVE_DIRECTORY);
-    let mut name = OsString::from(format!("{}-", archive_stamp(archived_at)));
-    name.push(archive_slug(&manifest, &live));
-    let path = archive_directory.join(name);
+    let mut archive_name = OsString::from(format!("{}-", archive_stamp(archived_at)));
+    // The archive date is the only part of the name bay chooses. The rest is
+    // the live directory's name, so nothing inside the bay can redirect it.
+    archive_name.push(&name);
+    let path = archive_directory.join(archive_name);
 
     fs::create_dir_all(&archive_directory).map_err(|source| Error::CreateArchive {
         path: archive_directory,
@@ -373,7 +390,11 @@ fn close_at(
         source,
     })?;
 
-    Ok(Archived { path, manifest })
+    Ok(Archived {
+        path,
+        name,
+        manifest,
+    })
 }
 
 /// Whether a directory is the bay itself or sits inside it.
@@ -424,6 +445,20 @@ fn require_bay(path: PathBuf) -> Result<PathBuf, Error> {
     }
 }
 
+/// The name a bay carries, which is the name of its directory.
+///
+/// A bay is created at `<root>/<slug>` and archived under a name built from its
+/// archive date and this name, so a command reads the name from the live
+/// directory rather than from the archive.
+fn bay_name(path: &Path) -> OsString {
+    // Every bay path is the workbays root joined with a directory name, so a
+    // bay always has one, whether it was named on the command line or found
+    // from the working directory.
+    path.file_name()
+        .expect("a bay is a directory below the workbays root")
+        .to_os_string()
+}
+
 /// A lowercase ASCII letter or a digit, the only characters a slug may
 /// start or end with.
 fn is_letter_or_digit(character: char) -> bool {
@@ -434,19 +469,6 @@ fn is_letter_or_digit(character: char) -> bool {
 fn now_to_the_second() -> Timestamp {
     let now = Timestamp::now();
     Timestamp::from_second(now.as_second()).expect("the seconds of a valid timestamp are in range")
-}
-
-/// The slug an archived bay's directory name uses.
-///
-/// The manifest is untrusted, so a slug that is not a valid bay name is
-/// replaced by the name the bay is filed under. Falling back rather than
-/// failing leaves a bay that only `bay close` can dispose of still disposable.
-fn archive_slug<'a>(manifest: &'a Manifest, bay: &'a Path) -> &'a OsStr {
-    if Slug::is_valid(&manifest.slug) {
-        return OsStr::new(&manifest.slug);
-    }
-
-    bay.file_name().unwrap_or_default()
 }
 
 /// The archive date as it appears in an archived bay's directory name.
@@ -491,23 +513,20 @@ mod tests {
         Slug::parse(value).expect("valid slug")
     }
 
-    fn manifest_for(name: &str) -> Manifest {
-        Manifest::new(
-            name.to_owned(),
-            "2026-11-16T05:12:34Z".parse().expect("timestamp"),
-        )
+    fn manifest() -> Manifest {
+        Manifest::new("2026-11-16T05:12:34Z".parse().expect("timestamp"))
     }
 
-    fn archived_manifest(name: &str) -> Manifest {
-        let mut manifest = manifest_for(name);
+    fn archived_manifest() -> Manifest {
+        let mut manifest = manifest();
         manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
         manifest
     }
 
-    /// Creates a directory holding a manifest that names `name`.
-    fn write_bay(path: &Path, name: &str) {
+    /// Creates a directory holding a manifest, so that it is a bay.
+    fn write_bay(path: &Path) {
         fs::create_dir_all(path).expect("creates the bay directory");
-        manifest::write(path, &manifest_for(name)).expect("writes the manifest");
+        manifest::write(path, &manifest()).expect("writes the manifest");
     }
 
     #[test]
@@ -561,7 +580,7 @@ mod tests {
         let text = fs::read_to_string(created.path.join(manifest::FILE_NAME)).expect("reads");
         let read: Manifest = serde_json::from_str(&text).expect("parses");
         assert_eq!(read.version, manifest::VERSION);
-        assert_eq!(read.slug, "fix-retry");
+        assert_eq!(created.name, OsString::from("fix-retry"));
         assert!(read.archived_at.is_none());
     }
 
@@ -621,10 +640,8 @@ mod tests {
     fn describes_the_created_bay_with_an_abbreviated_path() {
         let created = Created {
             path: PathBuf::from("/home/woba/workbays/fix-retry"),
-            manifest: Manifest::new(
-                "fix-retry".to_owned(),
-                "2026-11-16T05:12:34Z".parse().expect("timestamp"),
-            ),
+            name: OsString::from("fix-retry"),
+            manifest: manifest(),
         };
 
         assert_eq!(
@@ -674,7 +691,7 @@ mod tests {
     fn finds_a_bay_by_slug() {
         let directory = TempDir::new().expect("temp dir");
         let bay = directory.path().join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
 
         assert_eq!(
             find_named(directory.path(), &slug("fix-retry")).expect("finds"),
@@ -800,7 +817,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let real = directory.path().join("real").join("fix-retry");
-        write_bay(&real, "fix-retry");
+        write_bay(&real);
         fs::create_dir_all(&root).expect("creates the root");
         let link = root.join("fix-retry");
         symlink(&real, &link).expect("links the bay");
@@ -819,7 +836,7 @@ mod tests {
     fn finds_the_bay_when_the_working_directory_is_the_bay_itself() {
         let directory = TempDir::new().expect("temp dir");
         let bay = directory.path().join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
 
         assert_eq!(find_containing(directory.path(), &bay).expect("finds"), bay);
     }
@@ -828,7 +845,7 @@ mod tests {
     fn finds_the_bay_that_contains_a_directory_in_one_of_its_projects() {
         let directory = TempDir::new().expect("temp dir");
         let bay = directory.path().join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let nested = bay.join("project-x").join("src");
         fs::create_dir_all(&nested).expect("creates the nested directory");
 
@@ -866,7 +883,7 @@ mod tests {
         let root = directory.path().join("workbays");
         fs::create_dir_all(&root).expect("creates the root");
         let sibling = directory.path().join("workbays-old").join("fix-retry");
-        write_bay(&sibling, "fix-retry");
+        write_bay(&sibling);
 
         let error = find_containing(&root, &sibling).expect_err("fails");
 
@@ -880,7 +897,7 @@ mod tests {
         let archived = root
             .join(ARCHIVE_DIRECTORY)
             .join("20261120T010203Z-fix-retry");
-        write_bay(&archived, "fix-retry");
+        write_bay(&archived);
 
         let error = find_containing(&root, &archived).expect_err("fails");
 
@@ -909,7 +926,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let real = directory.path().join("real");
         let bay = real.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let nested = bay.join("notes");
         fs::create_dir_all(&nested).expect("creates the nested directory");
         let link = directory.path().join("workbays");
@@ -929,7 +946,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let real = directory.path().join("real");
         let bay = real.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let link = directory.path().join("workbays");
         symlink(&real, &link).expect("links the root");
 
@@ -947,7 +964,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("real-bay");
-        write_bay(&bay, "real-bay");
+        write_bay(&bay);
         let alias = root.join("alias");
         symlink(&bay, &alias).expect("links the bay");
 
@@ -962,7 +979,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let elsewhere = directory.path().join("elsewhere").join("project-x");
         fs::create_dir_all(&elsewhere).expect("creates the directory");
         symlink(&elsewhere, bay.join("project-x")).expect("links the project");
@@ -979,13 +996,13 @@ mod tests {
     fn status_reports_the_manifest_of_the_bay() {
         let directory = TempDir::new().expect("temp dir");
         let bay = directory.path().join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
 
         let status = status(&bay).expect("reports");
 
         assert_eq!(status.path, bay);
+        assert_eq!(status.name, OsString::from("fix-retry"));
         assert_eq!(status.manifest.version, manifest::VERSION);
-        assert_eq!(status.manifest.slug, "fix-retry");
         assert_eq!(
             status.manifest.created_at.to_string(),
             "2026-11-16T05:12:34Z"
@@ -1021,7 +1038,8 @@ mod tests {
     fn describes_the_bay_with_an_abbreviated_path() {
         let status = Status {
             path: PathBuf::from("/home/woba/workbays/fix-retry"),
-            manifest: manifest_for("fix-retry"),
+            name: OsString::from("fix-retry"),
+            manifest: manifest(),
         };
 
         assert_eq!(
@@ -1032,10 +1050,11 @@ mod tests {
 
     #[test]
     fn describes_an_archived_bay_with_its_archive_date() {
-        let mut manifest = manifest_for("fix-retry");
+        let mut manifest = manifest();
         manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
         let status = Status {
             path: PathBuf::from("/mnt/workbays/fix-retry"),
+            name: OsString::from("fix-retry"),
             manifest,
         };
 
@@ -1049,7 +1068,8 @@ mod tests {
     fn json_names_the_bay_and_the_manifest_it_was_read_from() {
         let status = Status {
             path: PathBuf::from("/home/woba/workbays/fix-retry"),
-            manifest: manifest_for("fix-retry"),
+            name: OsString::from("fix-retry"),
+            manifest: manifest(),
         };
 
         let value: serde_json::Value =
@@ -1068,10 +1088,11 @@ mod tests {
 
     #[test]
     fn json_records_the_archive_date_of_an_archived_bay() {
-        let mut manifest = manifest_for("fix-retry");
+        let mut manifest = manifest();
         manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
         let status = Status {
             path: PathBuf::from("/mnt/workbays/fix-retry"),
+            name: OsString::from("fix-retry"),
             manifest,
         };
 
@@ -1089,7 +1110,7 @@ mod tests {
     fn a_bay_reports_safe_to_close_while_nothing_is_checked() {
         let directory = TempDir::new().expect("temp dir");
         let bay = directory.path().join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
 
         assert!(status(&bay).expect("reports").is_safe_to_close());
@@ -1112,7 +1133,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
 
@@ -1139,7 +1160,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
 
         let archived = close(&root, &bay, false).expect("archives");
 
@@ -1158,20 +1179,22 @@ mod tests {
     }
 
     #[test]
-    fn close_names_the_archive_after_the_manifest_slug() {
+    fn close_names_the_archive_after_the_bay_directory() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "renamed");
+        write_bay(&bay);
+        let renamed = root.join("fix-retry-two");
+        fs::rename(&bay, &renamed).expect("renames the bay");
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
 
-        let archived = close_at(&root, &bay, false, at).expect("archives");
+        let archived = close_at(&root, &renamed, false, at).expect("archives");
 
         assert_eq!(
             archived.path.file_name().expect("a name"),
-            "20261120T010203Z-renamed"
+            "20261120T010203Z-fix-retry-two"
         );
-        assert_eq!(archived.manifest.slug, "renamed");
+        assert_eq!(archived.name, OsString::from("fix-retry-two"));
     }
 
     #[test]
@@ -1179,7 +1202,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         fs::write(root.join(ARCHIVE_DIRECTORY), "not a directory").expect("writes a file");
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
 
@@ -1192,37 +1215,13 @@ mod tests {
     }
 
     #[test]
-    fn close_falls_back_to_the_directory_name_for_an_unusable_slug() {
-        let directory = TempDir::new().expect("temp dir");
-        let root = directory.path().join("workbays");
-        let bay = root.join("fix-retry");
-        write_bay(&bay, "x/../../../victim");
-        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
-        let archive = root.join(ARCHIVE_DIRECTORY);
-
-        let archived = close_at(&root, &bay, false, at).expect("archives");
-
-        assert_eq!(archived.path, archive.join("20261120T010203Z-fix-retry"));
-        assert_eq!(archived.path.parent(), Some(archive.as_path()));
-        assert!(!bay.exists(), "the bay was left in the root");
-        assert!(
-            !directory.path().join("victim").exists(),
-            "an unusable slug moved the bay outside the archive"
-        );
-        assert_eq!(
-            manifest::read(&archived.path).expect("reads").slug,
-            "x/../../../victim",
-            "the manifest's own slug was rewritten"
-        );
-    }
-
-    #[test]
-    fn close_falls_back_to_a_directory_name_that_is_not_a_slug() {
+    fn close_uses_a_directory_name_that_is_not_a_slug() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("My Bay");
-        write_bay(&bay, "v1.2");
+        write_bay(&bay);
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+        let archive = root.join(ARCHIVE_DIRECTORY);
 
         let archived = close_at(&root, &bay, false, at).expect("archives");
 
@@ -1230,19 +1229,20 @@ mod tests {
             archived.path.file_name().expect("a name"),
             "20261120T010203Z-My Bay"
         );
-        assert_eq!(archived.manifest.slug, "v1.2");
+        assert_eq!(archived.path.parent(), Some(archive.as_path()));
+        assert_eq!(archived.name, OsString::from("My Bay"));
     }
 
     #[test]
     fn close_reports_an_archive_name_the_filesystem_cannot_hold() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
-        // The archive name is the stamp and the slug, so this bay's directory
-        // name is long enough to push it past the limit a filesystem gives a
-        // directory entry. That is rejected while the destination is checked,
-        // before the manifest is touched.
+        // The archive name is the stamp and the bay's directory name, so this
+        // bay's directory name is long enough to push it past the limit a
+        // filesystem gives a directory entry. That is rejected while the
+        // destination is checked, before the manifest is touched.
         let bay = root.join("a".repeat(250));
-        write_bay(&bay, "v1.2");
+        write_bay(&bay);
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
 
         let error = close_at(&root, &bay, false, at).expect_err("fails");
@@ -1260,7 +1260,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
         let occupied = root
             .join(ARCHIVE_DIRECTORY)
@@ -1286,7 +1286,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
 
         close_at(&root, &bay, false, at).expect("archives");
@@ -1300,11 +1300,11 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         let bay = root.join("fix-retry");
-        write_bay(&bay, "fix-retry");
+        write_bay(&bay);
         let nested = bay.join("project-x").join("src");
         fs::create_dir_all(&nested).expect("creates the nested directory");
         let sibling = root.join("fix-retry-two");
-        write_bay(&sibling, "fix-retry-two");
+        write_bay(&sibling);
 
         assert!(contains(&bay, &bay));
         assert!(contains(&bay, &nested));
@@ -1316,7 +1316,8 @@ mod tests {
     fn describes_the_archived_bay_with_an_abbreviated_path() {
         let archived = Archived {
             path: PathBuf::from("/home/woba/workbays/.archive/20261120T010203Z-fix-retry"),
-            manifest: archived_manifest("fix-retry"),
+            name: OsString::from("fix-retry"),
+            manifest: archived_manifest(),
         };
 
         assert_eq!(
@@ -1329,7 +1330,8 @@ mod tests {
     fn json_names_the_archive_and_the_manifest_written_to_it() {
         let archived = Archived {
             path: PathBuf::from("/home/woba/workbays/.archive/20261120T010203Z-fix-retry"),
-            manifest: archived_manifest("fix-retry"),
+            name: OsString::from("fix-retry"),
+            manifest: archived_manifest(),
         };
 
         let value: serde_json::Value =

@@ -6,6 +6,7 @@ references:
   - ../design/bays.md
   - ../design/configuration.md
   - 2026-11-13-store-user-configuration-in-xdg-toml.md
+  - 2026-11-18-name-bays-by-their-directory.md
 superseded_by: null
 ---
 

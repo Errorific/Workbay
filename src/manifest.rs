@@ -22,14 +22,13 @@ pub const VERSION: u32 = 1;
 /// The record that identifies a bay and its dates.
 ///
 /// Only facts that cannot be derived from the bay's contents are stored. The
-/// projects a bay holds and everything the safety check reports are read from
-/// the disk when they are needed, so there is one answer to each question.
+/// bay's name is the name of its directory, and the projects a bay holds and
+/// everything the safety check reports are read from the disk when they are
+/// needed, so there is one answer to each question.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Manifest {
     /// Version of the manifest format.
     pub version: u32,
-    /// The task's name. It need not match the directory name once archived.
-    pub slug: String,
     /// When the bay was created.
     pub created_at: Timestamp,
     /// When the bay was archived. Absent while the bay is live, except after a
@@ -46,10 +45,9 @@ pub struct Manifest {
 
 impl Manifest {
     /// Records the identity of a bay that was just created.
-    pub fn new(slug: String, created_at: Timestamp) -> Self {
+    pub fn new(created_at: Timestamp) -> Self {
         Self {
             version: VERSION,
-            slug,
             created_at,
             archived_at: None,
             unknown: BTreeMap::new(),
@@ -136,10 +134,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn manifest() -> Manifest {
-        Manifest::new(
-            "fix-retry".to_owned(),
-            "2026-11-16T05:12:34Z".parse().expect("timestamp"),
-        )
+        Manifest::new("2026-11-16T05:12:34Z".parse().expect("timestamp"))
     }
 
     #[test]
@@ -148,7 +143,7 @@ mod tests {
 
         assert_eq!(
             json,
-            "{\n  \"version\": 1,\n  \"slug\": \"fix-retry\",\n  \"created_at\": \"2026-11-16T05:12:34Z\"\n}"
+            "{\n  \"version\": 1,\n  \"created_at\": \"2026-11-16T05:12:34Z\"\n}"
         );
     }
 
@@ -175,7 +170,6 @@ mod tests {
         let read: Manifest = serde_json::from_str(&text).expect("parses");
 
         assert_eq!(read.version, VERSION);
-        assert_eq!(read.slug, "fix-retry");
         assert_eq!(
             read.created_at.to_string(),
             "2026-11-16T05:12:34Z".to_owned()
@@ -192,7 +186,6 @@ mod tests {
         let parsed = read(directory.path()).expect("reads");
 
         assert_eq!(parsed.version, VERSION);
-        assert_eq!(parsed.slug, "fix-retry");
         assert_eq!(
             parsed.created_at.to_string(),
             "2026-11-16T05:12:34Z".to_owned()
@@ -228,7 +221,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         fs::write(
             directory.path().join(FILE_NAME),
-            "{\"version\": 2, \"slug\": \"fix-retry\", \"started_at\": \"2026-11-16T05:12:34Z\"}",
+            "{\"version\": 2, \"started_at\": \"2026-11-16T05:12:34Z\"}",
         )
         .expect("writes");
 
@@ -245,7 +238,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         fs::write(
             directory.path().join(FILE_NAME),
-            format!("{{\"version\": {VERSION}, \"slug\": \"fix-retry\"}}"),
+            format!("{{\"version\": {VERSION}}}"),
         )
         .expect("writes");
 
@@ -260,7 +253,7 @@ mod tests {
         fs::write(
             directory.path().join(FILE_NAME),
             format!(
-                "{{\"version\": {VERSION}, \"slug\": \"fix-retry\", \"created_at\": \"2026-11-16T05:12:34Z\", \"notes\": [\"handover\"]}}"
+                "{{\"version\": {VERSION}, \"created_at\": \"2026-11-16T05:12:34Z\", \"notes\": [\"handover\"]}}"
             ),
         )
         .expect("writes");
@@ -284,14 +277,13 @@ mod tests {
         fs::write(
             directory.path().join(FILE_NAME),
             format!(
-                "{{\"version\": {VERSION}, \"slug\": \"fix-retry\", \"created_at\": \"2026-11-16T05:12:34Z\", \"notes\": []}}"
+                "{{\"version\": {VERSION}, \"created_at\": \"2026-11-16T05:12:34Z\", \"notes\": []}}"
             ),
         )
         .expect("writes");
 
         let manifest = read(directory.path()).expect("reads");
 
-        assert_eq!(manifest.slug, "fix-retry");
         assert_eq!(manifest.version, VERSION);
     }
 
@@ -301,11 +293,14 @@ mod tests {
 
         write(directory.path(), &manifest()).expect("writes");
         let mut archived = manifest();
-        archived.slug = "renamed".to_owned();
+        archived.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
         write(directory.path(), &archived).expect("replaces");
 
         let text = fs::read_to_string(directory.path().join(FILE_NAME)).expect("reads");
-        assert!(text.contains("\"slug\": \"renamed\""), "{text}");
+        assert!(
+            text.contains("\"archived_at\": \"2026-11-20T01:02:03Z\""),
+            "{text}"
+        );
         assert!(!directory.path().join(TEMP_FILE_NAME).exists());
     }
 
