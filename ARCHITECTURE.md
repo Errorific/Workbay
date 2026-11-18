@@ -31,7 +31,7 @@ Workbay manages three kinds of directory: the store, bays, and the archive.
            | bay close (only when nothing unsafe remains)
            v
 +---------------------+
-| Archive             |
+| .archive            |
 |   purged after N    |
 |   days              |
 +---------------------+

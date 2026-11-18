@@ -1,5 +1,6 @@
 //! The manifest that marks a directory as a bay.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
@@ -31,9 +32,16 @@ pub struct Manifest {
     pub slug: String,
     /// When the bay was created.
     pub created_at: Timestamp,
-    /// When the bay was archived. Absent while the bay is live.
+    /// When the bay was archived. Absent while the bay is live, except after a
+    /// failed move or a restore, until the bay is closed again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<Timestamp>,
+    /// Fields this binary does not know, kept as they were read.
+    ///
+    /// A command that rewrites the manifest, such as `bay close`, would
+    /// otherwise delete whatever a later version of bay recorded there.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, serde_json::Value>,
 }
 
 impl Manifest {
@@ -44,6 +52,7 @@ impl Manifest {
             slug,
             created_at,
             archived_at: None,
+            unknown: BTreeMap::new(),
         }
     }
 }
@@ -243,6 +252,30 @@ mod tests {
         let error = read(directory.path()).expect_err("fails");
 
         assert!(matches!(error, Error::ParseManifest { .. }));
+    }
+
+    #[test]
+    fn writing_keeps_a_field_this_binary_does_not_know() {
+        let directory = TempDir::new().expect("temp dir");
+        fs::write(
+            directory.path().join(FILE_NAME),
+            format!(
+                "{{\"version\": {VERSION}, \"slug\": \"fix-retry\", \"created_at\": \"2026-11-16T05:12:34Z\", \"notes\": [\"handover\"]}}"
+            ),
+        )
+        .expect("writes");
+
+        let mut manifest = read(directory.path()).expect("reads");
+        manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
+        write(directory.path(), &manifest).expect("writes");
+
+        let text = fs::read_to_string(directory.path().join(FILE_NAME)).expect("reads");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("parses");
+        assert_eq!(value["notes"], serde_json::json!(["handover"]));
+        assert_eq!(
+            value["archived_at"],
+            serde_json::json!("2026-11-20T01:02:03Z")
+        );
     }
 
     #[test]

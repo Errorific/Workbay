@@ -57,11 +57,12 @@ The initial command set:
 | `bay create <slug>` | Create a bay and its manifest |
 | `bay add <project>` | Clone a project from the store into the current bay and run its setup |
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
-| `bay close <slug>` | Archive a bay, refusing if `status` finds unsafe work |
+| `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
 
 The command set is landing one command at a time. `bay status` currently reports
 the bay it targets and its manifest; scanning the bay's projects for work that
-is not safely pushed has not been implemented yet.
+is not safely pushed has not been implemented yet. Until it is, `bay close`
+reports every bay as safe to close and says on stderr that it did not check.
 
 Creating a bay:
 
@@ -69,6 +70,18 @@ Creating a bay:
 $ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
+
+Closing it moves it out of the way rather than deleting it, so a mistake costs
+a restore rather than the work:
+
+```console
+$ bay close fix-retry
+✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
+warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work
+```
+
+`bay close` with no slug closes the bay the working directory is in. A
+`--force` close archives a bay that `status` reports as unsafe to discard.
 
 Every command will offer `--json` output for tools and agents.
 

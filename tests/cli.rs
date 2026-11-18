@@ -96,6 +96,12 @@ fn success_reporting(output: &Output) -> (String, String) {
 /// The warning `bay status` prints while the safety scan is missing.
 const STATUS_WARNING: &str = "warning: bay status does not yet check the bay's projects, so uncommitted, stashed, and unpushed work is not reported\n";
 
+/// The warning `bay close` prints while the safety scan is missing.
+const CLOSE_WARNING: &str = "warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work\n";
+
+/// The warning `bay close` prints when it leaves the caller in the archive.
+const CLOSE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it\n";
+
 /// Reads a string field from the manifest a bay was created with.
 fn manifest_field(bay: &Path, field: &str) -> String {
     let text = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
@@ -963,5 +969,262 @@ fn status_fails_without_a_home_directory() {
     assert_eq!(
         stderr,
         "bay: workbays_root uses ~ but HOME is not set to an absolute path\n"
+    );
+}
+
+/// The archive date as it appears in an archived bay's directory name: the
+/// recorded timestamp with its punctuation removed.
+fn archive_stamp(archived_at: &str) -> String {
+    archived_at.replace(['-', ':'], "")
+}
+
+/// The one bay in the archive, which these tests close a single bay into.
+fn only_archived(directory: &Path) -> PathBuf {
+    let archive = workbays_root(directory).join(".archive");
+    let mut entries: Vec<PathBuf> = fs::read_dir(&archive)
+        .expect("reads the archive")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+
+    assert_eq!(entries.len(), 1, "unexpected archive contents: {entries:?}");
+    entries.pop().expect("an entry")
+}
+
+#[test]
+fn close_archives_the_bay_named_on_the_command_line() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
+
+    let (stdout, stderr) = success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+
+    let archived = only_archived(directory.path());
+    let archived_at = manifest_field(&archived, "archived_at");
+    assert_eq!(
+        archived.file_name().expect("a name"),
+        format!("{}-fix-retry", archive_stamp(&archived_at)).as_str()
+    );
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Archived bay fix-retry to ~/workbays/.archive/{}\n",
+            archived.file_name().expect("a name").display()
+        )
+    );
+    assert_eq!(stderr, CLOSE_WARNING);
+    assert!(!bay.exists(), "the bay was left in the root");
+    assert_eq!(
+        fs::read_to_string(archived.join("notes.md")).expect("reads"),
+        "scratch"
+    );
+}
+
+#[test]
+fn close_targets_the_bay_that_holds_the_working_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let nested = bay.join("project-x").join("src");
+    fs::create_dir_all(&nested).expect("creates the nested directory");
+
+    let (_, stderr) = success_reporting(&run_from(directory.path(), &nested, &["close"]));
+
+    assert_eq!(
+        stderr,
+        format!("{CLOSE_LEFT_BEHIND_WARNING}{CLOSE_WARNING}")
+    );
+    assert!(!bay.exists(), "the bay was left in the root");
+    assert!(only_archived(directory.path()).is_dir());
+}
+
+#[test]
+fn close_prints_the_archived_bay_as_json() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let created_at = manifest_field(
+        &workbays_root(directory.path()).join("fix-retry"),
+        "created_at",
+    );
+
+    let (stdout, stderr) = success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    let archived = only_archived(directory.path());
+    let archived_at = manifest_field(&archived, "archived_at");
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": archived,
+            "version": 1,
+            "slug": "fix-retry",
+            "created_at": created_at,
+            "archived_at": archived_at,
+        })
+    );
+    assert_eq!(
+        stderr, CLOSE_WARNING,
+        "the warning must not go to stdout, where it would spoil the JSON"
+    );
+}
+
+#[test]
+fn close_from_inside_the_bay_still_prints_parseable_json() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (stdout, stderr) = success_reporting(&run_from(
+        directory.path(),
+        &bay,
+        &["close", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout).expect("the warnings spoiled the JSON on stdout");
+
+    assert_eq!(
+        value["path"],
+        serde_json::json!(only_archived(directory.path()))
+    );
+    assert_eq!(
+        stderr,
+        format!("{CLOSE_LEFT_BEHIND_WARNING}{CLOSE_WARNING}")
+    );
+}
+
+#[test]
+fn close_warns_about_a_manifest_version_it_does_not_know() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    fs::write(
+        bay.join("workbay.json"),
+        format!("{{\"version\": 2, \"slug\": \"fix-retry\", \"created_at\": \"{created_at}\"}}"),
+    )
+    .expect("writes a newer manifest");
+
+    let (_, stderr) = success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+
+    let archived = only_archived(directory.path());
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: {} was written as manifest version 2; this version of bay understands version 1\n{CLOSE_WARNING}",
+            archived.join("workbay.json").display()
+        )
+    );
+    let text = fs::read_to_string(archived.join("workbay.json")).expect("reads the manifest");
+    let manifest: serde_json::Value = serde_json::from_str(&text).expect("parses");
+    assert_eq!(manifest["version"], serde_json::json!(2));
+    assert!(
+        manifest["archived_at"].is_string(),
+        "the archive date was not recorded on a manifest from a later version"
+    );
+}
+
+#[test]
+fn close_forced_archives_the_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let (_, stderr) = success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry", "--force"],
+    ));
+
+    assert_eq!(stderr, CLOSE_WARNING);
+    assert!(
+        !workbays_root(directory.path()).join("fix-retry").exists(),
+        "the bay was left in the root"
+    );
+    assert!(only_archived(directory.path()).is_dir());
+}
+
+#[test]
+fn close_fails_for_a_bay_that_is_not_there() {
+    let directory = TempDir::new().expect("temp dir");
+    let root = workbays_root(directory.path());
+    fs::create_dir_all(&root).expect("creates the root");
+    let bay = root.join("fix-retry");
+
+    let stderr = failure(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+
+    assert_eq!(stderr, format!("bay: no bay at {}\n", bay.display()));
+    assert!(
+        !root.join(".archive").exists(),
+        "a failed close created the archive"
+    );
+}
+
+#[test]
+fn close_for_a_missing_bay_changes_nothing() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let before = snapshot(directory.path());
+
+    failure(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "not-a-bay"],
+    ));
+
+    assert_eq!(
+        before,
+        snapshot(directory.path()),
+        "a failed close changed the working tree"
+    );
+}
+
+#[test]
+fn close_rejects_an_invalid_slug_before_the_configuration() {
+    let directory = TempDir::new().expect("temp dir");
+
+    // With no usable HOME the configuration cannot be resolved either, so the
+    // slug error proves which of the two is checked first.
+    let stderr = failure(&run_without_home(directory.path(), &["close", "Fix-Retry"]));
+
+    assert!(
+        stderr.starts_with("bay: invalid slug \"Fix-Retry\":"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn status_from_inside_the_archive_reports_the_archive() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived = only_archived(directory.path());
+
+    let stderr = failure(&run_from(directory.path(), &archived, &["status"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: no bay at {}: it is the archive, and an archived bay is not a target\n",
+            workbays_root(directory.path()).join(".archive").display()
+        )
     );
 }

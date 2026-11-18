@@ -69,3 +69,4 @@ record.
 | 2026-11-02 | [Implement bay in Rust](2026-11-02-implement-bay-in-rust.md) | Accepted |
 | 2026-11-13 | [Store user configuration in an XDG TOML file](2026-11-13-store-user-configuration-in-xdg-toml.md) | Accepted |
 | 2026-11-16 | [Locate bays by a manifest inside each bay](2026-11-16-locate-bays-by-a-manifest-in-each-bay.md) | Accepted |
+| 2026-11-17 | [Archive bays inside the workbays root](2026-11-17-archive-bays-inside-the-workbays-root.md) | Accepted |

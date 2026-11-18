@@ -7,6 +7,7 @@ pub mod error;
 pub mod manifest;
 
 use std::env;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
@@ -35,6 +36,17 @@ pub enum Command {
         /// Bay to report, defaulting to the bay holding the working directory
         slug: Option<String>,
         /// Render the bay as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Archive a bay, refusing if status finds work that is not safely stored
+    Close {
+        /// Bay to close, defaulting to the bay holding the working directory
+        slug: Option<String>,
+        /// Archive the bay even if status finds work that is not safely stored
+        #[arg(long)]
+        force: bool,
+        /// Render the archived bay as JSON
         #[arg(long)]
         json: bool,
     },
@@ -77,17 +89,7 @@ impl Cli {
                 }
             }
             Command::Status { slug, json } => {
-                let slug = slug.map(|slug| bay::Slug::parse(&slug)).transpose()?;
-                let resolved = config::load()?;
-                let root = resolved.config.absolute_workbays_root()?;
-                let path = match slug {
-                    Some(slug) => bay::find_named(root, &slug)?,
-                    None => {
-                        let from = env::current_dir()
-                            .map_err(|source| Error::WorkingDirectory { source })?;
-                        bay::find_containing(root, &from)?
-                    }
-                };
+                let (_, path) = target(slug.as_deref())?;
                 let status = bay::status(&path)?;
 
                 if json {
@@ -96,16 +98,37 @@ impl Cli {
                     println!("{}", status.describe(env::var_os("HOME")));
                 }
 
-                if status.manifest.version != manifest::VERSION {
-                    eprintln!(
-                        "warning: {} was written as manifest version {}; this version of bay understands version {}",
-                        path.join(manifest::FILE_NAME).display(),
-                        status.manifest.version,
-                        manifest::VERSION
-                    );
-                }
+                warn_manifest_version(&path, &status.manifest);
                 eprintln!(
                     "warning: bay status does not yet check the bay's projects, so uncommitted, stashed, and unpushed work is not reported"
+                );
+            }
+            Command::Close { slug, force, json } => {
+                let (root, path) = target(slug.as_deref())?;
+
+                // A bay is archived by renaming its directory, so a process
+                // whose working directory is inside it keeps that directory,
+                // now below the archive, and everything it writes lands there.
+                let left_behind = env::current_dir()
+                    .ok()
+                    .is_some_and(|from| bay::contains(&path, &from));
+
+                let archived = bay::close(&root, &path, force)?;
+
+                if json {
+                    println!("{}", archived.to_json()?);
+                } else {
+                    println!("{}", archived.describe(env::var_os("HOME")));
+                }
+
+                if left_behind {
+                    eprintln!(
+                        "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it"
+                    );
+                }
+                warn_manifest_version(&archived.path, &archived.manifest);
+                eprintln!(
+                    "warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work"
                 );
             }
             Command::Config { command } => match command {
@@ -130,4 +153,38 @@ impl Cli {
 
         Ok(())
     }
+}
+
+/// Warns when a manifest records a version this binary does not write.
+///
+/// The warning names the bay the manifest was read from, which for `bay close`
+/// is the archive, because that is where the manifest is once close returns.
+fn warn_manifest_version(bay: &Path, manifest: &manifest::Manifest) {
+    if manifest.version != manifest::VERSION {
+        eprintln!(
+            "warning: {} was written as manifest version {}; this version of bay understands version {}",
+            bay.join(manifest::FILE_NAME).display(),
+            manifest.version,
+            manifest::VERSION
+        );
+    }
+}
+
+/// Resolves the bay a command targets, along with the root it lives under.
+///
+/// A slug is validated before the configuration is read, so a name that cannot
+/// be used is reported before an environment problem.
+fn target(slug: Option<&str>) -> Result<(PathBuf, PathBuf), Error> {
+    let slug = slug.map(bay::Slug::parse).transpose()?;
+    let resolved = config::load()?;
+    let root = resolved.config.absolute_workbays_root()?.to_path_buf();
+    let path = match slug {
+        Some(slug) => bay::find_named(&root, &slug)?,
+        None => {
+            let from = env::current_dir().map_err(|source| Error::WorkingDirectory { source })?;
+            bay::find_containing(&root, &from)?
+        }
+    };
+
+    Ok((root, path))
 }

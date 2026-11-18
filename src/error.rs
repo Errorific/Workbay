@@ -163,6 +163,49 @@ pub enum Error {
     )]
     NotABay { path: PathBuf },
 
+    /// The safety check found work that closing the bay would discard.
+    #[error(
+        "refusing to close bay {}: it holds work that is not safely stored; use --force to archive it anyway",
+        path.display()
+    )]
+    BayNotSafeToClose { path: PathBuf },
+
+    /// A command was pointed inside the archive, whose bays are not targets.
+    #[error(
+        "no bay at {}: it is the archive, and an archived bay is not a target",
+        path.display()
+    )]
+    ArchiveIsNotABay { path: PathBuf },
+
+    /// Something already occupies the path a bay would be archived to.
+    #[error("cannot archive to {}: it already exists", path.display())]
+    ArchiveOccupied { path: PathBuf },
+
+    /// The path a bay would be archived to could not be inspected.
+    #[error("checking the archive destination {}: {source}", path.display())]
+    ReadArchiveDestination {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// The directory that holds archived bays could not be created.
+    #[error("creating archive directory {}: {source}", path.display())]
+    CreateArchive {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// The bay could not be moved into the archive.
+    #[error("moving bay {} to {}: {source}", from.display(), to.display())]
+    ArchiveBay {
+        from: PathBuf,
+        to: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
     /// The directory that holds bays is not there, so no bay can be named.
     #[error(
         "no bay at {}: workbays root {} is not a directory",

@@ -3,8 +3,8 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest and, as the task grows, the projects it touches. This document covers
 where bays live, what the manifest holds, how a command targets a bay, and how
-`bay create` and `bay status` work. Adding a project (`bay add`) and archiving
-the bay (`bay close`) are described with the commands that implement them.
+`bay create`, `bay status` and `bay close` work. Adding a project
+(`bay add`) is described with the command that implements it.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -42,7 +42,7 @@ Every bay has a `workbay.json` manifest in its root:
 | `version` | integer | Version of the manifest format, currently `1` |
 | `slug` | string | The task's name. It need not match the directory name once archived |
 | `created_at` | string | When the bay was created, as RFC 3339 in UTC to the second |
-| `archived_at` | string, optional | When the bay was archived. Absent while the bay is live |
+| `archived_at` | string, optional | When the bay was archived. Absent while the bay is live, except after a failed move or a restore, until the bay is closed again |
 
 Only facts that cannot be derived from the disk are stored. The projects a bay
 holds, the files that are not in any project, uncommitted changes, stashes, and
@@ -58,6 +58,10 @@ whole new one, never a truncated one.
 `version` identifies the manifest's shape. Workbay is pre-release, so the
 format can still change; a change that an existing manifest cannot be read
 under bumps `version`.
+
+A command that rewrites the manifest keeps the fields it does not understand,
+so a bay written by a later version is not damaged by an older `bay` closing
+it.
 
 The manifest and each command's `--json` output are the integration contract.
 Tools learn about a bay by reading them, not by linking against `bay`.
@@ -81,7 +85,7 @@ be real.
 
 A command that acts on one bay takes an optional slug. With a slug it targets
 `<root>/<slug>`; without one it targets the bay that holds the working
-directory. `bay status` follows this rule, and `bay add` and `bay close` will.
+directory. `bay status` and `bay close` follow this rule, and `bay add` will.
 
 The working directory is mapped to a bay by its first path component below the
 root, so a command run anywhere inside a bay, including inside a project inside
@@ -100,8 +104,9 @@ exactly as `bay create` validates one, which also stops a value such as
 
 An archived bay is not the bay a command targets, wherever the archive turns out
 to live, so a command run inside one reports an error rather than acting on it.
-Recognising an archived bay as a target is deferred until `bay close` settles
-where the archive lives.
+Recognising an archived bay as a target is deferred until something needs it;
+the archive's location is settled in
+[Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md).
 
 ## `bay create <slug>`
 
@@ -202,19 +207,120 @@ an unrecognised version is part of the
 What the bay's projects contain is not inspected yet, so `bay status` says
 nothing about whether the bay is safe to archive.
 
+## `bay close [slug]`
+
+`bay close` archives the bay a command targets:
+
+1. Confirm the target is a live bay and read its manifest.
+2. Ask the status check whether closing would discard work. Without `--force`,
+   refuse and change nothing when it would.
+3. Create the archive directory if it is missing, and refuse if this bay's
+   archive name is already taken.
+4. Write the manifest with `archived_at` set.
+5. Rename the bay into the archive.
+
+```console
+$ bay close fix-retry
+✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
+warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work
+```
+
+`--json` prints the archived bay for tools:
+
+```json
+{
+  "path": "/home/woba/workbays/.archive/20261117T221412Z-fix-retry",
+  "version": 1,
+  "slug": "fix-retry",
+  "created_at": "2026-11-17T22:14:07Z",
+  "archived_at": "2026-11-17T22:14:12Z"
+}
+```
+
+`path` is the bay's directory in the archive, not the directory it was in.
+`archived_at` is the same moment the directory name records. The warning goes
+to stderr in both forms. A manifest whose version is not the one this binary
+writes is reported on stderr, as `bay status` reports it, because close
+rewrites the manifest.
+
+The final component of `path` is the archive date and the slug, unless the
+manifest's slug is not a valid bay name, in which case it is the bay's
+directory name instead. `slug` always reports what the manifest holds, so it
+is not always the suffix of `path`.
+
+The manifest is written before the rename, so a failure in the last step leaves
+a live bay whose manifest records an archive date. Until it is closed again,
+`bay status` reports that bay as archived, because it reports the manifest as
+it stands. Repeating `bay close` rewrites the date and moves the bay, which is
+the failure mode that costs least. The other order would leave an archived bay
+with no archive date and nothing to fill it in.
+
+Closing twice is not idempotent: the second attempt finds no bay at the live
+path and reports that. Two closes running at the same time are not serialised,
+so one moves the bay and the other reports a failure, with nothing lost. They
+record their own archive dates, so if the two straddle a second boundary the
+directory name of the move that won and the date in the manifest it moved can
+differ by that second.
+
+### The archive
+
+An archived bay lives at `<root>/.archive/<YYYYMMDDTHHMMSSZ>-<slug>`. The
+archive is nested inside the workbays root so that closing is a rename on one
+filesystem rather than a copy, and so that one setting configures both. The
+archive is a dotfile, so a scan of the root for live bays excludes it.
+
+The timestamp is UTC to the second, written so that lexical order is
+chronological, which is what retention will read. The slug comes from the
+manifest, or from the bay's directory name when the manifest does not hold a
+valid [slug](#slugs). A manifest is not trusted to decide where its own bay
+moves, so a value outside the name grammar is replaced rather than used.
+`archived_at` in the manifest is the record of when the bay was archived; the
+directory name is a convenience for sorting and collision avoidance. See
+[Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md).
+
+A symbolic link at `.archive` is followed, so the archive may be a directory
+reached through a link, which is how the root itself may be set up. An archive
+on another filesystem fails at the rename. A bay whose directory name leaves no
+room for the archive date in an archive name fails earlier, when the
+destination is checked, so its manifest is not touched. Either way the bay
+stays live.
+
+### Refusing, and `--force`
+
+The decision comes from the status check, not from `bay close` re-testing the
+bay, so the two cannot disagree. Today the check reports every bay as safe to
+close, because it does not read the bay's contents at all, and `bay close` says
+so on stderr. When the scan lands, a refusal will report what it found, and
+`--force` will archive anyway after reporting what it discarded.
+
+### A working directory inside the bay
+
+A bay is archived by renaming its directory, so a shell or agent whose working
+directory is inside it keeps that directory, now below the archive, and
+everything it writes lands there. `bay close` warns when it leaves the caller
+behind, and the caller has to leave by hand. Moving the caller's shell would
+need a wrapper installed in the shell, which is deferred.
+
 ## Deferred
 
-These are deliberately absent until the commands that need them arrive:
+These are deliberately absent until something needs them:
 
 - **Projects.** `bay add` will clone a project from the store into the bay.
   Nothing about the project list is stored in the manifest.
 - **Status scanning.** `bay status` will scan the bay for uncommitted files,
   stashes, branches with commits on no remote, and detached commits, and will
   report directories in the root that are not bays. Until then it checks only
-  that the bay it targets exists and reads its manifest.
-- **Archiving.** `bay close` will archive a bay. The archive's location,
-  naming, and retention are decided with that command.
+  that the bay it targets exists and reads its manifest, and `bay close`
+  archives whatever it is given.
+- **Archive retention.** What purges an archive, and after how long, is not
+  decided. The directory names are written to make it a lexical comparison.
+- **Restoring an archived bay.** Bringing a bay back out of the archive means
+  reversing the rename, and no command does it yet. A bay restored by hand
+  keeps its archive date until it is closed again.
 - **Archived bays as targets.** Recognising an archived bay as the bay a
   command targets, including from a path that is not the configured root.
+- **Moving the caller.** `bay close` cannot change the working directory of the
+  process that ran it. Doing so needs a shell function installed in the user's
+  shell that reads the target directory from the binary, as worktrunk does.
 - **Per-bay files beyond the manifest**, such as agent instructions or sandbox
   configuration, when the features that read them land.

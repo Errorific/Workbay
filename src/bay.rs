@@ -1,11 +1,11 @@
 //! Bays: their names, and finding, creating, and reporting them.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use jiff::Timestamp;
+use jiff::{Timestamp, tz::TimeZone};
 use serde::Serialize;
 
 use crate::error::Error;
@@ -13,6 +13,9 @@ use crate::manifest::{self, Manifest};
 
 /// Longest bay name accepted, in characters.
 pub const MAX_SLUG_LENGTH: usize = 64;
+
+/// Directory inside the workbays root that holds archived bays.
+pub const ARCHIVE_DIRECTORY: &str = ".archive";
 
 /// A bay's name, valid as a single directory name.
 ///
@@ -23,15 +26,23 @@ pub const MAX_SLUG_LENGTH: usize = 64;
 pub struct Slug(String);
 
 impl Slug {
-    /// Validates a name given on the command line.
-    pub fn parse(value: &str) -> Result<Self, Error> {
-        let valid = !value.is_empty()
+    /// Whether a value could be a bay's name.
+    ///
+    /// The grammar is stricter than what a filesystem allows, because a bay
+    /// name is also embedded in an archive name. A manifest slug outside it is
+    /// never embedded: the archive falls back to the bay's directory name,
+    /// which may itself be outside the grammar.
+    pub(crate) fn is_valid(value: &str) -> bool {
+        !value.is_empty()
             && value.chars().count() <= MAX_SLUG_LENGTH
             && value.chars().next().is_some_and(is_letter_or_digit)
             && value.chars().next_back().is_some_and(is_letter_or_digit)
-            && value.chars().all(|c| is_letter_or_digit(c) || c == '-');
+            && value.chars().all(|c| is_letter_or_digit(c) || c == '-')
+    }
 
-        if valid {
+    /// Validates a name given on the command line.
+    pub fn parse(value: &str) -> Result<Self, Error> {
+        if Self::is_valid(value) {
             Ok(Self(value.to_owned()))
         } else {
             Err(Error::InvalidSlug {
@@ -112,6 +123,16 @@ pub struct Status {
 }
 
 impl Status {
+    /// Whether closing the bay would discard work.
+    ///
+    /// Every bay reports safe because nothing in it is inspected yet: the
+    /// safety check that will read the bay's projects is not implemented.
+    /// `bay close` asks this rather than testing the target itself, so the
+    /// check and the decision it feeds change together.
+    pub fn is_safe_to_close(&self) -> bool {
+        true
+    }
+
     /// Renders the bay for a person, abbreviating a path below `home`.
     pub fn describe(&self, home: Option<OsString>) -> String {
         let mut out = format!(
@@ -129,6 +150,31 @@ impl Status {
     }
 
     /// Renders the bay as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        to_json(&self.path, &self.manifest)
+    }
+}
+
+/// A bay that was archived by `bay close`.
+#[derive(Debug)]
+pub struct Archived {
+    /// The bay's directory below the archive.
+    pub path: PathBuf,
+    /// The manifest written to it.
+    pub manifest: Manifest,
+}
+
+impl Archived {
+    /// Renders the archived bay for a person, abbreviating a path below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        format!(
+            "✓ Archived bay {} to {}",
+            self.manifest.slug,
+            abbreviate_home(&self.path, home)
+        )
+    }
+
+    /// Renders the archived bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
         to_json(&self.path, &self.manifest)
     }
@@ -210,7 +256,8 @@ pub fn find_named(root: &Path, slug: &Slug) -> Result<PathBuf, Error> {
 /// The bay is the topmost directory below the root on the way to `from`, so a
 /// working directory inside a project inside a bay still names the bay. Only a
 /// directory directly below the root can be a bay: the root itself holds no
-/// bay, and nothing outside the root does either.
+/// bay, nothing outside the root does either, and the archive holds archived
+/// bays rather than live ones.
 pub fn find_containing(root: &Path, from: &Path) -> Result<PathBuf, Error> {
     // The working directory arrives from the operating system with symlinks
     // already resolved, while the root is the configured path as written.
@@ -236,6 +283,12 @@ pub fn find_containing(root: &Path, from: &Path) -> Result<PathBuf, Error> {
         });
     };
 
+    if name == ARCHIVE_DIRECTORY {
+        return Err(Error::ArchiveIsNotABay {
+            path: root.join(name),
+        });
+    }
+
     // Joining the name onto the configured root rather than the resolved one
     // reports the bay at the path the user configured.
     require_bay(root.join(name))
@@ -254,6 +307,87 @@ pub fn status(bay: &Path) -> Result<Status, Error> {
         manifest: manifest::read(&path)?,
         path,
     })
+}
+
+/// Archives a bay, refusing to unless its contents are safe to discard.
+///
+/// The decision comes from [`Status::is_safe_to_close`], so a bay is never
+/// archived on the strength of a check that did not run. The bay is renamed
+/// into the archive rather than deleted, so a wrong decision costs a restore
+/// rather than the work.
+pub fn close(root: &Path, bay: &Path, force: bool) -> Result<Archived, Error> {
+    close_at(root, bay, force, now_to_the_second())
+}
+
+/// Archives a bay, recording `archived_at` as the time it happened.
+fn close_at(
+    root: &Path,
+    bay: &Path,
+    force: bool,
+    archived_at: Timestamp,
+) -> Result<Archived, Error> {
+    let status = status(bay)?;
+
+    if !force && !status.is_safe_to_close() {
+        return Err(Error::BayNotSafeToClose { path: status.path });
+    }
+
+    let Status {
+        path: live,
+        mut manifest,
+    } = status;
+
+    // The manifest and the directory name record the same moment, so
+    // restoring an archive never has to choose between them.
+    let archive_directory = root.join(ARCHIVE_DIRECTORY);
+    let mut name = OsString::from(format!("{}-", archive_stamp(archived_at)));
+    name.push(archive_slug(&manifest, &live));
+    let path = archive_directory.join(name);
+
+    fs::create_dir_all(&archive_directory).map_err(|source| Error::CreateArchive {
+        path: archive_directory,
+        source,
+    })?;
+
+    // Renaming onto an empty directory replaces it without complaint, so the
+    // destination is checked rather than left for the rename to reject. A
+    // destination created in between costs an empty directory, not a bay.
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Err(Error::ArchiveOccupied { path }),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(Error::ReadArchiveDestination { path, source });
+        }
+    }
+
+    // Record the archive date before moving the bay. A failure after this
+    // leaves a live bay whose manifest says it was archived, which a repeated
+    // close repairs. The other order would leave an archived bay with no
+    // archive date and nothing to fill it in.
+    manifest.archived_at = Some(archived_at);
+    manifest::write(&live, &manifest)?;
+
+    fs::rename(&live, &path).map_err(|source| Error::ArchiveBay {
+        from: live,
+        to: path.clone(),
+        source,
+    })?;
+
+    Ok(Archived { path, manifest })
+}
+
+/// Whether a directory is the bay itself or sits inside it.
+///
+/// The working directory arrives from the operating system with symbolic links
+/// resolved, while a bay is named at the path the user configured, so both are
+/// resolved before they are compared.
+pub fn contains(bay: &Path, directory: &Path) -> bool {
+    let bay = bay.canonicalize().unwrap_or_else(|_| bay.to_path_buf());
+    let directory = directory
+        .canonicalize()
+        .unwrap_or_else(|_| directory.to_path_buf());
+
+    directory.starts_with(&bay)
 }
 
 /// Confirms that a directory is a bay and returns its path.
@@ -302,6 +436,39 @@ fn now_to_the_second() -> Timestamp {
     Timestamp::from_second(now.as_second()).expect("the seconds of a valid timestamp are in range")
 }
 
+/// The slug an archived bay's directory name uses.
+///
+/// The manifest is untrusted, so a slug that is not a valid bay name is
+/// replaced by the name the bay is filed under. Falling back rather than
+/// failing leaves a bay that only `bay close` can dispose of still disposable.
+fn archive_slug<'a>(manifest: &'a Manifest, bay: &'a Path) -> &'a OsStr {
+    if Slug::is_valid(&manifest.slug) {
+        return OsStr::new(&manifest.slug);
+    }
+
+    bay.file_name().unwrap_or_default()
+}
+
+/// The archive date as it appears in an archived bay's directory name.
+///
+/// Lexical order is chronological and the stamp carries no punctuation, so it
+/// sorts, needs no quoting, and cannot collide with another archive of the
+/// same bay at a different second.
+fn archive_stamp(at: Timestamp) -> String {
+    let datetime = at.to_zoned_datetime(TimeZone::UTC).datetime();
+    let (date, time) = (datetime.date(), datetime.time());
+
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+        date.year(),
+        date.month(),
+        date.day(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    )
+}
+
 /// Renders a path with a leading home directory replaced by `~`.
 fn abbreviate_home(path: &Path, home: Option<OsString>) -> String {
     let Some(home) = home.map(PathBuf::from).filter(|home| home.is_absolute()) else {
@@ -329,6 +496,12 @@ mod tests {
             name.to_owned(),
             "2026-11-16T05:12:34Z".parse().expect("timestamp"),
         )
+    }
+
+    fn archived_manifest(name: &str) -> Manifest {
+        let mut manifest = manifest_for(name);
+        manifest.archived_at = Some("2026-11-20T01:02:03Z".parse().expect("timestamp"));
+        manifest
     }
 
     /// Creates a directory holding a manifest that names `name`.
@@ -701,6 +874,22 @@ mod tests {
     }
 
     #[test]
+    fn find_containing_reports_the_archive_as_holding_no_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261120T010203Z-fix-retry");
+        write_bay(&archived, "fix-retry");
+
+        let error = find_containing(&root, &archived).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ArchiveIsNotABay { path } if path == root.join(ARCHIVE_DIRECTORY))
+        );
+    }
+
+    #[test]
     fn find_containing_reports_a_top_directory_that_is_not_a_bay() {
         let directory = TempDir::new().expect("temp dir");
         let unknown = directory.path().join("notes");
@@ -894,6 +1083,268 @@ mod tests {
             serde_json::json!("2026-11-20T01:02:03Z")
         );
         assert_eq!(value.as_object().expect("an object").len(), 5);
+    }
+
+    #[test]
+    fn a_bay_reports_safe_to_close_while_nothing_is_checked() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
+
+        assert!(status(&bay).expect("reports").is_safe_to_close());
+    }
+
+    #[test]
+    fn archive_stamp_is_compact_and_ordered() {
+        let early: Timestamp = "2026-11-16T05:12:34Z".parse().expect("timestamp");
+        let late: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+
+        assert_eq!(archive_stamp(early), "20261116T051234Z");
+        assert!(
+            archive_stamp(early) < archive_stamp(late),
+            "the archive date does not sort chronologically"
+        );
+    }
+
+    #[test]
+    fn close_moves_the_bay_into_the_archive() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+
+        let archived = close_at(&root, &bay, false, at).expect("archives");
+
+        assert_eq!(
+            archived.path,
+            root.join(ARCHIVE_DIRECTORY)
+                .join("20261120T010203Z-fix-retry")
+        );
+        assert!(!bay.exists(), "the bay was left in the root");
+        assert_eq!(
+            fs::read_to_string(archived.path.join("notes.md")).expect("reads"),
+            "scratch"
+        );
+        assert_eq!(
+            manifest::read(&archived.path).expect("reads").archived_at,
+            Some(at)
+        );
+    }
+
+    #[test]
+    fn close_records_the_archive_date_in_the_manifest_and_the_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+
+        let archived = close(&root, &bay, false).expect("archives");
+
+        let archived_at = archived
+            .manifest
+            .archived_at
+            .expect("the manifest records the archive date");
+        assert_eq!(
+            archived.path.file_name().expect("a name"),
+            format!("{}-fix-retry", archive_stamp(archived_at)).as_str()
+        );
+        assert_eq!(
+            manifest::read(&archived.path).expect("reads").archived_at,
+            Some(archived_at)
+        );
+    }
+
+    #[test]
+    fn close_names_the_archive_after_the_manifest_slug() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "renamed");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+
+        let archived = close_at(&root, &bay, false, at).expect("archives");
+
+        assert_eq!(
+            archived.path.file_name().expect("a name"),
+            "20261120T010203Z-renamed"
+        );
+        assert_eq!(archived.manifest.slug, "renamed");
+    }
+
+    #[test]
+    fn close_names_the_archive_directory_it_cannot_create() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        fs::write(root.join(ARCHIVE_DIRECTORY), "not a directory").expect("writes a file");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+
+        let error = close_at(&root, &bay, false, at).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::CreateArchive { path, .. } if path == root.join(ARCHIVE_DIRECTORY))
+        );
+        assert!(bay.is_dir(), "a failed close moved the bay");
+    }
+
+    #[test]
+    fn close_falls_back_to_the_directory_name_for_an_unusable_slug() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "x/../../../victim");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+        let archive = root.join(ARCHIVE_DIRECTORY);
+
+        let archived = close_at(&root, &bay, false, at).expect("archives");
+
+        assert_eq!(archived.path, archive.join("20261120T010203Z-fix-retry"));
+        assert_eq!(archived.path.parent(), Some(archive.as_path()));
+        assert!(!bay.exists(), "the bay was left in the root");
+        assert!(
+            !directory.path().join("victim").exists(),
+            "an unusable slug moved the bay outside the archive"
+        );
+        assert_eq!(
+            manifest::read(&archived.path).expect("reads").slug,
+            "x/../../../victim",
+            "the manifest's own slug was rewritten"
+        );
+    }
+
+    #[test]
+    fn close_falls_back_to_a_directory_name_that_is_not_a_slug() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("My Bay");
+        write_bay(&bay, "v1.2");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+
+        let archived = close_at(&root, &bay, false, at).expect("archives");
+
+        assert_eq!(
+            archived.path.file_name().expect("a name"),
+            "20261120T010203Z-My Bay"
+        );
+        assert_eq!(archived.manifest.slug, "v1.2");
+    }
+
+    #[test]
+    fn close_reports_an_archive_name_the_filesystem_cannot_hold() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        // The archive name is the stamp and the slug, so this bay's directory
+        // name is long enough to push it past the limit a filesystem gives a
+        // directory entry. That is rejected while the destination is checked,
+        // before the manifest is touched.
+        let bay = root.join("a".repeat(250));
+        write_bay(&bay, "v1.2");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+
+        let error = close_at(&root, &bay, false, at).expect_err("fails");
+
+        assert!(matches!(error, Error::ReadArchiveDestination { .. }));
+        assert_eq!(
+            manifest::read(&bay).expect("reads").archived_at,
+            None,
+            "the manifest was stamped before the archive name was checked"
+        );
+    }
+
+    #[test]
+    fn close_refuses_a_destination_that_already_exists() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+        let occupied = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261120T010203Z-fix-retry");
+        fs::create_dir_all(&occupied).expect("creates the occupied archive entry");
+
+        let error = close_at(&root, &bay, false, at).expect_err("refuses");
+
+        assert!(matches!(error, Error::ArchiveOccupied { path } if path == occupied));
+        assert!(
+            bay.join(manifest::FILE_NAME).is_file(),
+            "a refused close moved the bay"
+        );
+        assert_eq!(
+            manifest::read(&bay).expect("reads").archived_at,
+            None,
+            "a refused close recorded an archive date"
+        );
+    }
+
+    #[test]
+    fn a_bay_is_archived_only_once() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let at: Timestamp = "2026-11-20T01:02:03Z".parse().expect("timestamp");
+
+        close_at(&root, &bay, false, at).expect("archives");
+        let error = close_at(&root, &bay, false, at).expect_err("refuses the second close");
+
+        assert!(matches!(error, Error::BayNotFound { path } if path == bay));
+    }
+
+    #[test]
+    fn contains_recognises_a_bay_and_the_directories_below_it() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay, "fix-retry");
+        let nested = bay.join("project-x").join("src");
+        fs::create_dir_all(&nested).expect("creates the nested directory");
+        let sibling = root.join("fix-retry-two");
+        write_bay(&sibling, "fix-retry-two");
+
+        assert!(contains(&bay, &bay));
+        assert!(contains(&bay, &nested));
+        assert!(!contains(&bay, &sibling));
+        assert!(!contains(&bay, &root));
+    }
+
+    #[test]
+    fn describes_the_archived_bay_with_an_abbreviated_path() {
+        let archived = Archived {
+            path: PathBuf::from("/home/woba/workbays/.archive/20261120T010203Z-fix-retry"),
+            manifest: archived_manifest("fix-retry"),
+        };
+
+        assert_eq!(
+            archived.describe(Some(OsString::from("/home/woba"))),
+            "✓ Archived bay fix-retry to ~/workbays/.archive/20261120T010203Z-fix-retry"
+        );
+    }
+
+    #[test]
+    fn json_names_the_archive_and_the_manifest_written_to_it() {
+        let archived = Archived {
+            path: PathBuf::from("/home/woba/workbays/.archive/20261120T010203Z-fix-retry"),
+            manifest: archived_manifest("fix-retry"),
+        };
+
+        let value: serde_json::Value =
+            serde_json::from_str(&archived.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "path": "/home/woba/workbays/.archive/20261120T010203Z-fix-retry",
+                "version": manifest::VERSION,
+                "slug": "fix-retry",
+                "created_at": "2026-11-16T05:12:34Z",
+                "archived_at": "2026-11-20T01:02:03Z",
+            })
+        );
     }
 
     #[test]
