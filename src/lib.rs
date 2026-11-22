@@ -5,6 +5,7 @@ pub mod bay;
 pub mod config;
 pub mod error;
 pub mod manifest;
+pub mod repo;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,16 @@ pub enum Command {
         /// Name of the new bay, which becomes its directory name
         slug: String,
         /// Render the created bay as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Clone a repository into a bay
+    Add {
+        /// Repository to clone, as an https or ssh URL, or user@host:path
+        url: String,
+        /// Bay to add it to, defaulting to the bay holding the working directory
+        slug: Option<String>,
+        /// Render the added project as JSON
         #[arg(long)]
         json: bool,
     },
@@ -86,6 +97,16 @@ impl Cli {
                     println!("{}", created.to_json()?);
                 } else {
                     println!("{}", created.describe(env::var_os("HOME")));
+                }
+            }
+            Command::Add { url, slug, json } => {
+                let repo = repo::Repo::parse(&url)?;
+                let (_, path) = target(slug.as_deref())?;
+                let added = repo::add(&path, &repo)?;
+                if json {
+                    println!("{}", added.to_json()?);
+                } else {
+                    println!("{}", added.describe(env::var_os("HOME")));
                 }
             }
             Command::Status { slug, json } => {

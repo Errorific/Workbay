@@ -6,20 +6,16 @@ lives in [docs/design/](docs/design/) and [docs/development/](docs/development/)
 
 ## Bird's Eye View
 
-Workbay manages three kinds of directory: the store, bays, and the archive.
+Workbay manages two kinds of directory: bays and the archive.
 
 ```text
-                 kept current by an
-                 external sync tool
-                         |
-                         v
-+-------------------------------------------+
-| Store (read only)                         |
-|   pristine checkouts, one per project     |
-+-------------------------------------------+
-           |                     |
-           | git clone           | git clone
-           v                     v
++---------------------------+
+| Project's remote          |
+|   https or ssh URL        |
++---------------------------+
+             |
+             | bay add (git clone)
+             v
 +---------------------+   +---------------------+
 | Bay: task-a         |   | Bay: task-b         |
 |   manifest          |   |   manifest          |
@@ -37,12 +33,11 @@ Workbay manages three kinds of directory: the store, bays, and the archive.
 +---------------------+
 ```
 
-The store is a set of pristine checkouts kept up to date by an external tool.
-`bay add` populates a bay with a local `git clone` from the store, then points
-`origin` at the project's real upstream. A clone from the same filesystem
-hardlinks object files, so each bay's git data is close to free, and because the
-clone reads through git it gets a consistent snapshot even while the store is
-being updated.
+`bay add` populates a bay by cloning a project from its remote URL. Each
+project is a full clone with its own refs, stash, and config, so every bay can
+check out `main` at the same time and no git state is shared between bays. A
+read-only store of pristine local checkouts, cloned from instead of the remote,
+is a planned faster source rather than part of the current implementation.
 
 Inside a bay, agents work across projects freely. Branches created in a bay
 exist only there until they are pushed, which makes closing a bay the dangerous
@@ -58,8 +53,8 @@ The major responsibilities are:
 - **Config** -- resolves the user configuration file, applies defaults when it
   is absent, and seeds a starter file. See
   [Configuration](docs/design/configuration.md).
-- **Store** -- resolves a project name to a pristine checkout and its upstream
-  remote.
+- **Project** -- validates a repository URL, derives the directory name from
+  it, and clones the repository into a bay.
 - **Bay** -- a task's directory, with operations to create it, report it, add
   projects to it, and archive it. A command targets a bay by slug or by the
   working directory. See [Bays](docs/design/bays.md).
@@ -74,11 +69,12 @@ The major responsibilities are:
 
 ## Architectural Invariants
 
-- **The store is never worked in.** Bays are populated from the store; nothing
-  writes to it except the external sync tool. It holds no dependency
-  directories, virtual environments, or uncommitted files.
 - **Each bay is self-contained.** Repositories in a bay are full clones, never
   worktrees, so no git state is shared between bays.
+- **Only remote URLs are accepted as project sources.** `bay add` accepts
+  https, ssh, and scp-like URLs, and rejects git's other transports in the URL
+  it is given, because `ext::` runs a command and a local path would clone
+  whatever the caller can reach rather than a remote.
 - **Close archives, it doesn't delete.** A bug in the safety check should cost a
   restore, not lost work.
 - **Safety checks read the disk, not the manifest.** The manifest lives in the

@@ -5,13 +5,21 @@ use std::time::SystemTime;
 
 use tempfile::TempDir;
 
+/// A `bay` command with its configuration, home, and locale isolated.
+fn bay_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bay"));
+    command
+        .env("XDG_CONFIG_HOME", directory)
+        .env("HOME", directory)
+        .env("LC_ALL", "C");
+    command
+}
+
 /// Runs `bay` with its configuration and home directory pointed at
 /// `directory`, so no test can read or write the real user configuration, home
 /// directory, or workbays.
 fn run_in(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bay"))
-        .env("XDG_CONFIG_HOME", directory)
-        .env("HOME", directory)
+    bay_command(directory)
         .args(arguments)
         .output()
         .expect("failed to run bay")
@@ -21,10 +29,8 @@ fn run_in(directory: &Path, arguments: &[&str]) -> Output {
 /// `directory`, inside `working`, so a command that targets a bay by the
 /// working directory sees the one the test intends.
 fn run_from(directory: &Path, working: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bay"))
+    bay_command(directory)
         .current_dir(working)
-        .env("XDG_CONFIG_HOME", directory)
-        .env("HOME", directory)
         .args(arguments)
         .output()
         .expect("failed to run bay")
@@ -34,9 +40,8 @@ fn run_from(directory: &Path, working: &Path, arguments: &[&str]) -> Output {
 /// inside `directory`, so a path that is wrongly treated as relative is
 /// visible.
 fn run_without_home(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bay"))
+    bay_command(directory)
         .current_dir(directory)
-        .env("XDG_CONFIG_HOME", directory)
         .env_remove("HOME")
         .args(arguments)
         .output()
@@ -55,6 +60,97 @@ fn write_config(directory: &Path, text: &str) {
     let path = config_path(directory);
     fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
     fs::write(path, text).expect("writes file");
+}
+
+/// A git command isolated from the user's configuration and identity.
+fn git_command(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", directory.join(".gitconfig-unused"))
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .env("LC_ALL", "C");
+    command
+}
+
+/// Runs `git` in `directory` with a configuration isolated from the user's, so
+/// a test does not depend on global git settings.
+fn git_in(directory: &Path, arguments: &[&str]) {
+    let output = git_command(directory)
+        .args(arguments)
+        .output()
+        .expect("failed to run git");
+
+    assert!(
+        output.status.success(),
+        "git {arguments:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Creates a repository with one commit, for a clone to read.
+fn create_repo(path: &Path) {
+    create_repo_on(path, "main");
+}
+
+/// Creates a repository with one commit on `branch`, for a clone to read.
+fn create_repo_on(path: &Path, branch: &str) {
+    fs::create_dir_all(path).expect("creates the repository directory");
+    let initial_branch = format!("--initial-branch={branch}");
+    git_in(path, &["init", &initial_branch]);
+    fs::write(path.join("README.md"), "readme\n").expect("writes a file");
+    git_in(path, &["add", "README.md"]);
+    git_in(path, &["commit", "-m", "initial"]);
+}
+
+/// Runs `git` in `directory` with the same isolation as [`git_in`] and returns
+/// its standard output.
+fn git_stdout(directory: &Path, arguments: &[&str]) -> String {
+    let output = git_command(directory)
+        .args(arguments)
+        .output()
+        .expect("failed to run git");
+
+    assert!(
+        output.status.success(),
+        "git {arguments:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    String::from_utf8(output.stdout).expect("stdout is UTF-8")
+}
+
+/// Points `url` at `source` in a git configuration file that `bay` will read,
+/// so a clone reads a repository on disk rather than the network.
+fn rewrite_url(directory: &Path, url: &str, source: &Path) -> PathBuf {
+    let path = directory.join("gitconfig");
+    fs::write(
+        &path,
+        format!("[url \"{}\"]\n\tinsteadOf = {url}\n", source.display()),
+    )
+    .expect("writes the git configuration");
+
+    path
+}
+
+/// Runs `bay` with git's global configuration replaced by `git_config`.
+fn run_with_git_config(
+    directory: &Path,
+    working: &Path,
+    git_config: &Path,
+    arguments: &[&str],
+) -> Output {
+    bay_command(directory)
+        .current_dir(working)
+        .env("GIT_CONFIG_GLOBAL", git_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(arguments)
+        .output()
+        .expect("failed to run bay")
 }
 
 fn success(output: &Output) -> String {
@@ -590,6 +686,400 @@ fn create_rejects_a_slug_that_would_escape_the_root() {
         "unexpected stderr: {stderr}"
     );
     assert!(!directory.path().join("escape").exists());
+}
+
+#[test]
+fn add_clones_a_repository_into_the_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let source = directory.path().join("source");
+    create_repo(&source);
+    let git_config = rewrite_url(
+        directory.path(),
+        "https://example.invalid/repo.git",
+        &source,
+    );
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let manifest = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
+
+    let stdout = success(&run_with_git_config(
+        directory.path(),
+        directory.path(),
+        &git_config,
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert_eq!(
+        stdout,
+        "✓ Added project repo to ~/workbays/fix-retry/repo\n"
+    );
+    assert_eq!(
+        fs::read_to_string(bay.join("repo").join("README.md")).expect("reads"),
+        "readme\n"
+    );
+    assert!(
+        bay.join("repo").join(".git").is_dir(),
+        "the project is not a full clone"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("repo"), &["remote", "get-url", "origin"]).trim(),
+        "https://example.invalid/repo.git",
+        "the clone did not keep the URL it was given as origin"
+    );
+    assert_eq!(
+        fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest"),
+        manifest,
+        "adding a project changed the manifest"
+    );
+}
+
+#[test]
+fn add_checks_out_the_remotes_default_branch() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let source = directory.path().join("source");
+    create_repo_on(&source, "trunk");
+    let git_config = rewrite_url(
+        directory.path(),
+        "https://example.invalid/repo.git",
+        &source,
+    );
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    success(&run_with_git_config(
+        directory.path(),
+        directory.path(),
+        &git_config,
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert_eq!(
+        git_stdout(&bay.join("repo"), &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "trunk"
+    );
+}
+
+#[test]
+fn add_prints_the_project_as_json() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let source = directory.path().join("source");
+    create_repo(&source);
+    let git_config = rewrite_url(
+        directory.path(),
+        "https://example.invalid/repo.git",
+        &source,
+    );
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stdout = success(&run_with_git_config(
+        directory.path(),
+        directory.path(),
+        &git_config,
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "fix-retry",
+            "--json",
+        ],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": bay.join("repo"),
+            "name": "repo",
+            "url": "https://example.invalid/repo.git",
+        })
+    );
+}
+
+#[test]
+fn add_targets_the_bay_that_holds_the_working_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let source = directory.path().join("source");
+    create_repo(&source);
+    let git_config = rewrite_url(
+        directory.path(),
+        "https://example.invalid/repo.git",
+        &source,
+    );
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stdout = success(&run_with_git_config(
+        directory.path(),
+        &bay,
+        &git_config,
+        &["add", "https://example.invalid/repo.git"],
+    ));
+
+    assert_eq!(
+        stdout,
+        "✓ Added project repo to ~/workbays/fix-retry/repo\n"
+    );
+    assert!(bay.join("repo").join("README.md").is_file());
+}
+
+#[test]
+fn add_refuses_an_existing_project_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    fs::create_dir_all(bay.join("repo")).expect("creates the occupied directory");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot add a project to {}: it already exists; if an earlier add was interrupted, remove the leftover and retry\n",
+            bay.join("repo").display()
+        )
+    );
+    assert!(
+        bay.join("repo").is_dir(),
+        "a refused add changed the existing directory"
+    );
+}
+
+#[test]
+fn add_refuses_a_file_where_the_project_belongs() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    fs::write(bay.join("repo"), "not a project").expect("writes a file");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot add a project to {}: it already exists; if an earlier add was interrupted, remove the leftover and retry\n",
+            bay.join("repo").display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(bay.join("repo")).expect("reads"),
+        "not a project"
+    );
+}
+
+#[test]
+fn add_removes_the_directory_when_the_clone_fails() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let missing = directory.path().join("missing");
+    let git_config = rewrite_url(
+        directory.path(),
+        "https://example.invalid/repo.git",
+        &missing,
+    );
+    let destination = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    let stderr = failure(&run_with_git_config(
+        directory.path(),
+        directory.path(),
+        &git_config,
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert!(
+        stderr.starts_with(&format!(
+            "bay: cloning https://example.invalid/repo.git into {}: ",
+            destination.display()
+        )),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("does not appear to be a git repository"),
+        "git's explanation is missing: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Cloning into"),
+        "git's progress line was reported as the failure: {stderr}"
+    );
+    assert!(
+        !destination.exists(),
+        "the failed clone left a directory behind"
+    );
+}
+
+#[test]
+fn add_removes_a_clone_that_failed_after_writing_files() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let source = directory.path().join("source");
+    create_repo(&source);
+
+    // A tree entry longer than the filesystem allows lets the clone write its
+    // git data and then fail during checkout, leaving a populated directory for
+    // the cleanup to remove.
+    let blob_file = directory.path().join("blob");
+    fs::write(&blob_file, "x").expect("writes a blob");
+    let blob_file = blob_file.to_str().expect("the path is UTF-8").to_owned();
+    let blob = git_stdout(&source, &["hash-object", "-w", &blob_file])
+        .trim()
+        .to_owned();
+    let long_name = "a".repeat(300);
+    let cacheinfo = format!("100644,{blob},{long_name}");
+    git_in(
+        &source,
+        &["update-index", "--add", "--cacheinfo", &cacheinfo],
+    );
+    let tree = git_stdout(&source, &["write-tree"]).trim().to_owned();
+    let commit = git_stdout(&source, &["commit-tree", &tree, "-m", "long path"])
+        .trim()
+        .to_owned();
+    git_in(&source, &["update-ref", "refs/heads/main", &commit]);
+
+    let git_config = rewrite_url(
+        directory.path(),
+        "https://example.invalid/repo.git",
+        &source,
+    );
+    let destination = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    let stderr = failure(&run_with_git_config(
+        directory.path(),
+        directory.path(),
+        &git_config,
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert!(
+        stderr.contains("unable to checkout working tree"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Cloning into"),
+        "git's progress line was reported as the failure: {stderr}"
+    );
+    assert!(
+        !stderr.contains("You can inspect what was checked out"),
+        "git's checkout instructions reached the user after the clone was removed: {stderr}"
+    );
+    assert!(
+        stderr.contains("the directory was removed"),
+        "the error did not say the directory was removed: {stderr}"
+    );
+    assert!(
+        !destination.exists(),
+        "the failed clone left its files behind"
+    );
+}
+
+#[test]
+fn add_rejects_urls_bay_cannot_clone() {
+    let directory = TempDir::new().expect("temp dir");
+
+    for url in [
+        "git://example.invalid/repo.git",
+        "http://example.invalid/repo.git",
+    ] {
+        let stderr = failure(&run_in(directory.path(), &["add", url, "fix-retry"]));
+
+        assert_eq!(
+            stderr,
+            format!(
+                "bay: invalid repository URL \"{url}\": use an https:// or ssh:// URL, or the user@host:path form\n"
+            )
+        );
+    }
+
+    assert!(
+        !workbays_root(directory.path()).exists(),
+        "a rejected URL created the workbays directory"
+    );
+}
+
+#[test]
+fn add_rejects_a_repository_name_that_cannot_be_a_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let url = "https://example.invalid/.hidden";
+
+    let stderr = failure(&run_in(directory.path(), &["add", url, "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot add a project from \"{url}\": the repository name \".hidden\" cannot be used as a directory name\n"
+        )
+    );
+    assert!(
+        !workbays_root(directory.path()).exists(),
+        "a rejected repository name created the workbays directory"
+    );
+}
+
+#[test]
+fn add_rejects_a_transport_that_runs_a_command() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_in(directory.path(), &["add", "ext::sh", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        "bay: invalid repository URL \"ext::sh\": use an https:// or ssh:// URL, or the user@host:path form\n"
+    );
+}
+
+#[test]
+fn add_rejects_an_invalid_slug() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "https://example.invalid/repo.git", "Fix-Retry"],
+    ));
+
+    assert!(
+        stderr.starts_with("bay: invalid slug \"Fix-Retry\":"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn add_fails_for_a_bay_that_is_not_there() {
+    let directory = TempDir::new().expect("temp dir");
+    let root = workbays_root(directory.path());
+    fs::create_dir_all(&root).expect("creates the root");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!("bay: no bay at {}\n", root.join("fix-retry").display())
+    );
+}
+
+#[test]
+fn add_fails_without_a_home_directory() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_without_home(
+        directory.path(),
+        &["add", "https://example.invalid/repo.git", "fix-retry"],
+    ));
+
+    assert_eq!(
+        stderr,
+        "bay: workbays_root uses ~ but HOME is not set to an absolute path\n"
+    );
 }
 
 #[test]

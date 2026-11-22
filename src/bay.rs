@@ -492,7 +492,7 @@ fn archive_stamp(at: Timestamp) -> String {
 }
 
 /// Renders a path with a leading home directory replaced by `~`.
-fn abbreviate_home(path: &Path, home: Option<OsString>) -> String {
+pub(crate) fn abbreviate_home(path: &Path, home: Option<OsString>) -> String {
     let Some(home) = home.map(PathBuf::from).filter(|home| home.is_absolute()) else {
         return path.display().to_string();
     };

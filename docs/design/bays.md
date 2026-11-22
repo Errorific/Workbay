@@ -3,8 +3,7 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest and, as the task grows, the projects it touches. This document covers
 where bays live, what the manifest holds, how a command targets a bay, and how
-`bay create`, `bay status` and `bay close` work. Adding a project
-(`bay add`) is described with the command that implements it.
+`bay create`, `bay add`, `bay status` and `bay close` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -88,7 +87,7 @@ be real.
 
 A command that acts on one bay takes an optional slug. With a slug it targets
 `<root>/<slug>`; without one it targets the bay that holds the working
-directory. `bay status` and `bay close` follow this rule, and `bay add` will.
+directory. `bay add`, `bay status` and `bay close` follow this rule.
 
 The working directory is mapped to a bay by its first path component below the
 root, so a command run anywhere inside a bay, including inside a project inside
@@ -171,6 +170,68 @@ and `archived_at` are the manifest's. `slug` is the bay's name, which is the
 name of its directory, and it is rendered lossily the same way `path` is.
 Fields may be added, so consumers must ignore keys they do not recognise;
 existing fields are not renamed or removed.
+
+## `bay add <url>`
+
+`bay add` clones a repository into the bay a command targets:
+
+1. Validate the URL and derive the project's directory name from it.
+2. Confirm the target is a live bay.
+3. Create `<bay>/<name>` exclusively, so an existing directory or file at that
+   path is an error that names the path.
+4. Run `git clone <url> <bay>/<name>`.
+5. If the clone fails, remove the directory this attempt created and report
+   git's explanation. A retry is therefore not blocked by a partial clone.
+
+The result is a full clone with `origin` set to the URL it was given and the
+remote's default branch checked out. That is what lets two bays check out
+`main` at the same time. No project setup is run, and submodules are not
+initialised, since that is project setup.
+
+A process killed while git is cloning cannot clean up after itself, so it can
+leave the destination directory behind. The next `bay add` for that project
+reports the collision, and removing the directory allows a retry.
+
+### Accepted URLs
+
+Only `https://`, `ssh://`, and the scp-like `[user@]host:path` form are
+accepted. Git's other transports are rejected, including `file://`, `git://`,
+`http://`, and `ext::`. The `ext::` transport runs a command, and a local path
+would clone whatever the caller can reach rather than a remote.
+
+| URL | Project name |
+|---|---|
+| `https://github.com/owner/repo.git` | `repo` |
+| `ssh://git@github.com:2222/owner/repo.git` | `repo` |
+| `git@github.com:owner/repo.git` | `repo` |
+| `git@github.com:group/subgroup/repo.git` | `repo` |
+
+The name is the last path segment with a trailing `.git` removed. It must be a
+single directory name, so a name that is empty, is `.` or `..`, or begins with
+a dot is rejected before anything is cloned. Two repositories with the same
+name collide even when they come from different owners, and adding the second
+is an error.
+
+### Output
+
+```console
+$ bay add git@github.com:owner/repo.git fix-retry
+✓ Added project repo to ~/workbays/fix-retry/repo
+```
+
+`--json` prints the same project for tools:
+
+```json
+{
+  "path": "/home/woba/workbays/fix-retry/repo",
+  "name": "repo",
+  "url": "git@github.com:owner/repo.git"
+}
+```
+
+`path` is absolute, rendered lossily when it is not valid UTF-8. `name` is the
+project's directory name and `url` is the string it was cloned from. Fields may
+be added, so consumers must ignore keys they do not recognise.
 
 ## `bay status [slug]`
 
@@ -316,8 +377,10 @@ need a wrapper installed in the shell, which is deferred.
 
 These are deliberately absent until something needs them:
 
-- **Projects.** `bay add` will clone a project from the store into the bay.
-  Nothing about the project list is stored in the manifest.
+- **Cloning from a store and project setup.** `bay add` currently clones from
+  the URL it is given and runs no setup. Cloning from a local store of pristine
+  checkouts, and running a project's setup, are not implemented. Nothing about
+  the project list is stored in the manifest.
 - **Status scanning.** `bay status` will scan the bay for uncommitted files,
   stashes, branches with commits on no remote, and detached commits, and will
   report directories in the root that are not bays. Until then it checks only

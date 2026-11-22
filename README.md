@@ -33,9 +33,8 @@ task.
 - The agent starts in the bay, works out which projects it is likely to need,
   and adds them. More projects can be added at any point, for example when a
   service change turns out to need an infrastructure change.
-- Projects are cloned into the bay from a local store of pristine checkouts, so
-  each bay has its own refs, stash, and config, and every bay can check out
-  `main` at the same time.
+- Projects are cloned into the bay from their remotes, so each bay has its own
+  refs, stash, and config, and every bay can check out `main` at the same time.
 - The bay persists between sessions until the task is complete. Closing it
   checks that no unpushed or uncommitted work would be lost, then archives it.
 
@@ -55,14 +54,16 @@ The initial command set:
 | Command | Purpose |
 |---|---|
 | `bay create <slug>` | Create a bay and its manifest |
-| `bay add <project>` | Clone a project from the store into the current bay and run its setup |
+| `bay add <url>` | Clone a repository from an https or ssh URL into a bay |
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
 
-The command set is landing one command at a time. `bay status` currently reports
-the bay it targets and its manifest; scanning the bay's projects for work that
-is not safely pushed has not been implemented yet. Until it is, `bay close`
-reports every bay as safe to close and says on stderr that it did not check.
+The command set is landing one command at a time. `bay add` clones from the URL
+it is given; cloning from a local store and running a project's setup are not
+implemented yet. `bay status` currently reports the bay it targets and its
+manifest; scanning the bay's projects for work that is not safely pushed has
+not been implemented yet. Until it is, `bay close` reports every bay as safe to
+close and says on stderr that it did not check.
 
 Creating a bay:
 
@@ -70,6 +71,16 @@ Creating a bay:
 $ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
+
+Adding a project clones it into the bay under the repository's name:
+
+```console
+$ bay add git@github.com:owner/repo.git fix-retry
+✓ Added project repo to ~/workbays/fix-retry/repo
+```
+
+The URL must be https or ssh (or the `user@host:path` form). A project whose
+directory already exists is an error rather than being overwritten.
 
 Closing it moves it out of the way rather than deleting it, so a mistake costs
 a restore rather than the work:

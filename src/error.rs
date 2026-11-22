@@ -230,6 +230,55 @@ pub enum Error {
     )]
     NotInsideBay { from: PathBuf, root: PathBuf },
 
+    /// A repository URL bay cannot clone from.
+    #[error(
+        "invalid repository URL \"{url}\": use an https:// or ssh:// URL, or the user@host:path form"
+    )]
+    InvalidRepoUrl { url: String },
+
+    /// The repository name as it appears in the URL cannot be used as a
+    /// directory name.
+    #[error(
+        "cannot add a project from \"{url}\": the repository name \"{name}\" cannot be used as a directory name"
+    )]
+    UnsupportedRepoName { url: String, name: String },
+
+    /// Something already occupies the directory a project would be cloned
+    /// into.
+    #[error(
+        "cannot add a project to {}: it already exists; if an earlier add was interrupted, remove the leftover and retry",
+        path.display()
+    )]
+    ProjectExists { path: PathBuf },
+
+    /// The directory for a project could not be created.
+    #[error("creating project directory {}: {source}", path.display())]
+    CreateProjectDirectory {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// Cloning a project failed.
+    #[error("cloning {url} into {}: {reason}", path.display())]
+    CloneProject {
+        url: String,
+        path: PathBuf,
+        reason: String,
+    },
+
+    /// A failed clone left a directory that could not be removed.
+    #[error(
+        "cloning into {} failed ({reason}), and the partial clone could not be removed: {source}",
+        path.display()
+    )]
+    CleanFailedClone {
+        path: PathBuf,
+        reason: String,
+        #[source]
+        source: io::Error,
+    },
+
     /// A value could not be rendered as JSON.
     #[error("rendering JSON: {0}")]
     Json(#[from] serde_json::Error),

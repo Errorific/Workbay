@@ -34,8 +34,8 @@ configuration.
 A setting written in the file replaces its default. `bay config show` reports
 the effective value, so a consumer never has to know the defaults itself. A
 path that needs the home directory is reported as written when it cannot be
-expanded. Settings are added as features need them: the store location arrives
-with `bay add`, and archive retention with archive purging.
+expanded. Settings are added as features need them: a store location when
+store-backed adding lands, and archive retention with archive purging.
 
 ### Path syntax
 

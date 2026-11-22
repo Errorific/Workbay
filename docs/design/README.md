@@ -14,5 +14,5 @@ Add every design document to this index in the same change that creates it.
 
 | Document | Description |
 |---|---|
-| [Bays](bays.md) | Where bays live, the manifest that identifies one, how a command targets a bay, and how `bay create`, `bay status` and `bay close` work |
+| [Bays](bays.md) | Where bays live, the manifest that identifies one, how a command targets a bay, and how `bay create`, `bay add`, `bay status` and `bay close` work |
 | [Configuration](configuration.md) | Where the user configuration lives, its format, and how it is loaded |

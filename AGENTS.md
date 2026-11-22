@@ -64,7 +64,8 @@ subdirectory.
 
 ## Safety
 
-- Never write to the store. Bays are populated from it by cloning.
+- Never write to the store. Bays are populated by cloning, never by working
+  in the store.
 - `bay close` must archive, never delete, and must find repositories by
   scanning the disk rather than trusting the manifest.
 - Treat a branch as safe to discard only when its commits are on a remote, or
