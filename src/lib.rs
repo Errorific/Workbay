@@ -4,8 +4,11 @@
 pub mod bay;
 pub mod config;
 pub mod error;
+pub mod library;
 pub mod manifest;
 pub mod repo;
+
+mod git;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -32,10 +35,10 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Clone a repository into a bay
+    /// Add a project to a bay, from a URL or from a project library
     Add {
-        /// Repository to clone, as an https or ssh URL, or user@host:path
-        url: String,
+        /// Repository URL, or the name of a project in a project library
+        target: String,
         /// Bay to add it to, defaulting to the bay holding the working directory
         slug: Option<String>,
         /// Render the added project as JSON
@@ -84,6 +87,25 @@ pub enum ConfigCommand {
     },
 }
 
+/// What `bay add` was given: a repository URL or the name of a project in a
+/// project library.
+enum AddTarget {
+    Url(repo::Repo),
+    Name(library::Name),
+}
+
+impl AddTarget {
+    /// Reads a value as a URL when it is written as one, and as a project name
+    /// otherwise.
+    fn parse(value: &str) -> Result<Self, Error> {
+        if repo::looks_like_url(value) {
+            Ok(Self::Url(repo::Repo::parse(value)?))
+        } else {
+            Ok(Self::Name(library::Name::parse(value)?))
+        }
+    }
+}
+
 impl Cli {
     /// Runs the requested command.
     pub fn run(self) -> Result<(), Error> {
@@ -99,18 +121,41 @@ impl Cli {
                     println!("{}", created.describe(env::var_os("HOME")));
                 }
             }
-            Command::Add { url, slug, json } => {
-                let repo = repo::Repo::parse(&url)?;
-                let (_, path) = target(slug.as_deref())?;
-                let added = repo::add(&path, &repo)?;
+            Command::Add {
+                target: value,
+                slug,
+                json,
+            } => {
+                // A value written as a URL is validated before the bay is
+                // resolved, so a URL bay cannot clone is reported before
+                // anything else is looked at.
+                let request = AddTarget::parse(&value)?;
+                let (resolved, _, path) = target(slug.as_deref())?;
+
+                let added = match request {
+                    AddTarget::Url(repo) => repo::add(&path, &repo)?,
+                    AddTarget::Name(name) => {
+                        let libraries = resolved.config.absolute_project_library()?;
+                        let project = library::find(libraries, &name, &resolved.path)?;
+                        repo::add_from_library(&path, &project)?
+                    }
+                };
+
                 if json {
                     println!("{}", added.to_json()?);
                 } else {
                     println!("{}", added.describe(env::var_os("HOME")));
                 }
+
+                if let (Some(source), None) = (&added.source, &added.remote_url) {
+                    eprintln!(
+                        "warning: {} has no origin remote, so the project has no remote to push to",
+                        bay::abbreviate_home(source, env::var_os("HOME"))
+                    );
+                }
             }
             Command::Status { slug, json } => {
-                let (_, path) = target(slug.as_deref())?;
+                let (_, _, path) = target(slug.as_deref())?;
                 let status = bay::status(&path)?;
 
                 if json {
@@ -125,7 +170,7 @@ impl Cli {
                 );
             }
             Command::Close { slug, force, json } => {
-                let (root, path) = target(slug.as_deref())?;
+                let (_, root, path) = target(slug.as_deref())?;
 
                 // A bay is archived by renaming its directory, so a process
                 // whose working directory is inside it keeps that directory,
@@ -191,11 +236,12 @@ fn warn_manifest_version(bay: &Path, manifest: &manifest::Manifest) {
     }
 }
 
-/// Resolves the bay a command targets, along with the root it lives under.
+/// Resolves the bay a command targets, along with the root it lives under and
+/// the configuration it was resolved with.
 ///
 /// A slug is validated before the configuration is read, so a name that cannot
 /// be used is reported before an environment problem.
-fn target(slug: Option<&str>) -> Result<(PathBuf, PathBuf), Error> {
+fn target(slug: Option<&str>) -> Result<(config::Resolved, PathBuf, PathBuf), Error> {
     let slug = slug.map(bay::Slug::parse).transpose()?;
     let resolved = config::load()?;
     let root = resolved.config.absolute_workbays_root()?.to_path_buf();
@@ -207,5 +253,5 @@ fn target(slug: Option<&str>) -> Result<(PathBuf, PathBuf), Error> {
         }
     };
 
-    Ok((root, path))
+    Ok((resolved, root, path))
 }

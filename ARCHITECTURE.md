@@ -9,13 +9,14 @@ lives in [docs/design/](docs/design/) and [docs/development/](docs/development/)
 Workbay manages two kinds of directory: bays and the archive.
 
 ```text
-+---------------------------+
-| Project's remote          |
-|   https or ssh URL        |
-+---------------------------+
-             |
-             | bay add (git clone)
-             v
++---------------------------+   +---------------------------+
+| Project's remote          |   | Project library           |
+|   https or ssh URL        |   |   ~/src/<name>            |
++---------------------------+   +---------------------------+
+             |                                |
+             | bay add <url>: git clone       | bay add <name>: copy
+             +---------------+----------------+
+                             v
 +---------------------+   +---------------------+
 | Bay: task-a         |   | Bay: task-b         |
 |   manifest          |   |   manifest          |
@@ -33,11 +34,14 @@ Workbay manages two kinds of directory: bays and the archive.
 +---------------------+
 ```
 
-`bay add` populates a bay by cloning a project from its remote URL. Each
-project is a full clone with its own refs, stash, and config, so every bay can
-check out `main` at the same time and no git state is shared between bays. A
-read-only store of pristine local checkouts, cloned from instead of the remote,
-is a planned faster source rather than part of the current implementation.
+`bay add` populates a bay either by cloning a project from its remote URL or by
+copying a checkout from one of the project libraries, each a local directory of
+checkouts. A library is read the same way whether it is a working area or kept
+pristine by other tooling. Each project is a full checkout with its own refs,
+stash, and config, so every bay can check out `main` at the same time and no git
+state is shared between bays. A copy shares file data with the checkout it came
+from through the filesystem's copy-on-write support, and records that checkout as
+a `local` remote while `origin` stays the project's real remote.
 
 Inside a bay, agents work across projects freely. Branches created in a bay
 exist only there until they are pushed, which makes closing a bay the dangerous
@@ -55,6 +59,10 @@ The major responsibilities are:
   [Configuration](docs/design/configuration.md).
 - **Project** -- validates a repository URL, derives the directory name from
   it, and clones the repository into a bay.
+- **Project library** -- finds a project by name in the configured libraries,
+  checks that git agrees it is a checkout of its own, and copies it into a bay
+  without the source's branches, stashes, or ignored files. See
+  [Bays](docs/design/bays.md#adding-by-name).
 - **Bay** -- a task's directory, with operations to create it, report it, add
   projects to it, and archive it. A command targets a bay by slug or by the
   working directory. See [Bays](docs/design/bays.md).
@@ -69,12 +77,16 @@ The major responsibilities are:
 
 ## Architectural Invariants
 
-- **Each bay is self-contained.** Repositories in a bay are full clones, never
-  worktrees, so no git state is shared between bays.
-- **Only remote URLs are accepted as project sources.** `bay add` accepts
-  https, ssh, and scp-like URLs, and rejects git's other transports in the URL
-  it is given, because `ext::` runs a command and a local path would clone
-  whatever the caller can reach rather than a remote.
+- **Each bay is self-contained.** A project in a bay is a full checkout with its
+  own refs, stash, index and config, never a worktree of another checkout, so no
+  git state is shared between bays. A copy drops the source's worktree
+  registrations and its other branches for the same reason.
+- **A local path is never cloned from, and a copied project keeps the `origin`
+  its source had.** `bay add` accepts https, ssh, and scp-like URLs, and rejects
+  git's other transports, because `ext::` runs a command and a local path would
+  clone whatever the caller can reach rather than a remote. A project on this
+  machine is added by name from a project library, which copies the checkout
+  and inherits its `origin`, warning when it has none.
 - **Close archives, it doesn't delete.** A bug in the safety check should cost a
   restore, not lost work.
 - **Safety checks read the disk, not the manifest.** The manifest lives in the

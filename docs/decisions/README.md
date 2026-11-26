@@ -77,3 +77,4 @@ record.
 | 2026-11-16 | [Locate bays by a manifest inside each bay](2026-11-16-locate-bays-by-a-manifest-in-each-bay.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) |
 | 2026-11-17 | [Archive bays inside the workbays root](2026-11-17-archive-bays-inside-the-workbays-root.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) |
 | 2026-11-18 | [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) | Accepted |
+| 2026-11-25 | [Add projects by name from project libraries](2026-11-25-add-projects-by-name-from-project-libraries.md) | Accepted |

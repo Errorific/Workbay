@@ -54,6 +54,13 @@ pub enum Error {
     #[error("{setting} uses ~ but HOME is not set to an absolute path")]
     NoHomeForSetting { setting: &'static str },
 
+    /// A list setting has an entry that names no path.
+    #[error("{setting} entry {number} has no path; add path = \"...\" to it")]
+    SettingPathMissing {
+        setting: &'static str,
+        number: usize,
+    },
+
     /// Seeding the configuration would overwrite a file that is already there.
     #[error("config file {} already exists", path.display())]
     ConfigExists { path: PathBuf },
@@ -273,6 +280,69 @@ pub enum Error {
         path.display()
     )]
     CleanFailedClone {
+        path: PathBuf,
+        reason: String,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A project name cannot be used as a directory name.
+    #[error(
+        "invalid project name \"{name}\": use the name of a directory in a project library, not a path or a URL"
+    )]
+    InvalidProjectName { name: String },
+
+    /// No configured library holds a project by that name.
+    #[error("no project named \"{name}\" in any project library: searched {searched}")]
+    ProjectNotFound { name: String, searched: String },
+
+    /// A project name was given but no library is configured to look in.
+    #[error(
+        "no project named \"{name}\": no project libraries are configured; add a [[project_library]] entry to {path}"
+    )]
+    ProjectLibraryEmpty { name: String, path: PathBuf },
+
+    /// The repository a project would be copied from is being modified.
+    #[error(
+        "cannot copy {}: it is in the middle of an operation ({marker}); finish or stop it and retry",
+        path.display()
+    )]
+    ProjectBusy { path: PathBuf, marker: String },
+
+    /// The repository a project would be copied from has nothing to copy.
+    #[error("cannot copy {}: the repository has no commits", path.display())]
+    ProjectWithoutCommits { path: PathBuf },
+
+    /// A project keeps part of its git state outside itself.
+    #[error(
+        "cannot copy {}: {} is a link, so the copy would share it with the source",
+        path.display(),
+        entry.display()
+    )]
+    ProjectGitStateShared { path: PathBuf, entry: PathBuf },
+
+    /// The git directory of a project could not be read.
+    #[error("cannot read {}: {source}", path.display())]
+    ReadGitDirectory {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// Copying a project out of the library failed.
+    #[error("copying {} into {}: {reason}", from.display(), path.display())]
+    CopyProject {
+        from: PathBuf,
+        path: PathBuf,
+        reason: String,
+    },
+
+    /// A failed copy left a directory that could not be removed.
+    #[error(
+        "copying into {} failed ({reason}), and the partial copy could not be removed: {source}",
+        path.display()
+    )]
+    CleanFailedCopy {
         path: PathBuf,
         reason: String,
         #[source]

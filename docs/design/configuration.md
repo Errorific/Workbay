@@ -30,21 +30,50 @@ configuration.
 | Setting | Default | Meaning |
 |---|---|---|
 | `workbays_root` | `~/workbays` | The directory that holds bays |
+| `project_library` | empty | Project libraries searched when `bay add` is given a project name |
 
 A setting written in the file replaces its default. `bay config show` reports
 the effective value, so a consumer never has to know the defaults itself. A
 path that needs the home directory is reported as written when it cannot be
-expanded. Settings are added as features need them: a store location when
-store-backed adding lands, and archive retention with archive purging.
+expanded. Settings are added as features need them: per-library properties,
+and archive retention with archive purging.
+
+### `project_library`
+
+An array of tables, searched in the order written:
+
+```toml
+[[project_library]]
+path = "~/src"
+
+[[project_library]]
+path = "~/src/z"
+```
+
+Each entry names one project library, a directory of checkouts. A library can
+be a working area kept by hand, as `~/src` usually is, or one maintained
+pristine by other tooling; both are read the same way. `bay add <name>` looks
+for `<path>/<name>` in each library in turn and takes the first that is a
+repository, so only one level below each library is considered. A library that
+does not exist is skipped, which lets one configuration work on a machine where
+not every library is present.
+
+An entry is a table rather than a bare path because each library gains
+properties of its own as features land. Today the only property is `path`, and
+an entry without one is an error that names its position.
+
+The default is no libraries at all, so `bay add <name>` reports that none is
+configured rather than searching anywhere.
 
 ### Path syntax
 
 Path settings accept an absolute path, or one that starts with `~` or `~/`,
-which expands to the home directory. An empty value is rejected. Relative
-paths are rejected because they would resolve against the working directory,
-which is a bay that a later command may archive. `~user` forms are rejected
-rather than silently left unexpanded, because `bay` has no account lookup and a
-path that quietly means something else is worse than an error.
+which expands to the home directory. This applies to every path in
+`project_library` as well as to `workbays_root`. An empty value is rejected.
+Relative paths are rejected because they would resolve against the working
+directory, which is a bay that a later command may archive. `~user` forms are
+rejected rather than silently left unexpanded, because `bay` has no account
+lookup and a path that quietly means something else is worse than an error.
 
 ### Defaults
 
@@ -68,6 +97,7 @@ resolving against its working directory.
 | Path setting is empty | Error naming the setting |
 | Path setting is relative | Error naming the setting and the path |
 | Path setting uses `~user` | Error explaining that only a leading `~` is supported |
+| Library entry without a path | Error naming the setting and the entry's position |
 | Path setting uses `~`, `HOME` unusable | Kept as written; commands that need a directory fail naming the setting |
 
 `bay` does not create the configuration file on first run. Reading a command
@@ -86,9 +116,10 @@ command whose output is long enough for it to matter.
 ### `bay config init`
 
 Writes a starter configuration file containing the comment block that explains
-the location and that every setting is optional, with a commented example of
-`workbays_root`. It creates missing directories. It refuses to overwrite an
-existing file and exits with an error that names the file.
+the library and that every setting is optional, with a commented example of
+`workbays_root` and of a `project_library` entry. It creates missing
+directories. It refuses to overwrite an existing file and exits with an error
+that names the file.
 
 `--json` prints the path it created:
 
@@ -108,6 +139,18 @@ expanded is marked `(unexpanded: HOME is not set to an absolute path)`.
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root: /home/woba/workbays
+project_library: (none)
+```
+
+With libraries configured, each is listed in the order it is searched:
+
+```console
+$ bay config show
+config file: /home/woba/.config/workbay/config.toml
+workbays_root: /home/woba/workbays
+project_library:
+  - /home/woba/src
+  - /home/woba/src/z
 ```
 
 When the home directory is unusable, the setting is shown as written:
@@ -116,6 +159,7 @@ When the home directory is unusable, the setting is shown as written:
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)
+project_library: (none)
 ```
 
 `--json` prints the same information for tools:
@@ -125,14 +169,19 @@ workbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)
   "path": "/home/woba/.config/workbay/config.toml",
   "present": false,
   "config": {
-    "workbays_root": "/home/woba/workbays"
+    "workbays_root": "/home/woba/workbays",
+    "project_library": [
+      "/home/woba/src"
+    ]
   }
 }
 ```
 
 `path` is where `bay` looked, whether or not the file existed. `present` says
 whether it existed. `config` holds the effective settings with defaults
-applied, so a consumer never has to know the defaults itself. A path setting
+applied, so a consumer never has to know the defaults itself. `project_library`
+is in the order the libraries are searched, and is empty when none are
+configured. A path setting
 that could not be expanded is reported as written, for example `~/workbays`
 when `HOME` is unusable; consumers that need a filesystem path must expand a
 leading `~` themselves or use the command that needs the path. The human form

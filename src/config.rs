@@ -26,6 +26,13 @@ const DEFAULT_WORKBAYS_ROOT: &str = "~/workbays";
 /// Name of the setting that holds the workbays root, as written in errors.
 const WORKBAYS_ROOT_SETTING: &str = "workbays_root";
 
+/// Name of the setting that holds the libraries projects are looked up in, as
+/// written in errors.
+const PROJECT_LIBRARY_SETTING: &str = "project_library";
+
+/// Suffix `bay config show` adds to a path it could not expand.
+const UNEXPANDED: &str = " (unexpanded: HOME is not set to an absolute path)";
+
 /// The comment block written at the top of a seeded configuration file.
 const TEMPLATE: &str = "\
 # Workbay user configuration.
@@ -40,6 +47,13 @@ const TEMPLATE: &str = "\
 # The directory that holds bays. Defaults to ~/workbays. A leading ~ expands to
 # the home directory; relative paths are rejected.
 # workbays_root = \"~/workbays\"
+#
+# Directories searched when bay add is given a project name instead of a URL.
+# Entries are searched in the order written and only their immediate children
+# are considered, so a project is found at <path>/<name>. A leading ~ expands
+# to the home directory; relative paths are rejected. Defaults to nowhere.
+# [[project_library]]
+# path = \"~/src\"
 ";
 
 /// The user configuration with defaults applied.
@@ -51,6 +65,7 @@ const TEMPLATE: &str = "\
 #[derive(Debug)]
 pub struct Config {
     workbays_root: PathBuf,
+    project_library: Vec<PathBuf>,
 }
 
 impl Config {
@@ -70,6 +85,21 @@ impl Config {
             })
         }
     }
+
+    /// The directories projects are looked up in, in the order they are
+    /// searched.
+    ///
+    /// Fails for the same reason [`Config::absolute_workbays_root`] does. An
+    /// empty list means no library is searched.
+    pub fn absolute_project_library(&self) -> Result<&[PathBuf], Error> {
+        if self.project_library.iter().all(|path| path.is_absolute()) {
+            Ok(&self.project_library)
+        } else {
+            Err(Error::NoHomeForSetting {
+                setting: PROJECT_LIBRARY_SETTING,
+            })
+        }
+    }
 }
 
 /// The configuration file's contents, before defaults are applied.
@@ -77,6 +107,17 @@ impl Config {
 #[serde(default)]
 struct FileConfig {
     workbays_root: Option<PathBuf>,
+    project_library: Vec<FileSource>,
+}
+
+/// One project library, as written in the configuration file.
+///
+/// A table rather than a bare path, because each library gains properties of
+/// its own as features land.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FileSource {
+    path: Option<PathBuf>,
 }
 
 /// A configuration and the file it was resolved from.
@@ -103,6 +144,7 @@ impl Resolved {
         #[derive(Serialize)]
         struct ConfigView<'a> {
             workbays_root: Cow<'a, str>,
+            project_library: Vec<Cow<'a, str>>,
         }
 
         let view = View {
@@ -110,6 +152,12 @@ impl Resolved {
             present: self.present,
             config: ConfigView {
                 workbays_root: self.config.workbays_root.to_string_lossy(),
+                project_library: self
+                    .config
+                    .project_library
+                    .iter()
+                    .map(|path| path.to_string_lossy())
+                    .collect(),
             },
         };
 
@@ -127,8 +175,21 @@ impl Resolved {
             self.config.workbays_root.display()
         ));
         if !self.config.workbays_root.is_absolute() {
-            out.push_str(" (unexpanded: HOME is not set to an absolute path)");
+            out.push_str(UNEXPANDED);
         }
+
+        if self.config.project_library.is_empty() {
+            out.push_str("\nproject_library: (none)");
+        } else {
+            out.push_str("\nproject_library:");
+            for path in &self.config.project_library {
+                out.push_str(&format!("\n  - {}", path.display()));
+                if !path.is_absolute() {
+                    out.push_str(UNEXPANDED);
+                }
+            }
+        }
+
         out
     }
 }
@@ -198,9 +259,22 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
     let value = file
         .workbays_root
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WORKBAYS_ROOT));
+    let project_library = file
+        .project_library
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| match entry.path {
+            Some(path) => setting_path(path, PROJECT_LIBRARY_SETTING, home.clone()),
+            None => Err(Error::SettingPathMissing {
+                setting: PROJECT_LIBRARY_SETTING,
+                number: index + 1,
+            }),
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
 
     Ok(Config {
         workbays_root: setting_path(value, WORKBAYS_ROOT_SETTING, home)?,
+        project_library,
     })
 }
 
@@ -580,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn describe_names_the_resolved_root() {
+    fn describe_names_the_resolved_root_and_an_empty_library() {
         let directory = TempDir::new().expect("temp dir");
         let path = path_in(directory.path());
 
@@ -589,7 +663,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays",
+                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays\nproject_library: (none)",
                 path.display()
             )
         );
@@ -643,6 +717,7 @@ mod tests {
             TEMPLATE
         );
         assert!(TEMPLATE.contains("workbays_root"));
+        assert!(TEMPLATE.contains("[[project_library]]"));
 
         let resolved = load_from(path.clone(), home()).expect("loads");
 
@@ -650,7 +725,7 @@ mod tests {
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\"\n  }}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": []\n  }}\n}}",
                 path.display()
             )
         );
@@ -664,6 +739,7 @@ mod tests {
         let resolved = Resolved {
             config: Config {
                 workbays_root: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bays")),
+                project_library: vec![PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/src"))],
             },
             path: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/config.toml")),
             present: true,
@@ -673,6 +749,7 @@ mod tests {
 
         assert!(json.contains("/tmp/\u{fffd}/config.toml"), "{json}");
         assert!(json.contains("/tmp/\u{fffd}/bays"), "{json}");
+        assert!(json.contains("/tmp/\u{fffd}/src"), "{json}");
     }
 
     #[test]
@@ -684,5 +761,133 @@ mod tests {
         let error = seed_at(&path).expect_err("refuses");
 
         assert!(matches!(error, Error::ConfigExists { path: reported } if reported == path));
+    }
+
+    #[test]
+    fn absent_library_is_empty() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(
+            resolved
+                .config
+                .absolute_project_library()
+                .expect("resolves")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn library_entries_keep_the_order_they_are_written_in() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(
+            &path,
+            "[[project_library]]\npath = \"/mnt/second\"\n\n[[project_library]]\npath = \"~/first\"\n",
+        );
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(
+            resolved
+                .config
+                .absolute_project_library()
+                .expect("resolves"),
+            [
+                PathBuf::from("/mnt/second"),
+                PathBuf::from("/home/woba/first")
+            ]
+        );
+    }
+
+    #[test]
+    fn library_entry_without_a_path_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(
+            &path,
+            "[[project_library]]\npath = \"/mnt/first\"\n\n[[project_library]]\nname = \"second\"\n",
+        );
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathMissing {
+                setting: PROJECT_LIBRARY_SETTING,
+                number: 2
+            }
+        ));
+    }
+
+    #[test]
+    fn library_entry_relative_path_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "[[project_library]]\npath = \"src\"\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathNotAbsolute {
+                setting: PROJECT_LIBRARY_SETTING,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn library_entry_tilde_is_kept_when_home_is_unusable() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "[[project_library]]\npath = \"~/src\"\n");
+
+        let resolved = load_from(path, None).expect("loads");
+
+        assert!(matches!(
+            resolved.config.absolute_project_library(),
+            Err(Error::NoHomeForSetting {
+                setting: PROJECT_LIBRARY_SETTING
+            })
+        ));
+    }
+
+    #[test]
+    fn describe_lists_the_library_in_order() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(
+            &path,
+            "[[project_library]]\npath = \"/mnt/first\"\n\n[[project_library]]\npath = \"~/second\"\n",
+        );
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+
+        assert_eq!(
+            resolved.describe(),
+            format!(
+                "config file: {}\nworkbays_root: /home/woba/workbays\nproject_library:\n  - /mnt/first\n  - /home/woba/second",
+                path.display()
+            )
+        );
+    }
+
+    #[test]
+    fn json_lists_the_library() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "[[project_library]]\npath = \"/mnt/first\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value["config"]["project_library"],
+            serde_json::json!(["/mnt/first"])
+        );
     }
 }

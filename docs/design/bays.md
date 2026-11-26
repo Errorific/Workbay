@@ -171,33 +171,123 @@ name of its directory, and it is rendered lossily the same way `path` is.
 Fields may be added, so consumers must ignore keys they do not recognise;
 existing fields are not renamed or removed.
 
-## `bay add <url>`
+## `bay add <url|name>`
 
-`bay add` clones a repository into the bay a command targets:
+`bay add` puts a project into the bay a command targets. The argument is a
+repository URL when it is written as one, and the name of a project in one of
+the configured libraries otherwise. A value is written as a URL when it contains
+`://`, begins with a transport helper prefix such as `ext::`, or has the scp-like
+`host:path` shape; everything else is a project name. One consequence is that a
+directory whose name contains a colon cannot be added by name, because the
+value reads as an ssh URL. Either way the project is created at `<bay>/<name>`,
+exclusively, so an existing directory or file at that path is an error that
+names the path. A process killed mid-way can leave that directory behind; the
+next `bay add` reports the collision, and removing the directory allows a retry.
+
+No project setup is run, so submodules are not initialised and dependencies are
+not installed. That is left to the project's own instructions.
+
+### Adding by URL
 
 1. Validate the URL and derive the project's directory name from it.
 2. Confirm the target is a live bay.
-3. Create `<bay>/<name>` exclusively, so an existing directory or file at that
-   path is an error that names the path.
+3. Create `<bay>/<name>` exclusively.
 4. Run `git clone <url> <bay>/<name>`.
 5. If the clone fails, remove the directory this attempt created and report
    git's explanation. A retry is therefore not blocked by a partial clone.
 
 The result is a full clone with `origin` set to the URL it was given and the
 remote's default branch checked out. That is what lets two bays check out
-`main` at the same time. No project setup is run, and submodules are not
-initialised, since that is project setup.
+`main` at the same time.
 
-A process killed while git is cloning cannot clean up after itself, so it can
-leave the destination directory behind. The next `bay add` for that project
-reports the collision, and removing the directory allows a retry.
+### Adding by name
+
+A name is looked up in the project libraries: the directories listed under
+`project_library` in the [configuration](configuration.md), searched in the
+order they are written. Each is a library, a directory of project checkouts, and
+only its immediate children are considered, so a library is never a tree to
+search. A library is read the same way whether it is a working area or kept
+pristine by other tooling. The first library holding a repository of that name
+wins, and a directory that does not exist is skipped rather than reported.
+
+A candidate counts only when git agrees it is the top of its own checkout:
+`git rev-parse --show-toplevel` resolves to the candidate, `git rev-parse
+--absolute-git-dir` resolves to `<candidate>/.git`, and that is a real
+directory. A worktree fails this, because its git directory belongs to another
+checkout, as does a submodule, a bare repository, a checkout whose `.git` is a
+symbolic link, and a directory that merely sits inside a checkout. A plain
+directory is not a project.
+
+The project is then copied rather than cloned:
+
+1. Refuse a source that is in the middle of an operation. `index.lock`,
+   `shallow.lock`, `gc.pid`, `rebase-merge`, `rebase-apply`, `MERGE_HEAD`,
+   `CHERRY_PICK_HEAD`, `REVERT_HEAD`, and `BISECT_LOG` are checked before
+   anything is created.
+2. Refuse a source with no commits, for the same reason.
+3. Refuse a source that keeps git state outside itself, which is any entry of
+   its git directory other than `hooks` being a link, because the copy would
+   share it with the source.
+4. Copy `.git` and every top-level entry that holds a tracked file, sharing file
+   data with the source where the filesystem supports copy-on-write. Ignored,
+   cached, and untracked entries are not copied, which is what keeps the copy
+   cheap and the bay clean.
+5. Confirm the copy is its own repository. Git finds a repository by walking up
+   from the working directory, so a copy that lost its `.git` would otherwise
+   have the steps below run against whatever repository encloses the bay.
+6. Drop the copied worktree registrations, including those of submodules. A
+   linked worktree keeps absolute paths into the source in
+   `<git dir>/worktrees`, which would make `git worktree list` in the bay name
+   checkouts outside it. `git worktree prune` keeps them while those checkouts
+   still exist, so the directory is removed.
+7. Switch to the project's default branch, discarding tracked modifications,
+   with the repository's hooks disabled and submodules left alone. The copy
+   carries the source's hooks, and `switch` and `update-ref` run them, so a hook
+   installed for the source could abort the copy. It also carries
+   `submodule.recurse`, which would make the switch update submodules, possibly
+   over the network, and would hide one that disagrees with the branch. The
+   hooks stay in the copy and run normally afterwards.
+8. Delete the source's other local branches, any stash, and the reflogs that
+   would reference them.
+9. Clean anything untracked left inside the entries that were copied, including
+   inside submodules, which `git clean` in the parent does not reach.
+10. Add a `local` remote pointing at the checkout the project came from.
+    `origin` keeps whatever the source had, which may be nothing.
+11. Confirm the tree is clean before reporting success, with the flags that make
+    the check independent of the copied configuration.
+
+One leftover is refused rather than removed: an untracked nested repository
+inside a tracked directory, at any depth. `git clean` will not delete a nested
+repository, because it is somebody's checkout rather than junk, so the add
+stops and names the path, saying to remove it from the source or ignore it. The
+alternative, deepening the clean to delete it, would destroy work that the bay
+never had. A submodule is refused in the same way when it is at a different
+commit than the default branch records, or when it holds a repository the clean
+cannot remove: switching branches does not update submodules, and the add will
+not leave one that disagrees with the branch.
+
+The default branch is `refs/remotes/origin/HEAD` when the branch it names exists
+locally or on `origin`, then local `main`, then local `master`, and otherwise an
+error. Nothing consults the remote, so this reads what the checkout already
+knows, and a stale record falls through to the fallbacks.
+
+Dropping the inherited branches matters because they belong to whatever was
+being done in that checkout. Kept, they would present another task's work as the
+bay's own. They remain reachable through `local`, so `git fetch local` restores
+any of them.
+
+Because the copy is taken from the checkout's files rather than through git, it
+has no consistency guarantee beyond the refusal above. A destination filesystem
+without copy-on-write silently degrades to a full copy: `cp -c` on macOS and
+`cp --reflink=auto` elsewhere both fall back by themselves.
 
 ### Accepted URLs
 
 Only `https://`, `ssh://`, and the scp-like `[user@]host:path` form are
 accepted. Git's other transports are rejected, including `file://`, `git://`,
 `http://`, and `ext::`. The `ext::` transport runs a command, and a local path
-would clone whatever the caller can reach rather than a remote.
+would clone whatever the caller can reach rather than a remote. A local project
+is added by name instead, so its remote is recovered from the checkout.
 
 | URL | Project name |
 |---|---|
@@ -210,28 +300,44 @@ The name is the last path segment with a trailing `.git` removed. It must be a
 single directory name, so a name that is empty, is `.` or `..`, or begins with
 a dot is rejected before anything is cloned. Two repositories with the same
 name collide even when they come from different owners, and adding the second
-is an error.
+is an error. A name given on the command line follows the same rule.
 
 ### Output
 
 ```console
 $ bay add git@github.com:owner/repo.git fix-retry
-✓ Added project repo to ~/workbays/fix-retry/repo
+✓ Added project repo to ~/workbays/fix-retry/repo from git@github.com:owner/repo.git
+```
+
+```console
+$ bay add daily-note-calendar fix-retry
+✓ Added project daily-note-calendar to ~/workbays/fix-retry/daily-note-calendar from ~/src/daily-note-calendar
+```
+
+A source with no `origin` remote is still added, with a warning on stderr:
+
+```console
+$ bay add cadence-journal fix-retry
+✓ Added project cadence-journal to ~/workbays/fix-retry/cadence-journal from ~/src/cadence-journal
+warning: ~/src/cadence-journal has no origin remote, so the project has no remote to push to
 ```
 
 `--json` prints the same project for tools:
 
 ```json
 {
-  "path": "/home/woba/workbays/fix-retry/repo",
-  "name": "repo",
-  "url": "git@github.com:owner/repo.git"
+  "path": "/home/woba/workbays/fix-retry/daily-note-calendar",
+  "name": "daily-note-calendar",
+  "url": "git@github.com:bartkessels/daily-note-calendar.git",
+  "source": "/home/woba/src/daily-note-calendar"
 }
 ```
 
 `path` is absolute, rendered lossily when it is not valid UTF-8. `name` is the
-project's directory name and `url` is the string it was cloned from. Fields may
-be added, so consumers must ignore keys they do not recognise.
+project's directory name. `url` is the URL the project's `origin` remote points
+at, and is null when it has none. `source` is the checkout the project was
+copied from, and is null when it was cloned from a URL. Fields may be added, so
+consumers must ignore keys they do not recognise.
 
 ## `bay status [slug]`
 
@@ -377,10 +483,12 @@ need a wrapper installed in the shell, which is deferred.
 
 These are deliberately absent until something needs them:
 
-- **Cloning from a store and project setup.** `bay add` currently clones from
-  the URL it is given and runs no setup. Cloning from a local store of pristine
-  checkouts, and running a project's setup, are not implemented. Nothing about
-  the project list is stored in the manifest.
+- **Project setup, and keeping a library pristine.** `bay add` copies from a
+  project library, or clones from the URL it is given, and runs no setup.
+  Keeping a library up to date and pristine, with something like ghorg, is left
+  to other tooling; `bay add` reads a library whether it is a working area kept
+  by hand or a pristine one, and running a project's setup is not implemented.
+  Nothing about the project list is stored in the manifest.
 - **Status scanning.** `bay status` will scan the bay for uncommitted files,
   stashes, branches with commits on no remote, and detached commits, and will
   report directories in the root that are not bays. Until then it checks only

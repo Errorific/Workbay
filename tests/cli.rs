@@ -107,6 +107,28 @@ fn create_repo_on(path: &Path, branch: &str) {
     git_in(path, &["commit", "-m", "initial"]);
 }
 
+/// Creates a repository with one commit on `main` and an `origin` remote.
+fn create_repo_with_origin(path: &Path, url: &str) {
+    create_repo(path);
+    git_in(path, &["remote", "add", "origin", url]);
+}
+
+/// Writes a configuration that puts bays under `directory` and searches
+/// `libraries` for projects, in the order given.
+fn write_library_config(directory: &Path, libraries: &[&Path]) {
+    let mut text = format!(
+        "workbays_root = \"{}\"\n",
+        workbays_root(directory).display()
+    );
+    for library in libraries {
+        text.push_str(&format!(
+            "\n[[project_library]]\npath = \"{}\"\n",
+            library.display()
+        ));
+    }
+    write_config(directory, &text);
+}
+
 /// Runs `git` in `directory` with the same isolation as [`git_in`] and returns
 /// its standard output.
 fn git_stdout(directory: &Path, arguments: &[&str]) -> String {
@@ -256,7 +278,7 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\n",
             path.display(),
             workbays_root(directory.path()).display()
         )
@@ -278,6 +300,7 @@ fn config_show_reports_the_resolved_file_as_json() {
             "present": false,
             "config": {
                 "workbays_root": workbays_root(directory.path()),
+                "project_library": [],
             },
         })
     );
@@ -293,7 +316,7 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root: {}\n",
+            "config file: {}\nworkbays_root: {}\nproject_library: (none)\n",
             path.display(),
             workbays_root(directory.path()).display()
         )
@@ -308,6 +331,7 @@ fn config_show_reports_a_present_file() {
             "present": true,
             "config": {
                 "workbays_root": workbays_root(directory.path()),
+                "project_library": [],
             },
         })
     );
@@ -321,7 +345,7 @@ fn config_show_reports_a_configured_root() {
     let stdout = success(&run_in(directory.path(), &["config", "show"]));
 
     assert!(
-        stdout.ends_with("workbays_root: /mnt/workbays\n"),
+        stdout.ends_with("workbays_root: /mnt/workbays\nproject_library: (none)\n"),
         "unexpected stdout: {stdout}"
     );
 }
@@ -336,7 +360,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library: (none)\n",
             path.display()
         )
     );
@@ -353,6 +377,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
             "present": false,
             "config": {
                 "workbays_root": "~/workbays",
+                "project_library": [],
             },
         })
     );
@@ -372,7 +397,7 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\n",
             directory
                 .path()
                 .join(".config")
@@ -711,7 +736,7 @@ fn add_clones_a_repository_into_the_bay() {
 
     assert_eq!(
         stdout,
-        "✓ Added project repo to ~/workbays/fix-retry/repo\n"
+        "✓ Added project repo to ~/workbays/fix-retry/repo from https://example.invalid/repo.git\n"
     );
     assert_eq!(
         fs::read_to_string(bay.join("repo").join("README.md")).expect("reads"),
@@ -791,6 +816,7 @@ fn add_prints_the_project_as_json() {
             "path": bay.join("repo"),
             "name": "repo",
             "url": "https://example.invalid/repo.git",
+            "source": null,
         })
     );
 }
@@ -817,7 +843,7 @@ fn add_targets_the_bay_that_holds_the_working_directory() {
 
     assert_eq!(
         stdout,
-        "✓ Added project repo to ~/workbays/fix-retry/repo\n"
+        "✓ Added project repo to ~/workbays/fix-retry/repo from https://example.invalid/repo.git\n"
     );
     assert!(bay.join("repo").join("README.md").is_file());
 }
@@ -1079,6 +1105,1064 @@ fn add_fails_without_a_home_directory() {
     assert_eq!(
         stderr,
         "bay: workbays_root uses ~ but HOME is not set to an absolute path\n"
+    );
+}
+
+#[test]
+fn add_copies_a_project_from_the_library() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let manifest = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
+
+    let stdout = success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        "✓ Added project repo to ~/workbays/fix-retry/repo from ~/library/repo\n"
+    );
+    assert_eq!(
+        fs::read_to_string(bay.join("repo").join("README.md")).expect("reads"),
+        "readme\n"
+    );
+    assert!(
+        bay.join("repo").join(".git").is_dir(),
+        "the project is not a full checkout"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("repo"), &["remote", "get-url", "origin"]).trim(),
+        "https://example.invalid/repo.git",
+        "the copy did not keep the source's origin"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("repo"), &["remote", "get-url", "local"]).trim(),
+        source.display().to_string(),
+        "the copy does not record where it came from"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("repo"), &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "main"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("repo"), &["status", "--porcelain"]),
+        ""
+    );
+    assert_eq!(
+        fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest"),
+        manifest,
+        "adding a project changed the manifest"
+    );
+    assert_eq!(
+        git_stdout(&source, &["status", "--porcelain"]),
+        "",
+        "copying changed the source"
+    );
+}
+
+#[test]
+fn add_copies_only_tracked_entries_and_discards_uncommitted_changes() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    fs::write(source.join(".gitignore"), "node_modules\n").expect("writes the ignore file");
+    git_in(&source, &["add", ".gitignore"]);
+    git_in(&source, &["commit", "-m", "ignore"]);
+    fs::create_dir_all(source.join("node_modules")).expect("creates ignored output");
+    fs::write(source.join("node_modules/junk.js"), "junk\n").expect("writes ignored output");
+    fs::write(source.join("scratch.txt"), "scratch\n").expect("writes an untracked file");
+    fs::write(source.join("README.md"), "changed\n").expect("changes a tracked file");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        fs::read_to_string(bay.join("README.md")).expect("reads"),
+        "readme\n",
+        "the copy kept an uncommitted change"
+    );
+    assert!(
+        !bay.join("node_modules").exists(),
+        "the copy kept ignored output"
+    );
+    assert!(
+        !bay.join("scratch.txt").exists(),
+        "the copy kept an untracked file"
+    );
+    assert_eq!(git_stdout(&bay, &["status", "--porcelain"]), "");
+    assert_eq!(
+        fs::read_to_string(source.join("README.md")).expect("reads"),
+        "changed\n",
+        "copying changed the source"
+    );
+    assert!(source.join("node_modules/junk.js").exists());
+    assert!(source.join("scratch.txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn add_copies_a_tracked_symlink_whose_target_is_missing() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    std::os::unix::fs::symlink("missing.txt", source.join("dangling")).expect("creates the link");
+    git_in(&source, &["add", "dangling"]);
+    git_in(&source, &["commit", "-m", "link"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        fs::read_link(bay.join("dangling")).expect("reads the link"),
+        Path::new("missing.txt")
+    );
+    assert_eq!(git_stdout(&bay, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn add_by_name_starts_on_the_default_branch_and_drops_inherited_work() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(&source, &["switch", "-c", "other-task"]);
+    fs::write(source.join("work.md"), "work\n").expect("writes a file");
+    git_in(&source, &["add", "work.md"]);
+    git_in(&source, &["commit", "-m", "work"]);
+    fs::write(source.join("README.md"), "stashed\n").expect("changes a tracked file");
+    git_in(&source, &["stash"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "main"
+    );
+    assert_eq!(
+        git_stdout(
+            &bay,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"]
+        )
+        .trim(),
+        "main",
+        "the copy kept a branch that belongs to another task"
+    );
+    assert_eq!(
+        git_stdout(&bay, &["stash", "list"]),
+        "",
+        "the copy kept the source's stash"
+    );
+    assert!(!bay.join("work.md").exists());
+
+    assert!(
+        git_stdout(&source, &["branch", "--list", "other-task"]).contains("other-task"),
+        "copying removed the source's branch"
+    );
+    assert_eq!(
+        git_stdout(&source, &["stash", "list"]).lines().count(),
+        1,
+        "copying removed the source's stash"
+    );
+}
+
+#[test]
+fn add_by_name_uses_the_branch_the_remote_records_as_default() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_on(&source, "staging");
+    git_in(
+        &source,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/repo.git",
+        ],
+    );
+    git_in(
+        &source,
+        &["update-ref", "refs/remotes/origin/staging", "HEAD"],
+    );
+    git_in(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/staging",
+        ],
+    );
+    // No local branch, so the branch has to come from the remote's record.
+    git_in(&source, &["checkout", "--detach"]);
+    git_in(&source, &["branch", "-D", "staging"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "staging"
+    );
+}
+
+#[test]
+fn add_by_name_falls_back_to_master() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    create_repo_with_origin(&library.join("repo"), "https://example.invalid/repo.git");
+    git_in(&library.join("repo"), &["branch", "-m", "main", "master"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "master"
+    );
+}
+
+#[test]
+fn add_by_name_fails_when_no_default_branch_is_known() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_on(&source, "develop");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: copying {} into {}: cannot find the default branch: refs/remotes/origin/HEAD does not name one that exists, and there is no local main or master; the directory was removed\n",
+            source.display(),
+            bay.join("repo").display()
+        )
+    );
+    assert!(
+        !bay.join("repo").exists(),
+        "a refused copy left a directory"
+    );
+}
+
+#[test]
+fn add_by_name_refuses_a_repository_that_is_busy() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo(&source);
+    fs::write(source.join(".git").join("index.lock"), "").expect("writes the lock");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot copy {}: it is in the middle of an operation (index.lock); finish or stop it and retry\n",
+            source.display()
+        )
+    );
+    assert!(
+        !bay.join("repo").exists(),
+        "a refused copy left a directory"
+    );
+}
+
+#[test]
+fn add_by_name_refuses_a_repository_without_commits() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    fs::create_dir_all(&source).expect("creates the repository directory");
+    git_in(&source, &["init", "--initial-branch=main"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot copy {}: the repository has no commits\n",
+            source.display()
+        )
+    );
+    assert!(
+        !bay.join("repo").exists(),
+        "a refused copy left a directory"
+    );
+}
+
+#[test]
+fn add_by_name_warns_when_the_source_has_no_origin() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo(&source);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        "✓ Added project repo to ~/workbays/fix-retry/repo from ~/library/repo\n"
+    );
+    assert_eq!(
+        stderr,
+        "warning: ~/library/repo has no origin remote, so the project has no remote to push to\n"
+    );
+    assert_eq!(
+        git_stdout(&bay, &["remote", "get-url", "local"]).trim(),
+        source.display().to_string()
+    );
+}
+
+#[test]
+fn add_by_name_reports_the_project_as_json() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["add", "repo", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": bay.join("repo"),
+            "name": "repo",
+            "url": "https://example.invalid/repo.git",
+            "source": source,
+        })
+    );
+}
+
+#[test]
+fn add_by_name_searches_libraries_in_order() {
+    let directory = TempDir::new().expect("temp dir");
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    create_repo_with_origin(&first.join("repo"), "https://example.invalid/first.git");
+    create_repo_with_origin(&second.join("repo"), "https://example.invalid/second.git");
+    write_library_config(directory.path(), &[&first, &second]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["remote", "get-url", "origin"]).trim(),
+        "https://example.invalid/first.git"
+    );
+    assert_eq!(
+        git_stdout(&bay, &["remote", "get-url", "local"]).trim(),
+        first.join("repo").display().to_string()
+    );
+}
+
+#[test]
+fn add_by_name_skips_missing_libraries_and_plain_directories() {
+    let directory = TempDir::new().expect("temp dir");
+    let missing = directory.path().join("missing");
+    let plain = directory.path().join("plain");
+    let real = directory.path().join("real");
+    fs::create_dir_all(plain.join("repo")).expect("creates a directory that is not a repository");
+    create_repo_with_origin(&real.join("repo"), "https://example.invalid/repo.git");
+    write_library_config(directory.path(), &[&missing, &plain, &real]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stdout = success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stdout.ends_with("from ~/real/repo\n"),
+        "unexpected stdout: {stdout}"
+    );
+}
+
+#[test]
+fn add_by_name_does_not_treat_a_worktree_as_a_project() {
+    let directory = TempDir::new().expect("temp dir");
+    let checkout = directory.path().join("checkout");
+    create_repo(&checkout);
+    let library = directory.path().join("library");
+    fs::create_dir_all(&library).expect("creates the library");
+    let worktree = library.join("repo");
+    git_in(
+        &checkout,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "linked",
+            worktree.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: no project named \"repo\" in any project library: searched {}\n",
+            library.display()
+        )
+    );
+}
+
+#[test]
+fn add_cleans_ignored_files_inside_a_tracked_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    fs::write(source.join(".gitignore"), "generated\n").expect("writes the ignore file");
+    fs::create_dir_all(source.join("src/generated")).expect("creates the ignored directory");
+    fs::write(source.join("src/main.rs"), "fn main() {}\n").expect("writes a tracked file");
+    fs::write(source.join("src/generated/out.rs"), "generated\n").expect("writes ignored output");
+    git_in(&source, &["add", ".gitignore", "src/main.rs"]);
+    git_in(&source, &["commit", "-m", "src"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        bay.join("src/main.rs").exists(),
+        "the tracked file inside the directory was not copied"
+    );
+    assert!(
+        !bay.join("src/generated").exists(),
+        "the copy kept ignored output inside a tracked directory"
+    );
+    assert_eq!(git_stdout(&bay, &["status", "--porcelain"]), "");
+    assert!(
+        source.join("src/generated/out.rs").exists(),
+        "copying changed the source"
+    );
+}
+
+#[test]
+fn add_cleans_an_initialised_submodule() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let submodule = directory.path().join("submodule-source");
+    create_repo(&submodule);
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("a UTF-8 path"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "-m", "submodule"]);
+    fs::write(source.join("vendor/junk.txt"), "junk\n").expect("writes inside the submodule");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        !bay.join("vendor/junk.txt").exists(),
+        "the copy kept an untracked file inside a submodule"
+    );
+    assert_eq!(git_stdout(&bay, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git_stdout(&bay, &["submodule", "status"]).lines().count(),
+        1,
+        "the submodule did not come along"
+    );
+}
+
+/// Creates a source whose `main` records one submodule commit and whose
+/// `feature` branch, checked out, records another.
+fn create_source_with_a_moved_submodule(directory: &Path, library: &Path) -> PathBuf {
+    let submodule = directory.join("submodule-source");
+    create_repo(&submodule);
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("a UTF-8 path"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "-m", "submodule"]);
+    git_in(&source, &["switch", "-q", "-c", "feature"]);
+    git_in(
+        &source.join("vendor"),
+        &["commit", "-q", "--allow-empty", "-m", "ahead"],
+    );
+    git_in(&source, &["add", "vendor"]);
+    git_in(&source, &["commit", "-q", "-m", "bump the submodule"]);
+    source
+}
+
+#[test]
+fn add_reports_a_submodule_that_does_not_match_the_default_branch() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    create_source_with_a_moved_submodule(directory.path(), &library);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stderr.contains(
+            "the submodule vendor does not match the default branch, or holds something git will not clean"
+        ),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn add_does_not_let_the_copied_configuration_update_submodules() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = create_source_with_a_moved_submodule(directory.path(), &library);
+    // With recursion on, a switch would update the submodule instead of
+    // leaving it disagreeing with the branch.
+    git_in(&source, &["config", "submodule.recurse", "true"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stderr.contains("the submodule vendor does not match the default branch"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_refuses_a_source_whose_module_directories_are_linked() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let submodule = directory.path().join("submodule-source");
+    create_repo(&submodule);
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("a UTF-8 path"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "-m", "submodule"]);
+    let modules = directory.path().join("modules");
+    fs::rename(source.join(".git/modules"), &modules).expect("moves the module directories");
+    std::os::unix::fs::symlink(&modules, source.join(".git/modules"))
+        .expect("links the module directories");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stderr.contains("is a link, so the copy would share it with the source"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_refuses_a_source_whose_submodule_git_directory_is_linked() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let submodule = directory.path().join("submodule-source");
+    create_repo(&submodule);
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("a UTF-8 path"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "-m", "submodule"]);
+    let vendor = directory.path().join("vendor-module");
+    fs::rename(source.join(".git/modules/vendor"), &vendor)
+        .expect("moves the submodule git directory");
+    std::os::unix::fs::symlink(&vendor, source.join(".git/modules/vendor"))
+        .expect("links the submodule git directory");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stderr.contains("is not a directory, so the copy is not self-contained"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        !workbays_root(directory.path())
+            .join("fix-retry")
+            .join("repo")
+            .exists(),
+        "a refused copy left a directory"
+    );
+}
+
+#[test]
+fn add_reports_a_worktree_created_inside_a_tracked_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    fs::create_dir_all(source.join("vendor")).expect("creates the vendor directory");
+    fs::write(source.join("vendor/tracked.txt"), "v\n").expect("writes a tracked file");
+    git_in(&source, &["add", "vendor/tracked.txt"]);
+    git_in(&source, &["commit", "-m", "vendor"]);
+    git_in(&source, &["worktree", "add", "-q", "vendor/linked"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stderr.contains("vendor/linked is an untracked repository, which git will not remove"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn add_drops_worktree_registrations_from_a_submodule() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let submodule = directory.path().join("submodule-source");
+    create_repo(&submodule);
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("a UTF-8 path"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "-m", "submodule"]);
+    // A linked worktree outside the source, which the copy cannot carry.
+    let linked = directory.path().join("linked");
+    git_in(
+        &source.join("vendor"),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            linked.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay.join("vendor"), &["worktree", "list"])
+            .lines()
+            .count(),
+        1,
+        "the copy kept a worktree registration that names a checkout outside the bay"
+    );
+}
+
+#[test]
+fn add_reports_an_untracked_repository_inside_the_source() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    fs::create_dir_all(source.join("vendor")).expect("creates the vendor directory");
+    fs::write(source.join("vendor/tracked.txt"), "v\n").expect("writes a tracked file");
+    git_in(&source, &["add", "vendor/tracked.txt"]);
+    git_in(&source, &["commit", "-m", "vendor"]);
+    create_repo(&source.join("vendor/thing"));
+    // The copied configuration would hide the leftover from a plain status.
+    git_in(&source, &["config", "status.showUntrackedFiles", "no"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: copying {} into {}: the copy is not clean: vendor/thing is an untracked repository, which git will not remove; remove it from the source or ignore it; the directory was removed\n",
+            source.display(),
+            bay.join("repo").display()
+        )
+    );
+    assert!(
+        !bay.join("repo").exists(),
+        "a refused copy left a directory"
+    );
+}
+
+#[test]
+fn add_reports_an_untracked_repository_below_an_untracked_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    fs::create_dir_all(source.join("vendor")).expect("creates the vendor directory");
+    fs::write(source.join("vendor/tracked.txt"), "v\n").expect("writes a tracked file");
+    git_in(&source, &["add", "vendor/tracked.txt"]);
+    git_in(&source, &["commit", "-m", "vendor"]);
+    create_repo(&source.join("vendor/sub/thing"));
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert!(
+        stderr.contains("vendor/sub/thing is an untracked repository, which git will not remove"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_ignores_a_hook_that_would_abort_the_copy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    let hook = source.join(".git/hooks/reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("writes the hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("makes it executable");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "main"
+    );
+    assert!(
+        bay.join(".git/hooks/reference-transaction").exists(),
+        "the copy lost the hooks it will run later"
+    );
+}
+
+#[test]
+fn add_drops_worktree_registrations_from_the_copy() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    let linked = directory.path().join("linked");
+    git_in(
+        &source,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    let worktrees = git_stdout(&bay, &["worktree", "list"]);
+    assert_eq!(
+        worktrees.lines().count(),
+        1,
+        "the copy carries another checkout's worktree registrations: {worktrees}"
+    );
+    assert!(
+        !worktrees.contains(linked.to_str().expect("a UTF-8 path")),
+        "the copy names a checkout outside the bay: {worktrees}"
+    );
+    assert_eq!(git_stdout(&bay, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn add_by_name_uses_the_branch_origin_head_names_when_it_exists_locally() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(&source, &["branch", "develop"]);
+    git_in(
+        &source,
+        &[
+            "update-ref",
+            "refs/remotes/origin/develop",
+            "refs/heads/develop",
+        ],
+    );
+    git_in(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/develop",
+        ],
+    );
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "develop",
+        "the remote's recorded default lost to a local main"
+    );
+}
+
+#[test]
+fn add_by_name_prefers_main_over_master() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/repo.git");
+    git_in(&source, &["branch", "master"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "main"
+    );
+}
+
+#[test]
+fn add_by_name_refuses_a_repository_mid_rebase() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo(&source);
+    fs::create_dir_all(source.join(".git/rebase-merge")).expect("creates the marker directory");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot copy {}: it is in the middle of an operation (rebase-merge); finish or stop it and retry\n",
+            source.display()
+        )
+    );
+    assert!(
+        !bay.join("repo").exists(),
+        "a refused copy left a directory"
+    );
+}
+
+#[test]
+fn add_by_name_ignores_a_bare_repository() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    fs::create_dir_all(&library).expect("creates the library");
+    git_in(&library, &["init", "--bare", "repo"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: no project named \"repo\" in any project library: searched {}\n",
+            library.display()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn add_by_name_ignores_a_checkout_whose_git_directory_is_a_symlink() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo(&source);
+    let elsewhere = directory.path().join("elsewhere");
+    fs::rename(source.join(".git"), &elsewhere).expect("moves the git directory");
+    std::os::unix::fs::symlink(&elsewhere, source.join(".git")).expect("links the git directory");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: no project named \"repo\" in any project library: searched {}\n",
+            library.display()
+        )
+    );
+}
+
+#[test]
+fn add_by_name_ignores_a_directory_inside_a_checkout() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    fs::create_dir_all(library.join("repo")).expect("creates the directory");
+    create_repo(&library);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: no project named \"repo\" in any project library: searched {}\n",
+            library.display()
+        )
+    );
+}
+
+#[test]
+fn add_by_name_fails_when_no_library_is_configured() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = config_path(directory.path());
+    write_config(
+        directory.path(),
+        &format!(
+            "workbays_root = \"{}\"\n",
+            workbays_root(directory.path()).display()
+        ),
+    );
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: no project named \"repo\": no project libraries are configured; add a [[project_library]] entry to {}\n",
+            path.display()
+        )
+    );
+}
+
+#[test]
+fn add_rejects_a_name_that_is_a_path() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "../escape", "fix-retry"],
+    ));
+
+    assert_eq!(
+        stderr,
+        "bay: invalid project name \"../escape\": use the name of a directory in a project library, not a path or a URL\n"
     );
 }
 

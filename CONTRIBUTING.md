@@ -78,7 +78,7 @@ cargo build --release                        # Size-tuned release binary
 
 - Every change ships with tests covering its behavior.
 - Tests exercise real `git` against repositories created in temporary
-  directories. They never read or write a real store, bay, or archive.
+  directories. They never read or write a real project library, bay, or archive.
 - The safety check guards against data loss, so every condition it reports
   needs a test showing it is detected, and a test showing the safe case passes.
 - Test output must be clean: no unexpected warnings or errors.
