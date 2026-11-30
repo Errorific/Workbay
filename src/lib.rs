@@ -1,6 +1,7 @@
 //! Workbay gives each agent task its own workspace, a bay, holding as many
 //! project checkouts as the task needs.
 
+pub mod agent;
 pub mod bay;
 pub mod config;
 pub mod error;
@@ -27,7 +28,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Create a bay and its manifest
+    /// Create a bay, its manifest, and its agent instructions
     Create {
         /// Name of the new bay, which becomes its directory name
         slug: String,
@@ -72,6 +73,11 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List, print, install, or update the agent skills bundled with bay
+    Skills {
+        #[command(subcommand)]
+        command: SkillsCommand,
+    },
     /// Read or write the user configuration
     Config {
         #[command(subcommand)]
@@ -90,6 +96,51 @@ pub enum ConfigCommand {
     /// Report the configuration bay resolves and the file it came from
     Show {
         /// Render the configuration as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillsCommand {
+    /// List bundled skills and whether they are installed
+    List {
+        /// Root directory of the skill store, defaulting to ~/.agents
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Render the skills as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print a bundled skill
+    Get {
+        /// Name of the skill to print
+        name: String,
+        /// Render the skill as JSON, including its content
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install the bundled skills into a skill store
+    Install {
+        /// Root directory of the skill store, defaulting to ~/.agents
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Replace a skill file that already exists with different content
+        #[arg(long)]
+        force: bool,
+        /// Render the installations as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update the bundled skills already installed in a skill store
+    Update {
+        /// Root directory of the skill store, defaulting to ~/.agents
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+        /// Replace an installed skill that is newer than the bundled one
+        #[arg(long)]
+        force: bool,
+        /// Render the updates as JSON
         #[arg(long)]
         json: bool,
     },
@@ -122,11 +173,16 @@ impl Cli {
                 let slug = bay::Slug::parse(&slug)?;
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;
+                let home = env::var_os("HOME");
                 let created = bay::create(root, &slug)?;
                 if json {
                     println!("{}", created.to_json()?);
                 } else {
-                    println!("{}", created.describe(env::var_os("HOME")));
+                    println!("{}", created.describe(home.clone()));
+                }
+
+                if let Some(warning) = agent::stale_skill_warning(home) {
+                    eprintln!("warning: {warning}");
                 }
             }
             Command::Add {
@@ -223,6 +279,58 @@ impl Cli {
 
                 warn_manifest_version(&restored.path, &restored.manifest);
             }
+            Command::Skills { command } => match command {
+                SkillsCommand::List { dir, json } => {
+                    let home = env::var_os("HOME");
+                    let root = agent::skill_root(dir, home.clone())?;
+                    let listings = agent::list(&root)?;
+
+                    if json {
+                        println!("{}", agent::Listing::to_json(&listings)?);
+                    } else {
+                        for (index, listing) in listings.iter().enumerate() {
+                            if index > 0 {
+                                println!();
+                            }
+                            println!("{}", listing.describe(&root, home.clone()));
+                        }
+                    }
+                }
+                SkillsCommand::Get { name, json } => {
+                    let skill = agent::Skill::find(&name).ok_or(Error::UnknownSkill { name })?;
+                    if json {
+                        println!("{}", skill.to_json()?);
+                    } else {
+                        print!("{}", skill.content);
+                    }
+                }
+                SkillsCommand::Install { dir, force, json } => {
+                    let home = env::var_os("HOME");
+                    let root = agent::skill_root(dir, home.clone())?;
+                    let installed = agent::install_all(&root, force)?;
+
+                    if json {
+                        println!("{}", agent::Installed::to_json(&installed)?);
+                    } else {
+                        for item in &installed {
+                            println!("{}", item.describe(home.clone()));
+                        }
+                    }
+                }
+                SkillsCommand::Update { dir, force, json } => {
+                    let home = env::var_os("HOME");
+                    let root = agent::skill_root(dir, home.clone())?;
+                    let updated = agent::update_all(&root, force)?;
+
+                    if json {
+                        println!("{}", agent::Updated::to_json(&updated)?);
+                    } else {
+                        for item in &updated {
+                            println!("{}", item.describe(&root, home.clone()));
+                        }
+                    }
+                }
+            },
             Command::Config { command } => match command {
                 ConfigCommand::Init { json } => {
                     let seeded = config::seed()?;

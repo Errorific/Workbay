@@ -20,6 +20,7 @@ Workbay manages two kinds of directory: bays and the archive.
 +---------------------+   +---------------------+
 | Bay: task-a         |   | Bay: task-b         |
 |   manifest          |   |   manifest          |
+|   AGENTS.md         |   |   AGENTS.md         |
 |   project-x/        |   |   project-x/        |
 |   project-y/        |   |   project-z/        |
 |   notes, scratch    |   |                     |
@@ -48,7 +49,8 @@ exist only there until they are pushed, which makes closing a bay the dangerous
 operation. `bay status` and `bay close` exist to make that safe.
 
 There is no daemon and no database. All state lives on the filesystem: the
-directories themselves plus a manifest in each bay.
+directories themselves, a manifest in each bay, and the agent instructions
+beside it.
 
 ## Code Map
 
@@ -70,6 +72,9 @@ The major responsibilities are:
   creation date and, while archived, its archive date. Anything the disk can
   answer, including the bay's name, is derived when it is needed rather than
   stored.
+- **Agent guidance** -- the `AGENTS.md` seeded into a bay and the skills bundled
+  into the binary, printed or installed into a user's skill store. See
+  [Agent guidance](docs/design/agent-guidance.md).
 - **Safety check** -- inspects every repository in a bay for uncommitted files,
   stashes, unpushed branches, and detached commits, and decides whether the bay
   can be closed.
@@ -94,11 +99,18 @@ The major responsibilities are:
   scanning for `.git` directories.
 - **The CLI's `--json` output and the manifest are the integration contract.**
   Other tools learn about bays by calling `bay`, not by linking against it.
+- **Agent guidance comes from the binary.** A bay's `AGENTS.md` points at
+  `bay skills get`, and an installed skill records the skill's own version, so a
+  `bay` release that does not change the skill does not require an update. A bay
+  never carries its own copy of the skill, so there is one source of truth and a
+  stale installed copy is detectable.
 
 ## Cross-Cutting Concerns
 
 - **Distribution.** `bay` ships as a single small Rust binary with fast startup,
-  since agents call commands such as `bay status` repeatedly. See
+  since agents call commands such as `bay status` repeatedly. The binary also
+  carries the agent guidance: `bay create` seeds `AGENTS.md`, and `bay skills`
+  prints or installs the bundled skill. See
   [Implement bay in Rust](docs/decisions/2026-11-02-implement-bay-in-rust.md).
 - **Squash merges.** Branches merged by squash, with the source branch deleted,
   look unpushed to git. The safety check treats a branch as safe when its tip

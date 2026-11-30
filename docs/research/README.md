@@ -15,4 +15,8 @@ but do not maintain the full history of superseded conclusions inline.
 
 Add every research document to this index in the same change that creates it.
 
-No research documents have been added yet.
+## Index
+
+| Document | Description |
+|---|---|
+| [Distributing agent skills from a CLI](agent-skill-distribution.md) | How other CLIs ship agent skills, where harnesses discover them, and the implications for Workbay |

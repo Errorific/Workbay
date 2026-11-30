@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 use std::time::SystemTime;
 
 use tempfile::TempDir;
+use workbay::agent;
 
 /// A `bay` command with its configuration, home, and locale isolated.
 fn bay_command(directory: &Path) -> Command {
@@ -3095,5 +3096,589 @@ fn status_from_inside_the_archive_reports_the_archive() {
             "bay: no bay at {}: it is the archive, and an archived bay is not a target\n",
             workbays_root(directory.path()).join(".archive").display()
         )
+    );
+}
+
+/// Writes the bundled workbay skill into a skill store, optionally recording a
+/// different version.
+fn install_skill_at(root: &Path, version: &str) {
+    let skill = agent::Skill::find("workbay").expect("the workbay skill is bundled");
+    let content = skill.content.replace(
+        &format!("version: \"{}\"", skill.version()),
+        &format!("version: \"{version}\""),
+    );
+    let path = root.join("skills").join("workbay").join("SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(path, content).expect("writes the skill");
+}
+
+fn skill_version() -> String {
+    agent::Skill::find("workbay")
+        .expect("the workbay skill is bundled")
+        .version()
+}
+
+#[test]
+fn create_writes_the_agent_instructions() {
+    let directory = TempDir::new().expect("temp dir");
+
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    assert_eq!(
+        fs::read_to_string(bay.join(agent::INSTRUCTIONS_FILE_NAME))
+            .expect("reads the instructions"),
+        agent::instructions()
+    );
+    assert!(
+        !bay.join(".agents").exists(),
+        "the skill was written into the bay"
+    );
+}
+
+#[test]
+fn create_warns_when_the_installed_skill_is_stale() {
+    let directory = TempDir::new().expect("temp dir");
+    install_skill_at(&directory.path().join(".agents"), "0.0.1");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: the installed workbay skill is version 0.0.1, older than the version {} bundled with bay {}. Run bay skills update to refresh it\n",
+            skill_version(),
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+}
+
+#[test]
+fn create_warns_when_the_installed_skill_is_newer() {
+    let directory = TempDir::new().expect("temp dir");
+    install_skill_at(&directory.path().join(".agents"), "2099.01.01");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: the installed workbay skill is version 2099.01.01, newer than the version {} bundled with bay {}. It was installed by a newer version of bay. Run bay skills update --force to downgrade it\n",
+            skill_version(),
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+}
+
+#[test]
+fn create_keeps_the_stale_skill_warning_off_json_stdout() {
+    let directory = TempDir::new().expect("temp dir");
+    install_skill_at(&directory.path().join(".agents"), "0.0.1");
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--json"],
+    ));
+
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["slug"], serde_json::json!("fix-retry"));
+    assert!(
+        stderr.starts_with("warning: the installed workbay skill is version 0.0.1"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn create_is_quiet_when_the_installed_skill_is_current() {
+    let directory = TempDir::new().expect("temp dir");
+    install_skill_at(&directory.path().join(".agents"), &skill_version());
+
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+}
+
+#[test]
+fn skills_list_reports_the_bundled_skill() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "list",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert!(
+        stdout.starts_with(&format!("workbay {}\n  ", skill_version())),
+        "unexpected output: {stdout}"
+    );
+    assert!(stdout.contains("not installed under ~/store"), "{stdout}");
+}
+
+#[test]
+fn skills_list_prints_json() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "install", "--dir", store_arg, "--json"],
+    ));
+    let installed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(installed[0]["name"], serde_json::json!("workbay"));
+    assert_eq!(installed[0]["version"], serde_json::json!(skill_version()));
+    assert_eq!(installed[0]["changed"], serde_json::json!(true));
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "list", "--dir", store_arg, "--json"],
+    ));
+    let listed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(listed[0]["name"], serde_json::json!("workbay"));
+    assert_eq!(
+        listed[0]["installed"]["path"],
+        serde_json::json!(
+            store
+                .join("skills/workbay/SKILL.md")
+                .to_string_lossy()
+                .into_owned()
+        )
+    );
+    assert_eq!(listed[0]["installed"]["current"], serde_json::json!(true));
+}
+
+#[test]
+fn skills_get_prints_the_bundled_skill() {
+    let directory = TempDir::new().expect("temp dir");
+    let skill = agent::Skill::find("workbay").expect("the workbay skill is bundled");
+
+    let stdout = success(&run_in(directory.path(), &["skills", "get", "workbay"]));
+
+    assert_eq!(stdout, skill.content);
+    assert!(stdout.starts_with("---\nname: \"workbay\"\n"));
+    assert!(stdout.ends_with('\n'));
+}
+
+#[test]
+fn skills_get_prints_json() {
+    let directory = TempDir::new().expect("temp dir");
+    let skill = agent::Skill::find("workbay").expect("the workbay skill is bundled");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "get", "workbay", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(value["name"], serde_json::json!("workbay"));
+    assert_eq!(value["content"], serde_json::json!(skill.content));
+}
+
+#[test]
+fn skills_get_rejects_an_unknown_skill() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_in(directory.path(), &["skills", "get", "other"]));
+
+    assert_eq!(
+        stderr,
+        "bay: unknown skill \"other\"; run bay skills list to see the bundled skills\n"
+    );
+}
+
+#[test]
+fn skills_install_writes_the_skill_and_is_idempotent() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+    let version = skill_version();
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "install", "--dir", store_arg],
+    ));
+    assert_eq!(
+        stdout,
+        format!("✓ Installed workbay skill {version} to ~/store/skills/workbay/SKILL.md\n")
+    );
+    assert_eq!(
+        fs::read_to_string(store.join("skills/workbay/SKILL.md")).expect("reads the skill"),
+        agent::Skill::find("workbay")
+            .expect("the workbay skill is bundled")
+            .content
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "install", "--dir", store_arg],
+    ));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ workbay skill {version} is already installed at ~/store/skills/workbay/SKILL.md\n"
+        )
+    );
+}
+
+#[test]
+fn skills_install_refuses_to_replace_a_different_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(&path, "different").expect("writes the skill");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: skill file {} already exists; run bay skills install --dir {} --force to replace it\n",
+            path.display(),
+            store.display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(path).expect("reads the skill"),
+        "different"
+    );
+}
+
+#[test]
+fn skills_install_replaces_a_different_file_with_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(&path, "different").expect("writes the skill");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--force",
+        ],
+    ));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Installed workbay skill {} to ~/store/skills/workbay/SKILL.md\n",
+            skill_version()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(path).expect("reads the skill"),
+        agent::Skill::find("workbay")
+            .expect("the workbay skill is bundled")
+            .content
+    );
+}
+
+#[test]
+fn skills_update_refuses_to_downgrade_without_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    install_skill_at(&store, "2099.01.01");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "update",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to downgrade the workbay skill at {} from version 2099.01.01 to version {}; run bay skills update --dir {} --force to downgrade it\n",
+            path.display(),
+            skill_version(),
+            store.display()
+        )
+    );
+    assert!(
+        fs::read_to_string(path)
+            .expect("reads the skill")
+            .contains("version: \"2099.01.01\"")
+    );
+}
+
+#[test]
+fn skills_update_downgrades_with_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+    install_skill_at(&store, "2099.01.01");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "update", "--dir", store_arg, "--force"],
+    ));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Updated workbay skill {} at ~/store/skills/workbay/SKILL.md\n",
+            skill_version()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(store.join("skills/workbay/SKILL.md")).expect("reads the skill"),
+        agent::Skill::find("workbay")
+            .expect("the workbay skill is bundled")
+            .content
+    );
+}
+
+#[test]
+fn skills_update_refuses_unreadable_frontmatter() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(&path, "different").expect("writes the skill");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "update",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: reading skill {}: no readable frontmatter; run bay skills install --dir {} --force to replace it\n",
+            path.display(),
+            store.display()
+        )
+    );
+}
+
+#[test]
+fn skills_update_refuses_a_foreign_skill() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(
+        &path,
+        "---\nname: \"other\"\ndescription: \"Another skill\"\n---\n",
+    )
+    .expect("writes the skill");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "update",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: {} is not the bundled workbay skill; run bay skills install --dir {} --force to replace it\n",
+            path.display(),
+            store.display()
+        )
+    );
+}
+
+#[test]
+fn skills_update_refreshes_an_installed_skill() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+    install_skill_at(&store, "0.0.1");
+    let version = skill_version();
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "update", "--dir", store_arg],
+    ));
+    assert_eq!(
+        stdout,
+        format!("✓ Updated workbay skill {version} at ~/store/skills/workbay/SKILL.md\n")
+    );
+    assert_eq!(
+        fs::read_to_string(store.join("skills/workbay/SKILL.md")).expect("reads the skill"),
+        agent::Skill::find("workbay")
+            .expect("the workbay skill is bundled")
+            .content
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "update", "--dir", store_arg],
+    ));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ workbay skill {version} is already installed at ~/store/skills/workbay/SKILL.md\n"
+        )
+    );
+}
+
+#[test]
+fn skills_update_reports_a_missing_skill() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "update",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stdout,
+        "workbay skill is not installed under ~/store; run bay skills install --dir ~/store\n"
+    );
+}
+
+#[test]
+fn skills_update_prints_json() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+    install_skill_at(&store, "0.0.1");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "update", "--dir", store_arg, "--json"],
+    ));
+    let updated: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(updated[0]["name"], serde_json::json!("workbay"));
+    assert_eq!(updated[0]["version"], serde_json::json!(skill_version()));
+    assert_eq!(updated[0]["installed"], serde_json::json!(true));
+    assert_eq!(updated[0]["changed"], serde_json::json!(true));
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "update", "--dir", store_arg, "--json"],
+    ));
+    let updated: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(updated[0]["changed"], serde_json::json!(false));
+
+    let empty = TempDir::new().expect("temp dir");
+    let empty_store = empty.path().join("store");
+    let stdout = success(&run_in(
+        empty.path(),
+        &[
+            "skills",
+            "update",
+            "--dir",
+            empty_store.to_str().expect("a UTF-8 path"),
+            "--json",
+        ],
+    ));
+    let updated: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(updated[0]["installed"], serde_json::json!(false));
+    assert_eq!(updated[0]["changed"], serde_json::json!(false));
+}
+
+#[test]
+fn skills_list_prints_json_without_an_installation() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "list",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--json",
+        ],
+    ));
+    let listed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(listed[0]["name"], serde_json::json!("workbay"));
+    assert_eq!(listed[0]["version"], serde_json::json!(skill_version()));
+    assert!(listed[0]["installed"].is_null());
+}
+
+#[test]
+fn skills_install_uses_the_home_directory_by_default() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stdout = success(&run_in(directory.path(), &["skills", "install"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Installed workbay skill {} to ~/.agents/skills/workbay/SKILL.md\n",
+            skill_version()
+        )
+    );
+    assert!(
+        directory
+            .path()
+            .join(".agents/skills/workbay/SKILL.md")
+            .is_file()
+    );
+
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+}
+
+#[test]
+fn skills_install_rejects_a_relative_directory() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_from(
+        directory.path(),
+        directory.path(),
+        &["skills", "install", "--dir", "store"],
+    ));
+
+    assert_eq!(stderr, "bay: --dir must be an absolute path: store\n");
+    assert!(
+        !directory.path().join("store").exists(),
+        "a relative skill directory was written"
+    );
+}
+
+#[test]
+fn skills_install_requires_home_for_the_default_directory() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_without_home(directory.path(), &["skills", "install"]));
+
+    assert_eq!(
+        stderr,
+        "bay: the skill store uses ~ but HOME is not set to an absolute path\n"
     );
 }

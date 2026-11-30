@@ -1,9 +1,10 @@
 # Bays
 
 A bay is the directory that holds one task's work. It contains the task's
-manifest and, as the task grows, the projects it touches. This document covers
-where bays live, what the manifest holds, how a command targets a bay, and how
-`bay create`, `bay add`, `bay status`, `bay close` and `bay restore` work.
+manifest, its agent instructions, and, as the task grows, the projects it
+touches. This document covers where bays live, what the manifest holds, how a
+command targets a bay, and how `bay create`, `bay add`, `bay status`, `bay close`
+and `bay restore` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -115,7 +116,8 @@ deferred until something needs it; the archive's location is settled in
 
 ## `bay create <slug>`
 
-`bay create` creates the bay directory and its manifest:
+`bay create` creates the bay directory, its agent instructions, and its
+manifest:
 
 1. Validate the slug. A name that could not be a single safe directory name is
    rejected before anything is written.
@@ -123,12 +125,15 @@ deferred until something needs it; the archive's location is settled in
    missing.
 3. Create `<root>/<slug>` exclusively, so an existing directory or file is an
    error that names the path.
-4. Write the manifest.
+4. Write `AGENTS.md`.
+5. Write the manifest.
 
-If the manifest cannot be written the directory is removed again, so a failed
-attempt does not block the next one. A process killed between steps 3 and 4 can
-leave a directory with no manifest behind. It is not a bay and `bay` will not
-touch it; remove it by hand before reusing the name.
+The manifest is written last, so a failure or a crash before it leaves a
+directory that `bay` does not treat as a bay. If any of the contents cannot be
+written the directory is removed again, so a failed attempt does not block the
+next one. A process killed before the manifest is written can leave a directory
+with no manifest behind. It is not a bay and `bay` will not touch it; remove it
+by hand before reusing the name.
 
 ### Slugs
 
@@ -171,6 +176,22 @@ and `archived_at` are the manifest's. `slug` is the bay's name, which is the
 name of its directory, and it is rendered lossily the same way `path` is.
 Fields may be added, so consumers must ignore keys they do not recognise;
 existing fields are not renamed or removed.
+
+### Agent instructions
+
+`bay create` writes `AGENTS.md` into the bay root. It primes an agent that
+starts there: that the directory is a workbay, where notes and scratch output
+belong, that the project checkouts are separate from that scratch space, that a
+project's own instructions apply inside it, and that the agent should load the
+`workbay` skill with `bay skills get workbay` before adding projects.
+
+The text is one embedded asset and does not name the bay, so it is the same in
+every bay. It is written before the manifest, which is the point at which the
+directory becomes a bay. The skill itself is not copied into the bay. Bays
+created before this change, and bays restored from archives created before it,
+have no `AGENTS.md`; nothing backfills them yet. See
+[Agent guidance](agent-guidance.md) for the skill, installation, and version
+checks.
 
 ## `bay add <url|name>`
 
@@ -546,9 +567,10 @@ These are deliberately absent until something needs them:
   Nothing about the project list is stored in the manifest.
 - **Status scanning.** `bay status` will scan the bay for uncommitted files,
   stashes, branches with commits on no remote, and detached commits, and will
-  report directories in the root that are not bays. Until then it checks only
-  that the bay it targets exists and reads its manifest, and `bay close`
-  archives whatever it is given.
+  report directories in the root that are not bays. `AGENTS.md` and
+  `workbay.json` are bay furniture rather than stray work, so the scan must not
+  report them. Until the scan lands it checks only that the bay it targets
+  exists and reads its manifest, and `bay close` archives whatever it is given.
 - **Archive retention.** What purges an archive, and after how long, is not
   decided. The directory names are written to make it a lexical comparison.
 - **Archived bays as targets.** Recognising an archived bay as the bay a
@@ -558,5 +580,6 @@ These are deliberately absent until something needs them:
 - **Moving the caller.** `bay close` cannot change the working directory of the
   process that ran it. Doing so needs a shell function installed in the user's
   shell that reads the target directory from the binary, as worktrunk does.
-- **Per-bay files beyond the manifest**, such as agent instructions or sandbox
-  configuration, when the features that read them land.
+- **Per-bay files beyond the manifest and instructions.** `bay create` writes
+  `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
+  features that read them.

@@ -284,7 +284,7 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
 /// A `~` that cannot be expanded is kept as written. Reading the configuration
 /// then still succeeds, and a command that needs the path reports the
 /// environment problem through [`Config::absolute_workbays_root`].
-fn setting_path(
+pub(crate) fn setting_path(
     value: PathBuf,
     setting: &'static str,
     home: Option<OsString>,

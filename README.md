@@ -54,11 +54,15 @@ The initial command set:
 
 | Command | Purpose |
 |---|---|
-| `bay create <slug>` | Create a bay and its manifest |
+| `bay create <slug>` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name>` | Put an archived bay back in the workbays root |
+| `bay skills list` | Report bundled agent skills and whether they are installed |
+| `bay skills get <name>` | Print a bundled agent skill |
+| `bay skills install` | Install bundled agent skills into `~/.agents` |
+| `bay skills update` | Refresh installed agent skills |
 
 The command set is landing one command at a time. `bay add` either clones from
 the URL it is given or copies a checkout from a project library; keeping a
@@ -74,6 +78,9 @@ Creating a bay:
 $ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
+
+The bay also gets an `AGENTS.md` that primes an agent starting there. See
+[Agent guidance](docs/design/agent-guidance.md).
 
 Adding a project puts it in the bay under the repository's name. A URL is
 cloned from the remote:
@@ -129,6 +136,31 @@ The bay returns under the name it had before the archive date, and the command
 refuses if something already holds that name.
 
 Every command will offer `--json` output for tools and agents.
+
+### Agent guidance
+
+`bay create` writes an `AGENTS.md` into the bay's root. It tells an agent that
+the directory is a workbay, what the project checkouts are, where it is safe to
+write, and that it should load the `workbay` skill before adding projects. The
+text is built in for now and will become configurable.
+
+`bay` bundles that skill. Install it into the user's skill store so harnesses
+that read `.agents` discover it:
+
+```console
+$ bay skills install
+✓ Installed workbay skill <version> to ~/.agents/skills/workbay/SKILL.md
+```
+
+`bay skills install --dir <dir>` writes to another skill store, and `--force`
+replaces a different file at the same path. `bay skills update` refreshes an
+installed skill and refuses to downgrade a newer one without `--force`. The
+skill records its own version, which changes only when the skill changes, and
+`bay create` warns when an installed skill differs from the bundled copy.
+
+A bay does not need the skill to be installed: its `AGENTS.md` loads the copy
+bundled in the binary with `bay skills get workbay`. `bay skills list` reports
+the bundled skills and whether they are installed.
 
 ### Configuration
 

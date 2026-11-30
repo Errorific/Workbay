@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use jiff::{Timestamp, tz::TimeZone};
 use serde::Serialize;
 
+use crate::agent;
 use crate::error::Error;
 use crate::manifest::{self, Manifest};
 
@@ -256,20 +257,24 @@ impl Restored {
     }
 }
 
-/// Creates the bay's directory and writes its manifest.
+/// Creates the bay's directory, its agent instructions, and its manifest.
 ///
 /// The directory is created exclusively, so an existing path of any kind is an
-/// error rather than something to write into. If the manifest cannot be
-/// written the directory is removed again, so a failed attempt does not block
-/// the next one.
+/// error rather than something to write into. The manifest is written last, so
+/// a failure or a crash before it leaves a directory that bay does not treat as
+/// a bay. If writing any of the contents fails the directory is removed again,
+/// so a failed attempt does not block the next one.
 pub fn create(root: &Path, slug: &Slug) -> Result<Created, Error> {
-    create_with(root, slug, manifest::write)
+    create_with(root, slug, |bay, manifest| {
+        agent::write_instructions(bay)?;
+        manifest::write(bay, manifest)
+    })
 }
 
 fn create_with(
     root: &Path,
     slug: &Slug,
-    write_manifest: impl FnOnce(&Path, &Manifest) -> Result<(), Error>,
+    write_contents: impl FnOnce(&Path, &Manifest) -> Result<(), Error>,
 ) -> Result<Created, Error> {
     // Read the clock before creating anything, so a broken system clock cannot
     // leave a directory without a manifest behind.
@@ -289,7 +294,7 @@ fn create_with(
         },
     })?;
 
-    if let Err(error) = write_manifest(&path, &manifest) {
+    if let Err(error) = write_contents(&path, &manifest) {
         // The directory was created exclusively for this bay moments ago, so
         // everything in it was written by this attempt. Removing it leaves no
         // half-bay that would block a retry.
@@ -749,6 +754,11 @@ mod tests {
         assert_eq!(read.version, manifest::VERSION);
         assert_eq!(created.name, OsString::from("fix-retry"));
         assert!(read.archived_at.is_none());
+        assert_eq!(
+            fs::read_to_string(created.path.join(agent::INSTRUCTIONS_FILE_NAME))
+                .expect("reads the instructions"),
+            agent::instructions()
+        );
     }
 
     #[test]
@@ -834,6 +844,26 @@ mod tests {
         .expect_err("fails");
 
         assert!(matches!(error, Error::WriteManifest { .. }));
+        assert!(
+            !root.join("fix-retry").exists(),
+            "a failed attempt left a bay behind"
+        );
+    }
+
+    #[test]
+    fn removes_the_directory_when_the_instructions_cannot_be_written() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        let error = create_with(&root, &slug("fix-retry"), |bay, _| {
+            Err(Error::WriteAgentInstructions {
+                path: bay.join(agent::INSTRUCTIONS_FILE_NAME),
+                source: io::Error::other("disk full"),
+            })
+        })
+        .expect_err("fails");
+
+        assert!(matches!(error, Error::WriteAgentInstructions { .. }));
         assert!(
             !root.join("fix-retry").exists(),
             "a failed attempt left a bay behind"

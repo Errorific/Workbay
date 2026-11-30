@@ -158,6 +158,76 @@ pub enum Error {
     )]
     ManifestIsSymbolicLink { path: PathBuf },
 
+    /// The agent instructions could not be written into a bay.
+    #[error("writing agent instructions {}: {source}", path.display())]
+    WriteAgentInstructions {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A skill in a skill store could not be read.
+    #[error("reading skill {}: {source}", path.display())]
+    ReadSkill {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A skill could not be written to a skill store.
+    #[error("writing skill {}: {source}", path.display())]
+    WriteSkill {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A skill file already exists with different content.
+    #[error(
+        "skill file {} already exists; run bay skills install --dir {} --force to replace it",
+        path.display(),
+        directory.display()
+    )]
+    SkillExists { path: PathBuf, directory: PathBuf },
+
+    /// A skill file's frontmatter cannot be read.
+    #[error(
+        "reading skill {}: no readable frontmatter; run bay skills install --dir {} --force to replace it",
+        path.display(),
+        directory.display()
+    )]
+    SkillUnreadableFrontmatter { path: PathBuf, directory: PathBuf },
+
+    /// The file at a skill's path is not the bundled skill.
+    #[error(
+        "{} is not the bundled {name} skill; run bay skills install --dir {} --force to replace it",
+        path.display(),
+        directory.display()
+    )]
+    SkillMismatch {
+        path: PathBuf,
+        directory: PathBuf,
+        name: &'static str,
+    },
+
+    /// The installed skill is newer than the bundled one.
+    #[error(
+        "refusing to downgrade the {name} skill at {} from version {installed} to version {bundled}; run bay skills update --dir {} --force to downgrade it",
+        path.display(),
+        directory.display()
+    )]
+    SkillDowngrade {
+        path: PathBuf,
+        directory: PathBuf,
+        name: &'static str,
+        installed: String,
+        bundled: String,
+    },
+
+    /// A skill name given to `bay skills get` is not bundled.
+    #[error("unknown skill \"{name}\"; run bay skills list to see the bundled skills")]
+    UnknownSkill { name: String },
+
     /// No bay exists at the path a command was pointed at.
     #[error("no bay at {}", path.display())]
     BayNotFound { path: PathBuf },

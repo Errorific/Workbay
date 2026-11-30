@@ -79,3 +79,4 @@ record.
 | 2026-11-18 | [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) | Accepted |
 | 2026-11-25 | [Add projects by name from project libraries](2026-11-25-add-projects-by-name-from-project-libraries.md) | Accepted |
 | 2026-11-30 | [Restore an archived bay by its archive name](2026-11-30-restore-an-archived-bay.md) | Accepted |
+| 2026-11-30 | [Ship agent guidance with the binary](2026-11-30-ship-agent-guidance-with-the-binary.md) | Accepted |

@@ -29,6 +29,8 @@ Start with these documents, each of which has a distinct responsibility:
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
 | `src/lib.rs`          | Library holding all `bay` logic          |
 | `src/main.rs`         | Thin entry point for the `bay` binary    |
+| `skills/`             | Agent skills bundled into the binary     |
+| `assets/`             | Agent instruction text seeded into a bay |
 | `tests/`              | Integration tests                        |
 | `.github/workflows/`  | GitHub Actions CI                        |
 | `renovate.json`       | Renovate dependency update configuration |
@@ -77,6 +79,9 @@ cargo build --release                        # Size-tuned release binary
 ## Testing
 
 - Every change ships with tests covering its behavior.
+- The bundled skill's frontmatter records the skill's own version, independent
+  of `Cargo.toml`. A test fails when that version is not numeric. Bump it only
+  when the skill changes.
 - Tests exercise real `git` against repositories created in temporary
   directories. They never read or write a real project library, bay, or archive.
 - The safety check guards against data loss, so every condition it reports
