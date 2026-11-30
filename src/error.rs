@@ -213,6 +213,33 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// The name of an archived bay's directory cannot be used as one.
+    #[error(
+        "invalid archived bay name \"{name}\": use the name of a directory in the archive, such as 20261117T221412Z-fix-retry"
+    )]
+    InvalidArchiveName { name: String },
+
+    /// Something already occupies the path a bay would be restored to.
+    #[error("cannot restore to {}: it already exists", path.display())]
+    RestoreOccupied { path: PathBuf },
+
+    /// The path a bay would be restored to could not be inspected.
+    #[error("checking the restore destination {}: {source}", path.display())]
+    ReadRestoreDestination {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// The bay could not be moved out of the archive.
+    #[error("restoring bay {} to {}: {source}", from.display(), to.display())]
+    RestoreBay {
+        from: PathBuf,
+        to: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
     /// The directory that holds bays is not there, so no bay can be named.
     #[error(
         "no bay at {}: workbays root {} is not a directory",

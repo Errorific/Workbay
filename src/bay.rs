@@ -57,9 +57,51 @@ impl Slug {
     }
 }
 
-/// The fields `bay create`, `bay status` and `bay close` report for a bay.
+/// The name of an archived bay's directory.
 ///
-/// All three describe a bay the same way, so they share one definition and a
+/// The name is the archive date and the name the bay carried before it was
+/// moved, so a restore strips the date rather than reading the bay's name from
+/// the manifest, which may be damaged or missing. It is not held to the slug
+/// grammar, because `bay close` archives a bay renamed by hand under whatever
+/// name its directory has.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ArchiveName(String);
+
+impl ArchiveName {
+    /// Validates the name of a directory in the archive.
+    ///
+    /// The name must be a single directory name, and so must the name the
+    /// archive date leaves behind, so a value such as `../elsewhere` can never
+    /// name a directory outside the root.
+    pub fn parse(value: &str) -> Result<Self, Error> {
+        if is_single_directory_name(value) && is_single_directory_name(without_archive_stamp(value))
+        {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err(Error::InvalidArchiveName {
+                name: value.to_owned(),
+            })
+        }
+    }
+
+    /// The name as it appears in the archive.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The name the bay had before it was archived.
+    ///
+    /// An entry carrying no archive date uses its whole name, which is what a
+    /// bay moved into the archive by hand has.
+    pub fn live_name(&self) -> &str {
+        without_archive_stamp(&self.0)
+    }
+}
+
+/// The fields `bay create`, `bay status`, `bay close` and `bay restore`
+/// report for a bay.
+///
+/// All of them describe a bay the same way, so they share one definition and a
 /// change reaches every output together. `slug` is the bay's name, which is
 /// the name of its directory.
 #[derive(Serialize)]
@@ -187,6 +229,33 @@ impl Archived {
     }
 }
 
+/// A bay that was restored out of the archive.
+#[derive(Debug)]
+pub struct Restored {
+    /// The bay's directory in the workbays root.
+    pub path: PathBuf,
+    /// The bay's name, which is the name of its directory.
+    pub name: OsString,
+    /// The manifest written to it.
+    pub manifest: Manifest,
+}
+
+impl Restored {
+    /// Renders the restored bay for a person, abbreviating a path below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        format!(
+            "✓ Restored bay {} to {}",
+            self.name.to_string_lossy(),
+            abbreviate_home(&self.path, home)
+        )
+    }
+
+    /// Renders the restored bay as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        to_json(&self.path, &self.name, &self.manifest)
+    }
+}
+
 /// Creates the bay's directory and writes its manifest.
 ///
 /// The directory is created exclusively, so an existing path of any kind is an
@@ -237,13 +306,25 @@ fn create_with(
 
 /// Finds the bay that `slug` names in `root`.
 pub fn find_named(root: &Path, slug: &Slug) -> Result<PathBuf, Error> {
+    let path = root.join(slug.as_str());
+    require_root(root, &path)?;
+
+    require_bay(path)
+}
+
+/// Confirms that the workbays root is a directory.
+///
+/// `path` is what the command was looking for below the root, so a root that is
+/// missing or is not a directory is reported against the root rather than as an
+/// entry that is not there.
+fn require_root(root: &Path, path: &Path) -> Result<(), Error> {
     let not_a_root = || Error::WorkbaysRootNotDirectory {
-        path: root.join(slug.as_str()),
+        path: path.to_path_buf(),
         root: root.to_path_buf(),
     };
 
     match fs::metadata(root) {
-        Ok(metadata) if metadata.is_dir() => require_bay(root.join(slug.as_str())),
+        Ok(metadata) if metadata.is_dir() => Ok(()),
         Ok(_) => Err(not_a_root()),
         // A root that cannot be reached because a path above it is a file is
         // as absent as one that is not there at all, and the fix is the same.
@@ -397,6 +478,49 @@ fn close_at(
     })
 }
 
+/// Moves an archived bay back into the workbays root.
+///
+/// The bay returns under the name it had before it was archived, which is the
+/// archive entry's name without the archive date. A name already taken in the
+/// root is an error rather than something to restore over, because the bay
+/// would land on top of another.
+pub fn restore(root: &Path, name: &ArchiveName) -> Result<Restored, Error> {
+    let from = root.join(ARCHIVE_DIRECTORY).join(name.as_str());
+    require_root(root, &from)?;
+    let from = require_bay(from)?;
+    let mut manifest = manifest::read(&from)?;
+
+    let live_name = name.live_name();
+    let to = root.join(live_name);
+
+    // A rename replaces an empty directory without complaint, so the
+    // destination is checked rather than left for the rename to reject.
+    match fs::symlink_metadata(&to) {
+        Ok(_) => return Err(Error::RestoreOccupied { path: to }),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => return Err(Error::ReadRestoreDestination { path: to, source }),
+    }
+
+    // A live bay records no archive date, so the manifest is made live before
+    // the move. A failure after this leaves the bay in the archive without the
+    // date, which a repeated restore repairs; the other order would leave a
+    // live bay whose manifest still reads as archived.
+    manifest.archived_at = None;
+    manifest::write(&from, &manifest)?;
+
+    fs::rename(&from, &to).map_err(|source| Error::RestoreBay {
+        from,
+        to: to.clone(),
+        source,
+    })?;
+
+    Ok(Restored {
+        path: to,
+        name: OsString::from(live_name),
+        manifest,
+    })
+}
+
 /// Whether a directory is the bay itself or sits inside it.
 ///
 /// The working directory arrives from the operating system with symbolic links
@@ -465,6 +589,37 @@ fn is_letter_or_digit(character: char) -> bool {
     character.is_ascii_lowercase() || character.is_ascii_digit()
 }
 
+/// Whether a value names one directory rather than a path.
+fn is_single_directory_name(value: &str) -> bool {
+    let mut components = Path::new(value).components();
+
+    // Comparing the component with the whole value rejects a trailing
+    // separator or a trailing `.`, which the components normalise away.
+    match components.next() {
+        Some(Component::Normal(name)) => name == OsStr::new(value) && components.next().is_none(),
+        _ => false,
+    }
+}
+
+/// The name with an archive date removed from the front, if it carries one.
+fn without_archive_stamp(name: &str) -> &str {
+    match name.split_once('-') {
+        Some((stamp, bay)) if is_archive_stamp(stamp) => bay,
+        _ => name,
+    }
+}
+
+/// Whether a value has the shape [`archive_stamp`] writes.
+fn is_archive_stamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+
+    bytes.len() == 16
+        && bytes[..8].iter().all(u8::is_ascii_digit)
+        && bytes[8] == b'T'
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+        && bytes[15] == b'Z'
+}
+
 /// The current time, truncated to the second.
 fn now_to_the_second() -> Timestamp {
     let now = Timestamp::now();
@@ -527,6 +682,18 @@ mod tests {
     fn write_bay(path: &Path) {
         fs::create_dir_all(path).expect("creates the bay directory");
         manifest::write(path, &manifest()).expect("writes the manifest");
+    }
+
+    /// Creates an archived bay in `root` under `name`.
+    fn write_archived(root: &Path, name: &str) -> PathBuf {
+        let path = root.join(ARCHIVE_DIRECTORY).join(name);
+        fs::create_dir_all(&path).expect("creates the archive entry");
+        manifest::write(&path, &archived_manifest()).expect("writes the manifest");
+        path
+    }
+
+    fn archive_name(value: &str) -> ArchiveName {
+        ArchiveName::parse(value).expect("valid archive name")
     }
 
     #[test]
@@ -1293,6 +1460,325 @@ mod tests {
         let error = close_at(&root, &bay, false, at).expect_err("refuses the second close");
 
         assert!(matches!(error, Error::BayNotFound { path } if path == bay));
+    }
+
+    #[test]
+    fn an_archive_name_strips_its_date() {
+        assert_eq!(
+            archive_name("20261120T010203Z-fix-retry").live_name(),
+            "fix-retry"
+        );
+        assert_eq!(
+            archive_name("20261120T010203Z-My Bay").live_name(),
+            "My Bay"
+        );
+    }
+
+    #[test]
+    fn an_archive_name_without_a_date_is_used_whole() {
+        assert_eq!(archive_name("fix-retry").live_name(), "fix-retry");
+    }
+
+    #[test]
+    fn an_archive_name_only_strips_a_date_it_recognises() {
+        for value in [
+            "2026112-fix-retry",
+            "20261120T010203-fix-retry",
+            "2026112XT010203Z-fix-retry",
+            "fix-retry-20261120T010203Z",
+        ] {
+            assert_eq!(archive_name(value).live_name(), value);
+        }
+    }
+
+    #[test]
+    fn rejects_archive_names_that_are_not_a_single_directory_name() {
+        for value in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "../escape",
+            "/absolute",
+            "20261120T010203Z-",
+            "20261120T010203Z-..",
+            "20261120T010203Z-a/b",
+            "fix-retry/",
+            "20261120T010203Z-fix-retry/",
+            "fix-retry/.",
+        ] {
+            assert!(
+                ArchiveName::parse(value).is_err(),
+                "accepted {value:?} as an archive name"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_moves_the_bay_back_into_the_root() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = write_archived(&root, "20261120T010203Z-fix-retry");
+        fs::write(archived.join("notes.md"), "scratch").expect("writes a file");
+
+        let restored =
+            restore(&root, &archive_name("20261120T010203Z-fix-retry")).expect("restores the bay");
+
+        assert_eq!(restored.path, root.join("fix-retry"));
+        assert_eq!(restored.name, OsString::from("fix-retry"));
+        assert!(!archived.exists(), "the archive entry was left behind");
+        assert_eq!(
+            fs::read_to_string(restored.path.join("notes.md")).expect("reads"),
+            "scratch"
+        );
+    }
+
+    #[test]
+    fn restore_makes_the_manifest_live_again() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_archived(&root, "20261120T010203Z-fix-retry");
+
+        let restored =
+            restore(&root, &archive_name("20261120T010203Z-fix-retry")).expect("restores the bay");
+
+        assert!(restored.manifest.archived_at.is_none());
+        assert!(
+            manifest::read(&restored.path)
+                .expect("reads")
+                .archived_at
+                .is_none(),
+            "the restored bay still records an archive date"
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_name_the_root_already_holds() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = write_archived(&root, "20261120T010203Z-fix-retry");
+        write_bay(&root.join("fix-retry"));
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("refuses to restore over another bay");
+
+        assert!(matches!(error, Error::RestoreOccupied { path } if path == root.join("fix-retry")));
+        assert!(archived.is_dir(), "a refused restore moved the bay");
+        assert_eq!(
+            manifest::read(&archived).expect("reads").archived_at,
+            archived_manifest().archived_at,
+            "a refused restore made the archived bay live"
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_file_where_the_bay_belongs() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_archived(&root, "20261120T010203Z-fix-retry");
+        fs::write(root.join("fix-retry"), "not a directory").expect("writes a file");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("refuses to restore over a file");
+
+        assert!(matches!(error, Error::RestoreOccupied { path } if path == root.join("fix-retry")));
+    }
+
+    #[test]
+    fn restore_uses_a_directory_name_that_is_not_a_slug() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_archived(&root, "20261120T010203Z-My Bay");
+
+        let restored =
+            restore(&root, &archive_name("20261120T010203Z-My Bay")).expect("restores the bay");
+
+        assert_eq!(restored.path, root.join("My Bay"));
+        assert_eq!(restored.name, OsString::from("My Bay"));
+    }
+
+    #[test]
+    fn restore_of_an_entry_without_an_archive_date_keeps_its_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_archived(&root, "fix-retry");
+
+        let restored = restore(&root, &archive_name("fix-retry")).expect("restores the bay");
+
+        assert_eq!(restored.path, root.join("fix-retry"));
+    }
+
+    #[test]
+    fn restore_refuses_an_empty_directory_where_the_bay_belongs() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = write_archived(&root, "20261120T010203Z-fix-retry");
+        // A rename replaces an empty directory without complaint, which is why
+        // the destination is checked before the move.
+        fs::create_dir(root.join("fix-retry")).expect("creates an empty directory");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("refuses to restore over an empty directory");
+
+        assert!(matches!(error, Error::RestoreOccupied { path } if path == root.join("fix-retry")));
+        assert!(archived.is_dir(), "a refused restore moved the bay");
+    }
+
+    #[test]
+    fn restore_clears_an_archive_date_that_is_already_absent() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261120T010203Z-fix-retry");
+        fs::create_dir_all(&archived).expect("creates the archive entry");
+        // What a restore that failed at the rename leaves behind.
+        manifest::write(&archived, &manifest()).expect("writes a live manifest");
+
+        let restored = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect("restores the entry");
+
+        assert_eq!(restored.path, root.join("fix-retry"));
+        assert!(
+            manifest::read(&restored.path)
+                .expect("reads")
+                .archived_at
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn restore_names_the_root_when_it_is_missing() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let entry = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261120T010203Z-fix-retry");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("reports the missing root");
+
+        assert!(
+            matches!(error, Error::WorkbaysRootNotDirectory { path, root: reported }
+                if path == entry && reported == root),
+            "a missing root was reported as a missing bay"
+        );
+    }
+
+    #[test]
+    fn restore_reports_a_root_that_is_not_a_directory() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::write(&root, "not a directory").expect("writes a file");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("reports the root");
+
+        assert!(
+            matches!(error, Error::WorkbaysRootNotDirectory { root: reported, .. } if reported == root)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_reports_a_root_below_a_file() {
+        let directory = TempDir::new().expect("temp dir");
+        let blocker = directory.path().join("blocker");
+        fs::write(&blocker, "not a directory").expect("writes a file");
+        let root = blocker.join("workbays");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("reports the root");
+
+        assert!(
+            matches!(error, Error::WorkbaysRootNotDirectory { root: reported, .. } if reported == root)
+        );
+    }
+
+    #[test]
+    fn restore_reports_an_archive_entry_that_is_not_there() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(root.join(ARCHIVE_DIRECTORY)).expect("creates the archive");
+        let missing = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261120T010203Z-fix-retry");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("reports the missing entry");
+
+        assert!(matches!(error, Error::BayNotFound { path } if path == missing));
+    }
+
+    #[test]
+    fn restore_reports_an_archive_entry_that_is_not_a_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let not_a_bay = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261120T010203Z-fix-retry");
+        fs::create_dir_all(&not_a_bay).expect("creates the directory");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("reports an entry that is not a bay");
+
+        assert!(matches!(error, Error::NotABay { path } if path == not_a_bay));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_refuses_a_symbolic_link_in_the_archive() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let real = directory.path().join("elsewhere");
+        write_bay(&real);
+        let archive = root.join(ARCHIVE_DIRECTORY);
+        fs::create_dir_all(&archive).expect("creates the archive");
+        let link = archive.join("20261120T010203Z-fix-retry");
+        symlink(&real, &link).expect("links the bay");
+
+        let error = restore(&root, &archive_name("20261120T010203Z-fix-retry"))
+            .expect_err("refuses to restore a link");
+
+        assert!(matches!(error, Error::BayIsSymbolicLink { path } if path == link));
+    }
+
+    #[test]
+    fn describes_the_restored_bay_with_an_abbreviated_path() {
+        let restored = Restored {
+            path: PathBuf::from("/home/woba/workbays/fix-retry"),
+            name: OsString::from("fix-retry"),
+            manifest: manifest(),
+        };
+
+        assert_eq!(
+            restored.describe(Some(OsString::from("/home/woba"))),
+            "✓ Restored bay fix-retry to ~/workbays/fix-retry"
+        );
+    }
+
+    #[test]
+    fn json_names_the_restored_bay_without_an_archive_date() {
+        let restored = Restored {
+            path: PathBuf::from("/home/woba/workbays/fix-retry"),
+            name: OsString::from("fix-retry"),
+            manifest: manifest(),
+        };
+
+        let value: serde_json::Value =
+            serde_json::from_str(&restored.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "path": "/home/woba/workbays/fix-retry",
+                "version": manifest::VERSION,
+                "slug": "fix-retry",
+                "created_at": "2026-11-16T05:12:34Z",
+            })
+        );
     }
 
     #[test]

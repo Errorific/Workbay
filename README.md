@@ -58,6 +58,7 @@ The initial command set:
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
 | `bay status [slug]` | Report anything in a bay that isn't safely pushed |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
+| `bay restore <name>` | Put an archived bay back in the workbays root |
 
 The command set is landing one command at a time. `bay add` either clones from
 the URL it is given or copies a checkout from a project library; keeping a
@@ -116,6 +117,16 @@ warning: bay close does not yet check the bay's projects; the bay was archived w
 
 `bay close` with no slug closes the bay the working directory is in. A
 `--force` close archives a bay that `status` reports as unsafe to discard.
+
+Putting a bay back takes the name it was archived under:
+
+```console
+$ bay restore 20261117T221412Z-fix-retry
+✓ Restored bay fix-retry to ~/workbays/fix-retry
+```
+
+The bay returns under the name it had before the archive date, and the command
+refuses if something already holds that name.
 
 Every command will offer `--json` output for tools and agents.
 

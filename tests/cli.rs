@@ -2858,6 +2858,225 @@ fn close_rejects_an_invalid_slug_before_the_configuration() {
 }
 
 #[test]
+fn restore_returns_the_bay_to_the_root() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
+    let name = format!("{}-fix-retry", archive_stamp(&archived_at));
+
+    let stdout = success(&run_in(directory.path(), &["restore", &name]));
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert_eq!(
+        fs::read_to_string(bay.join("notes.md")).expect("reads"),
+        "scratch"
+    );
+    assert!(
+        !workbays_root(directory.path())
+            .join(".archive")
+            .join(&name)
+            .exists(),
+        "the archive entry was left behind"
+    );
+    let text = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
+    let manifest: serde_json::Value = serde_json::from_str(&text).expect("parses the manifest");
+    assert!(
+        manifest.get("archived_at").is_none(),
+        "the restored bay still records an archive date"
+    );
+}
+
+#[test]
+fn restore_prints_the_restored_bay_as_json() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
+    let name = format!("{}-fix-retry", archive_stamp(&archived_at));
+
+    let stdout = success(&run_in(directory.path(), &["restore", &name, "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": bay,
+            "version": 1,
+            "slug": "fix-retry",
+            "created_at": created_at,
+        })
+    );
+}
+
+#[test]
+fn restore_uses_an_archive_entry_whose_name_carries_no_date() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let archive = workbays_root(directory.path()).join(".archive");
+    fs::create_dir_all(&archive).expect("creates the archive");
+    fs::rename(&bay, archive.join("fix-retry")).expect("moves the bay into the archive by hand");
+
+    let stdout = success(&run_in(directory.path(), &["restore", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(bay.is_dir(), "the bay was not restored");
+}
+
+#[test]
+fn restore_refuses_a_name_the_root_already_holds() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
+    let name = format!("{}-fix-retry", archive_stamp(&archived_at));
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let before = snapshot(directory.path());
+
+    let stderr = failure(&run_in(directory.path(), &["restore", &name]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: cannot restore to {}: it already exists\n",
+            bay.display()
+        )
+    );
+    assert_eq!(
+        before,
+        snapshot(directory.path()),
+        "a refused restore changed the working tree"
+    );
+}
+
+#[test]
+fn a_restored_bay_reports_without_an_archive_date() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
+    let name = format!("{}-fix-retry", archive_stamp(&archived_at));
+    success(&run_in(directory.path(), &["restore", &name]));
+
+    let (stdout, _) = success_reporting(&run_from(directory.path(), &bay, &["status"]));
+
+    assert_eq!(
+        stdout,
+        format!("✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n")
+    );
+}
+
+#[test]
+fn restore_rejects_a_name_that_is_not_a_directory_name() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_in(directory.path(), &["restore", "../fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        "bay: invalid archived bay name \"../fix-retry\": use the name of a directory in the archive, such as 20261117T221412Z-fix-retry\n"
+    );
+}
+
+#[test]
+fn restore_rejects_an_invalid_name_before_the_configuration() {
+    let directory = TempDir::new().expect("temp dir");
+
+    // With no usable HOME the configuration cannot be resolved either, so the
+    // name error proves which of the two is checked first.
+    let stderr = failure(&run_without_home(
+        directory.path(),
+        &["restore", "../fix-retry"],
+    ));
+
+    assert!(
+        stderr.starts_with("bay: invalid archived bay name"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn restore_fails_for_an_archive_entry_that_is_not_there() {
+    let directory = TempDir::new().expect("temp dir");
+    let archive = workbays_root(directory.path()).join(".archive");
+    fs::create_dir_all(&archive).expect("creates the archive");
+    let entry = archive.join("20261120T010203Z-fix-retry");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["restore", "20261120T010203Z-fix-retry"],
+    ));
+
+    assert_eq!(stderr, format!("bay: no bay at {}\n", entry.display()));
+}
+
+#[test]
+fn restore_warns_about_a_manifest_version_it_does_not_know() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived = only_archived(directory.path());
+    fs::write(
+        archived.join("workbay.json"),
+        format!("{{\"version\": 2, \"created_at\": \"{created_at}\"}}"),
+    )
+    .expect("writes a newer manifest");
+    let name = archived
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["restore", &name]));
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: {} was written as manifest version 2; this version of bay understands version 1\n",
+            bay.join("workbay.json").display()
+        )
+    );
+    let text = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
+    let manifest: serde_json::Value = serde_json::from_str(&text).expect("parses the manifest");
+    assert_eq!(manifest["version"], serde_json::json!(2));
+    assert!(
+        manifest.get("archived_at").is_none(),
+        "the restored bay still records an archive date"
+    );
+}
+
+#[test]
 fn status_from_inside_the_archive_reports_the_archive() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));

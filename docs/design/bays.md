@@ -3,7 +3,7 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest and, as the task grows, the projects it touches. This document covers
 where bays live, what the manifest holds, how a command targets a bay, and how
-`bay create`, `bay add`, `bay status` and `bay close` work.
+`bay create`, `bay add`, `bay status`, `bay close` and `bay restore` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -39,7 +39,7 @@ Every bay has a `workbay.json` manifest in its root:
 |---|---|---|
 | `version` | integer | Version of the manifest format, currently `1` |
 | `created_at` | string | When the bay was created, as RFC 3339 in UTC to the second |
-| `archived_at` | string, optional | When the bay was archived. Absent while the bay is live, except after a failed move or a restore, until the bay is closed again |
+| `archived_at` | string, optional | When the bay was archived. Absent while the bay is live, except after a failed move, until the bay is closed again |
 
 The bay's name is the name of its directory. Nothing stores it, so a rename is
 a rename: every command reports and archives the bay under the name the
@@ -108,8 +108,9 @@ it is reached by the working directory instead.
 
 An archived bay is not the bay a command targets, wherever the archive turns out
 to live, so a command run inside one reports an error rather than acting on it.
-Recognising an archived bay as a target is deferred until something needs it;
-the archive's location is settled in
+`bay restore` is the command that takes an archive entry's name instead, and it
+is how an archived bay comes back. Recognising an archived bay as a target is
+deferred until something needs it; the archive's location is settled in
 [Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md).
 
 ## `bay create <slug>`
@@ -479,6 +480,60 @@ everything it writes lands there. `bay close` warns when it leaves the caller
 behind, and the caller has to leave by hand. Moving the caller's shell would
 need a wrapper installed in the shell, which is deferred.
 
+## `bay restore <name>`
+
+`bay restore` puts an archived bay back in the workbays root. The argument is
+the archived bay's directory name as it appears in the archive, including the
+archive date:
+
+```console
+$ bay restore 20261117T221412Z-fix-retry
+✓ Restored bay fix-retry to ~/workbays/fix-retry
+```
+
+1. Validate the name as a single directory name, and the name the archive date
+   leaves behind as one too.
+2. Confirm that the workbays root is a directory, and report it against the root
+   when it is missing or is not one.
+3. Confirm the entry in the archive is a bay and read its manifest.
+4. Refuse if the bay's name is already taken in the root, naming the path.
+5. Clear `archived_at` in the manifest and write it.
+6. Rename the bay out of the archive.
+
+The bay's name is the argument with a leading archive date removed. A date is
+recognised by its shape, eight digits, `T`, six digits and `Z`, followed by a
+hyphen, so an entry moved into the archive by hand without one is restored
+under its whole name. The name is not held to the slug grammar, because a bay
+renamed by hand is archived under whatever name its directory has and has to
+come back under that name.
+
+The bay returns to `<root>/<name>`. A path already holding anything, a
+directory or a file, is an error that changes nothing: restoring over another
+bay would lose whichever of the two is older. The archive entry must be a bay,
+so a symbolic link in the archive is refused as it is anywhere else.
+
+Nothing checks the bay for work that is not safely stored, because restoring
+discards none of it. Only closing needs that check.
+
+The manifest is made live before the move, so a restored bay records no archive
+date. A failure after that leaves the bay in the archive without the date,
+which a repeated restore repairs. The other order would leave a live bay whose
+manifest still reads as archived, with nothing to repair it.
+
+`--json` prints the restored bay for tools:
+
+```json
+{
+  "path": "/home/woba/workbays/fix-retry",
+  "version": 1,
+  "slug": "fix-retry",
+  "created_at": "2026-11-16T05:12:34Z"
+}
+```
+
+`path` is the bay's live directory. `archived_at` is absent because the bay is
+live. Fields may be added, so consumers must ignore keys they do not recognise.
+
 ## Deferred
 
 These are deliberately absent until something needs them:
@@ -496,9 +551,6 @@ These are deliberately absent until something needs them:
   archives whatever it is given.
 - **Archive retention.** What purges an archive, and after how long, is not
   decided. The directory names are written to make it a lexical comparison.
-- **Restoring an archived bay.** Bringing a bay back out of the archive means
-  reversing the rename, and no command does it yet. A bay restored by hand
-  keeps its archive date until it is closed again.
 - **Archived bays as targets.** Recognising an archived bay as the bay a
   command targets, including from a path that is not the configured root. A
   command that reports one will decode the bay's name from the archive

@@ -64,6 +64,14 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Restore an archived bay to the workbays root
+    Restore {
+        /// Name of the archived bay's directory, including its archive date
+        name: String,
+        /// Render the restored bay as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Read or write the user configuration
     Config {
         #[command(subcommand)]
@@ -196,6 +204,24 @@ impl Cli {
                 eprintln!(
                     "warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work"
                 );
+            }
+            Command::Restore { name, json } => {
+                // The name is validated before the configuration is read, so a
+                // value that cannot name an archive entry is reported before
+                // an environment problem, as the other commands report their
+                // target.
+                let name = bay::ArchiveName::parse(&name)?;
+                let resolved = config::load()?;
+                let root = resolved.config.absolute_workbays_root()?;
+                let restored = bay::restore(root, &name)?;
+
+                if json {
+                    println!("{}", restored.to_json()?);
+                } else {
+                    println!("{}", restored.describe(env::var_os("HOME")));
+                }
+
+                warn_manifest_version(&restored.path, &restored.manifest);
             }
             Command::Config { command } => match command {
                 ConfigCommand::Init { json } => {

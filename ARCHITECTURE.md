@@ -64,8 +64,8 @@ The major responsibilities are:
   without the source's branches, stashes, or ignored files. See
   [Bays](docs/design/bays.md#adding-by-name).
 - **Bay** -- a task's directory, with operations to create it, report it, add
-  projects to it, and archive it. A command targets a bay by slug or by the
-  working directory. See [Bays](docs/design/bays.md).
+  projects to it, archive it, and restore it. A command targets a bay by slug or
+  by the working directory. See [Bays](docs/design/bays.md).
 - **Manifest** -- the versioned marker that identifies a bay, holding its
   creation date and, while archived, its archive date. Anything the disk can
   answer, including the bay's name, is derived when it is needed rather than

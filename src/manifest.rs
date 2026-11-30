@@ -32,7 +32,7 @@ pub struct Manifest {
     /// When the bay was created.
     pub created_at: Timestamp,
     /// When the bay was archived. Absent while the bay is live, except after a
-    /// failed move or a restore, until the bay is closed again.
+    /// failed `bay close`, until the bay is closed again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<Timestamp>,
     /// Fields this binary does not know, kept as they were read.
