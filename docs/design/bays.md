@@ -389,9 +389,10 @@ the archive. A missing root and a missing archive are both empty listings.
 The listing covers one location at a time. Without flags it is the bays directly
 in the workbays root; `--archived` is the entries in `.archive` instead. Both use
 the rules every command finds a bay by: a real directory holding a real
-`workbay.json`. A symbolic link is not a bay, a file is not listed, and live
-discovery ignores dot-directories, which is what keeps `.archive` out of the
-live list.
+`workbay.json`. A symbolic link is not a bay, and a file is not listed. Live
+discovery skips `.archive` by name, which keeps the archive out of the live list;
+other dot-directories are discovered like any other, because a bay renamed by
+hand keeps its name and a restored entry can carry a dot name.
 
 An entry that is not a bay does not fail the listing. It is reported on stderr
 with the reason, so one stray directory cannot hide the bays beside it. An
@@ -414,9 +415,11 @@ $ bay list
 2 bays in ~/workbays
 ```
 
-`@` marks the bay that holds the working directory, so the row is the bay a
-command run from here would target. The other rows are marked with a space. The
-date is the bay's creation date in UTC, to the day.
+In a live listing, `@` marks the bay that holds the working directory, so the
+row is the bay a command run from here would target. In an archived listing it
+marks the entry that holds the working directory, which no command targets;
+`bay restore` is how that entry comes back. The other rows are marked with a
+space. The date is the bay's creation date in UTC, to the day.
 
 `--archived` reports the archive instead. Each row's name is the archive
 directory's name, including the date, which is exactly the argument
@@ -458,13 +461,14 @@ When nothing is there, the output is one line: `No bays in ~/workbays` or
 ```
 
 `path`, `version`, `slug` and `created_at` have the meaning they have in the
-other commands' output. An archived bay also carries `archived_at`, its `path`
-is the entry below `.archive`, and its `slug` is the name it had before it was
-moved, without the archive date. The last component of `path` is the entry's
-name and therefore the argument `bay restore` takes. The `@` marker is human
-output only; a tool that needs it can compare `path` with its own working
-directory. An empty listing is `{"bays": []}`. Fields may be added, so
-consumers must ignore keys they do not recognise.
+other commands' output. `archived_at` is present whenever the manifest records
+one, which for a live bay means it was left by a close that failed after writing
+the date. An archived bay's `path` is the entry below `.archive`, and its `slug`
+is the name it had before it was moved, without the archive date. The last
+component of `path` is the entry's name and therefore the argument `bay restore`
+takes. The `@` marker is human output only; a tool that needs it can compare
+`path` with its own working directory. An empty listing is `{"bays": []}`.
+Fields may be added, so consumers must ignore keys they do not recognise.
 
 Warnings go to stderr and never change stdout, so `--json` stays parseable. That
 includes an entry that is not a bay, the two reconciliation cases above, and a

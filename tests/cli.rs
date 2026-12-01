@@ -1012,6 +1012,59 @@ fn list_warns_about_a_live_bay_that_records_an_archive_date() {
             && stderr.contains("close it again to repair it"),
         "unexpected stderr: {stderr}"
     );
+
+    let (stdout, json_stderr) = success_reporting(&run_in(directory.path(), &["list", "--json"]));
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout).expect("the warnings spoiled the JSON on stdout");
+
+    assert_eq!(
+        value["bays"][0]["archived_at"],
+        serde_json::json!("2026-11-20T01:02:03Z")
+    );
+    assert!(
+        json_stderr.contains("is live, but its manifest records it as archived"),
+        "unexpected stderr: {json_stderr}"
+    );
+}
+
+#[test]
+fn list_writes_nothing() {
+    let directory = TempDir::new().expect("temp dir");
+    let (_, project, _) = bay_with_project(directory.path());
+    fs::write(project.join("dirty.txt"), "uncommitted\n").expect("writes a dirty file");
+    let before = snapshot(directory.path());
+
+    success(&run_in(directory.path(), &["list"]));
+    success(&run_in(directory.path(), &["list", "--json"]));
+
+    assert_eq!(
+        before,
+        snapshot(directory.path()),
+        "bay list changed the working tree"
+    );
+}
+
+#[test]
+fn list_archived_writes_nothing() {
+    let directory = TempDir::new().expect("temp dir");
+    let (_, project, _) = bay_with_project(directory.path());
+    fs::write(project.join("dirty.txt"), "uncommitted\n").expect("writes a dirty file");
+    success_reporting(&run_in(
+        directory.path(),
+        &["close", "fix-retry", "--force"],
+    ));
+    let before = snapshot(directory.path());
+
+    success(&run_in(directory.path(), &["list"]));
+    success(&run_in(directory.path(), &["list", "--json"]));
+    success(&run_in(directory.path(), &["list", "--archived"]));
+    success(&run_in(directory.path(), &["list", "--archived", "--json"]));
+
+    assert_eq!(
+        before,
+        snapshot(directory.path()),
+        "bay list changed the working tree"
+    );
 }
 
 #[test]

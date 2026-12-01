@@ -105,7 +105,9 @@ impl ArchiveName {
 ///
 /// All of them describe a bay the same way, so they share one definition and a
 /// change reaches every output together. `slug` is the bay's name, which is
-/// the name of its directory.
+/// the name of its directory. An archived bay listed by `bay list` reports the
+/// name it had before it was moved instead, because its directory name carries
+/// the archive date.
 #[derive(Serialize)]
 struct BayView {
     path: String,
@@ -355,6 +357,14 @@ pub enum Location {
     Archive,
 }
 
+/// The directory whose bays a listing covers.
+fn bays_directory(root: &Path, location: Location) -> PathBuf {
+    match location {
+        Location::Root => root.to_path_buf(),
+        Location::Archive => root.join(ARCHIVE_DIRECTORY),
+    }
+}
+
 /// A bay found by `bay list`.
 #[derive(Debug)]
 pub struct Listed {
@@ -382,10 +392,7 @@ pub struct Listing {
 impl Listing {
     /// The directory the bays were found in.
     fn directory(&self) -> PathBuf {
-        match self.location {
-            Location::Root => self.root.clone(),
-            Location::Archive => self.root.join(ARCHIVE_DIRECTORY),
-        }
+        bays_directory(&self.root, self.location)
     }
 
     /// The name the bay's live directory has or had.
@@ -795,10 +802,7 @@ pub fn contains(bay: &Path, directory: &Path) -> bool {
 /// it. Nothing is created or repaired: a missing root and a missing archive are
 /// both empty listings.
 pub fn list(root: &Path, location: Location, from: Option<&Path>) -> Result<Listing, Error> {
-    let directory = match location {
-        Location::Root => root.to_path_buf(),
-        Location::Archive => root.join(ARCHIVE_DIRECTORY),
-    };
+    let directory = bays_directory(root, location);
 
     let mut bays = Vec::new();
     let mut warnings = Vec::new();
@@ -832,18 +836,31 @@ pub fn list(root: &Path, location: Location, from: Option<&Path>) -> Result<List
         let path = entry.path();
         let name = entry.file_name();
 
-        // Live discovery ignores dot-directories, which is what keeps the
-        // archive out of the live list. The archive is a deliberate exception
-        // to what a bay is rather than an entry that failed to be one, so it is
-        // skipped before anything reports on it.
-        if location == Location::Root && name.as_encoded_bytes().first() == Some(&b'.') {
+        // Live discovery skips the archive by name. It is a deliberate
+        // exception to what a bay is rather than an entry that failed to be one,
+        // so it is skipped before anything reports on it. Other dot-directories
+        // are discovered like any other, because a bay renamed by hand keeps its
+        // name and a restored entry can carry a dot name.
+        if location == Location::Root && name == ARCHIVE_DIRECTORY {
             continue;
         }
 
-        let file_type = entry.file_type().map_err(|source| Error::ReadBay {
-            path: path.clone(),
-            source,
-        })?;
+        // A failure to read one entry's type is reported rather than failing the
+        // listing, because an entry can disappear between being listed and being
+        // inspected, and the bays beside it are still worth reporting.
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(source) => {
+                warnings.push(
+                    Error::ReadBay {
+                        path: path.clone(),
+                        source,
+                    }
+                    .to_string(),
+                );
+                continue;
+            }
+        };
         if !(file_type.is_dir() || file_type.is_symlink()) {
             continue;
         }
@@ -2416,15 +2433,28 @@ mod tests {
     }
 
     #[test]
-    fn skips_hidden_directories_in_the_live_root() {
+    fn lists_a_live_bay_with_a_dot_name() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
         write_bay(&root.join(".hidden"));
 
         let listing = list(&root, Location::Root, None).expect("lists");
 
-        assert!(listing.bays.is_empty());
+        assert_eq!(names(&listing), [".hidden"]);
         assert!(listing.warnings.is_empty());
+    }
+
+    #[test]
+    fn an_archive_that_is_not_a_directory_is_an_error() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+        let archive = root.join(ARCHIVE_DIRECTORY);
+        fs::write(&archive, "not a directory").expect("writes a file");
+
+        let error = list(&root, Location::Archive, None).expect_err("fails");
+
+        assert!(matches!(error, Error::ReadBay { path, .. } if path == archive));
     }
 
     #[test]
