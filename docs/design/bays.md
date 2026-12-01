@@ -3,8 +3,8 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
-command targets a bay, and how `bay create`, `bay add`, `bay status`, `bay close`
-and `bay restore` work.
+command targets a bay, and how `bay create`, `bay add`, `bay list`, `bay status`,
+`bay close` and `bay restore` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -378,6 +378,98 @@ project's directory name. `url` is the URL the project's `origin` remote points
 at, and is null when it has none. `source` is the checkout the project was
 copied from, and is null when it was cloned from a URL. Fields may be added, so
 consumers must ignore keys they do not recognise.
+
+## `bay list [--archived]`
+
+`bay list` reports the bays that exist, so a bay can be found without already
+knowing its name. It reads directory entries and manifests and nothing else: it
+runs no git command, reports no project status, and creates neither the root nor
+the archive. A missing root and a missing archive are both empty listings.
+
+The listing covers one location at a time. Without flags it is the bays directly
+in the workbays root; `--archived` is the entries in `.archive` instead. Both use
+the rules every command finds a bay by: a real directory holding a real
+`workbay.json`. A symbolic link is not a bay, a file is not listed, and live
+discovery ignores dot-directories, which is what keeps `.archive` out of the
+live list.
+
+An entry that is not a bay does not fail the listing. It is reported on stderr
+with the reason, so one stray directory cannot hide the bays beside it. An
+archived entry does not need to carry an archive date in its name: an entry
+moved into the archive by hand is listed under its whole name, and that is the
+name `bay restore` takes.
+
+Bays are listed in directory-name order. Live names therefore sort
+alphabetically, and archive names sort chronologically because each starts with
+its archive date.
+
+### Output
+
+```console
+$ bay list
+  Name            Created
+@ fix-retry       2026-12-01
+  invoice-import  2026-12-01
+
+2 bays in ~/workbays
+```
+
+`@` marks the bay that holds the working directory, so the row is the bay a
+command run from here would target. The other rows are marked with a space. The
+date is the bay's creation date in UTC, to the day.
+
+`--archived` reports the archive instead. Each row's name is the archive
+directory's name, including the date, which is exactly the argument
+`bay restore` takes. The date column repeats the archive date in readable form.
+
+```console
+$ bay list --archived
+  Name                       Archived
+  20261201T094822Z-old-task  2026-12-01
+
+1 archived bay in ~/workbays/.archive
+```
+
+An entry whose manifest records no archive date shows `-` in that column and is
+reported on stderr; the date is not taken from the directory name. A live bay
+whose manifest records an archive date is listed as live and reported on
+stderr, because location wins over the manifest: the bay was left by a close
+that failed after writing the date, and closing it again repairs it. `bay list`
+repairs neither and changes nothing.
+
+When nothing is there, the output is one line: `No bays in ~/workbays` or
+`No archived bays in ~/workbays/.archive`.
+
+### JSON
+
+`--json` prints the same bays for tools:
+
+```json
+{
+  "bays": [
+    {
+      "path": "/home/woba/workbays/fix-retry",
+      "version": 1,
+      "slug": "fix-retry",
+      "created_at": "2026-12-01T09:48:21Z"
+    }
+  ]
+}
+```
+
+`path`, `version`, `slug` and `created_at` have the meaning they have in the
+other commands' output. An archived bay also carries `archived_at`, its `path`
+is the entry below `.archive`, and its `slug` is the name it had before it was
+moved, without the archive date. The last component of `path` is the entry's
+name and therefore the argument `bay restore` takes. The `@` marker is human
+output only; a tool that needs it can compare `path` with its own working
+directory. An empty listing is `{"bays": []}`. Fields may be added, so
+consumers must ignore keys they do not recognise.
+
+Warnings go to stderr and never change stdout, so `--json` stays parseable. That
+includes an entry that is not a bay, the two reconciliation cases above, and a
+manifest whose version this binary does not write; the last is also reported by
+the other commands.
 
 ## `bay status [slug]`
 

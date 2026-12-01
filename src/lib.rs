@@ -47,6 +47,15 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List the bays in the workbays root, or the archived bays
+    List {
+        /// List archived bays instead of live ones
+        #[arg(long)]
+        archived: bool,
+        /// Render the bays as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Report a bay and what its projects hold that exists nowhere else
     Status {
         /// Bay to report, defaulting to the bay holding the working directory
@@ -219,6 +228,30 @@ impl Cli {
                         "warning: {} has no remote, so the project's only remote is the checkout it came from",
                         bay::abbreviate_home(source, env::var_os("HOME"))
                     );
+                }
+            }
+            Command::List { archived, json } => {
+                let resolved = config::load()?;
+                let root = resolved.config.absolute_workbays_root()?;
+                let location = if archived {
+                    bay::Location::Archive
+                } else {
+                    bay::Location::Root
+                };
+                let from = env::current_dir().ok();
+                let listing = bay::list(root, location, from.as_deref())?;
+
+                if json {
+                    println!("{}", listing.to_json()?);
+                } else {
+                    println!("{}", listing.describe(env::var_os("HOME")));
+                }
+
+                for warning in &listing.warnings {
+                    eprintln!("warning: {warning}");
+                }
+                for bay in &listing.bays {
+                    warn_manifest_version(&bay.path, &bay.manifest);
                 }
             }
             Command::Status { slug, json } => {

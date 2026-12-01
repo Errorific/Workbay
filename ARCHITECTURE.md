@@ -65,9 +65,10 @@ The major responsibilities are:
   checks that git agrees it is a checkout of its own, and copies it into a bay
   without the source's branches, stashes, or ignored files. See
   [Bays](docs/design/bays.md#adding-by-name).
-- **Bay** -- a task's directory, with operations to create it, report it, add
-  projects to it, archive it, and restore it. A command targets a bay by slug or
-  by the working directory. See [Bays](docs/design/bays.md).
+- **Bay** -- a task's directory, with operations to create it, list the bays,
+  report one, add projects to it, archive it, and restore it. The commands that
+  act on one bay target it by slug or by the working directory. See
+  [Bays](docs/design/bays.md).
 - **Manifest** -- the versioned marker that identifies a bay, holding its
   creation date and, while archived, its archive date. Anything the disk can
   answer, including the bay's name, is derived when it is needed rather than
