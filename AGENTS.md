@@ -59,8 +59,8 @@ subdirectory.
 - Every change ships with tests.
 - Use real `git` against repositories in temporary directories. Do not mock git.
 - Tests must never touch a real project library, bay, or archive.
-- CI runs on Linux only. When working on macOS, the local run of the commands
-  above is the only macOS coverage, so never skip it before pushing.
+- CI runs the full checks above on Linux and macOS. Both still pass locally
+  before pushing; a failure on either platform is a failure.
 
 ## Safety
 
