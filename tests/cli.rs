@@ -2748,7 +2748,11 @@ fn status_does_not_change_a_project() {
     let (bay, project, _) = bay_with_project(directory.path());
 
     // An unpushed branch makes the check do everything it can, including the
-    // merge that decides whether the branch is already in the remote.
+    // merge that decides whether the branch is already in the remote. A stash
+    // makes it read `refs/stash`, which is the other way a reference could be
+    // moved by accident.
+    fs::write(project.join("README.md"), "stashed\n").expect("writes a file");
+    git_in(&project, &["stash", "push", "--quiet", "-m", "a stash"]);
     git_in(&project, &["switch", "--quiet", "-c", "wip"]);
     fs::write(project.join("README.md"), "wip\n").expect("writes a file");
     git_in(&project, &["commit", "--quiet", "-am", "wip work"]);
@@ -2923,11 +2927,13 @@ fn status_reports_stashes_and_close_refuses_them() {
 
     fs::write(project.join("README.md"), "first change\n").expect("modifies a tracked file");
     git_in(&project, &["stash", "push", "--quiet", "-m", "first stash"]);
+    let first = git_stdout(&project, &["rev-parse", "stash@{0}"]);
     fs::write(project.join("README.md"), "second change\n").expect("modifies a tracked file");
     git_in(
         &project,
         &["stash", "push", "--quiet", "-m", "second stash"],
     );
+    let second = git_stdout(&project, &["rev-parse", "stash@{0}"]);
 
     let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
     assert_eq!(
@@ -2950,8 +2956,16 @@ fn status_reports_stashes_and_close_refuses_them() {
     assert_eq!(
         value["projects"][0]["stashes"],
         serde_json::json!([
-            {"reference": "stash@{0}", "message": "On main: second stash"},
-            {"reference": "stash@{1}", "message": "On main: first stash"},
+            {
+                "reference": "stash@{0}",
+                "commit": second.trim(),
+                "message": "On main: second stash",
+            },
+            {
+                "reference": "stash@{1}",
+                "commit": first.trim(),
+                "message": "On main: first stash",
+            },
         ])
     );
 
@@ -2964,6 +2978,43 @@ fn status_reports_stashes_and_close_refuses_them() {
         )
     );
     assert!(bay.is_dir(), "a refused close moved the bay");
+
+    let (_, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["close", "fix-retry", "--force"],
+    ));
+    assert_eq!(
+        stderr,
+        "warning: forced close archived work that is not stored anywhere else: project-x has 2 stashes\n"
+    );
+}
+
+#[test]
+fn status_reports_a_stash_whose_change_is_on_a_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // The stashed change is committed and pushed as well, so nothing in it is
+    // unreachable from the remote. The stash itself is still work that only
+    // this checkout holds, and reporting it is why a stash is not judged by
+    // containment the way a branch is.
+    fs::write(project.join("README.md"), "landed upstream\n").expect("modifies a tracked file");
+    git_in(
+        &project,
+        &["stash", "push", "--quiet", "-m", "landed upstream"],
+    );
+    git_in(&project, &["stash", "apply", "--quiet"]);
+    git_in(&project, &["commit", "--quiet", "-am", "landed upstream"]);
+    git_in(&project, &["push", "--quiet", "origin", "main"]);
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    stash stash@{{0}}: On main: landed upstream\n"
+        )
+    );
 }
 
 #[test]

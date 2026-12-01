@@ -240,7 +240,13 @@ pub struct Change {
 #[derive(Debug, Serialize)]
 pub struct Stash {
     /// The reference git prints for the entry, such as `stash@{0}`.
+    ///
+    /// It names the entry's position in the reflog, so it renumbers as entries
+    /// are added and dropped. `commit` is what identifies the entry.
     pub reference: String,
+    /// The stash commit, which is the entry itself wherever the reflog has
+    /// moved it to.
+    pub commit: String,
     /// Git's description of the entry, such as `WIP on main: 1a2b3c4 notes`.
     pub message: String,
 }
@@ -427,20 +433,43 @@ fn changes(project: &Path) -> Result<Vec<Change>, String> {
 /// deliberate local save, and the containment test a branch gets would report a
 /// stash whose change was committed and pushed as stored.
 fn stashes(project: &Path) -> Result<Vec<Stash>, String> {
-    // Git stores a stash message as a single reflog line, so one entry is one
-    // line, and the NUL separates the reference from the message within it.
-    let listing = git::line(project, &["stash", "list", "--format=%gd%x00%gs"])?;
+    // Signature verification is turned off because the project's configuration
+    // would otherwise put the result of verifying a signed stash on the same
+    // output. The reference, commit and message are passed as fields rather
+    // than composed into one, so a message holding any punctuation still
+    // separates cleanly.
+    let listing = git::line(
+        project,
+        &[
+            "stash",
+            "list",
+            "--no-show-signature",
+            "--format=%gd%x00%H%x00%gs",
+        ],
+    )?;
 
+    Ok(parse_stashes(&listing))
+}
+
+/// Reads the output of `git stash list` as stash entries.
+///
+/// An entry is one line holding the reference, the commit and the message
+/// separated by NULs. A line without that shape is not an entry and is left
+/// out: git writes signature verification to the same output when it is asked
+/// to, and such a line must not cost the entries around it. Git stores a stash
+/// message as a single reflog line, so an entry never straddles two lines.
+fn parse_stashes(listing: &str) -> Vec<Stash> {
     listing
         .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let (reference, message) = line.split_once('\0').ok_or_else(|| {
-                format!("git stash list reported an entry bay cannot read: {line}")
-            })?;
+        .filter_map(|line| {
+            let mut fields = line.split('\0');
+            let reference = fields.next()?;
+            let commit = fields.next()?;
+            let message = fields.next()?;
 
-            Ok(Stash {
+            Some(Stash {
                 reference: reference.to_owned(),
+                commit: commit.to_owned(),
                 message: message.to_owned(),
             })
         })
@@ -614,5 +643,46 @@ fn plural(number: usize, singular: &str, plural: &str) -> String {
         format!("{number} {singular}")
     } else {
         format!("{number} {plural}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_stashes_reads_every_entry() {
+        // Two entries as git reports them, newest first. The messages are
+        // git's own, which include a branch name and a commit subject.
+        let listing = "stash@{0}\0d1ed8f2a\0WIP on main: 1a2b3c4 fix: retry\nstash@{1}\0a3c9b7e1\0On main: half done\n";
+
+        let stashes = parse_stashes(listing);
+
+        assert_eq!(stashes.len(), 2);
+        assert_eq!(stashes[0].reference, "stash@{0}");
+        assert_eq!(stashes[0].commit, "d1ed8f2a");
+        assert_eq!(stashes[0].message, "WIP on main: 1a2b3c4 fix: retry");
+        assert_eq!(stashes[1].reference, "stash@{1}");
+        assert_eq!(stashes[1].commit, "a3c9b7e1");
+        assert_eq!(stashes[1].message, "On main: half done");
+    }
+
+    #[test]
+    fn parse_stashes_leaves_out_a_line_that_is_not_an_entry() {
+        // What a signed stash looks like with signature verification on: git
+        // writes the verification line to the same output as the entries.
+        let listing = "Good \"git\" signature for test@example.com with ED25519 key SHA256:abc\nstash@{0}\0d1ed8f2a\0On main: a stash\n";
+
+        let stashes = parse_stashes(listing);
+
+        assert_eq!(stashes.len(), 1);
+        assert_eq!(stashes[0].reference, "stash@{0}");
+        assert_eq!(stashes[0].commit, "d1ed8f2a");
+        assert_eq!(stashes[0].message, "On main: a stash");
+    }
+
+    #[test]
+    fn parse_stashes_reads_nothing_from_nothing() {
+        assert!(parse_stashes("").is_empty());
     }
 }

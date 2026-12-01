@@ -497,7 +497,11 @@ is called repeatedly by agents, and a fetch writes references.
         {"code": "??", "path": "notes.md"}
       ],
       "stashes": [
-        {"reference": "stash@{0}", "message": "WIP on fix-retry: 7c1d2b0 a note"}
+        {
+          "reference": "stash@{0}",
+          "commit": "9f1c0a7b3d5e8f2a4c6b8d0e1f3a5c7b9d1e3f5a",
+          "message": "WIP on fix-retry: 7c1d2b0 a note"
+        }
       ],
       "branches": [
         {"name": "fix-retry", "commits_on_no_remote": 2}
@@ -526,10 +530,19 @@ empty when git could not be asked at all, and `unreadable` says so. `changes`,
 when nothing of that kind was found. A project is `clean` when it has at least
 one remote and the other findings are empty. `code` is the code git's porcelain
 status gives the change, such as `M`, `A`, or `??`. `stashes` is every stash
-entry, newest first, each with the reference git prints for it and git's
-description of it. `detached` is an object carrying the commit `HEAD` is at.
+entry, newest first, each with the reference git prints for it, the stash
+commit, and git's description of it. `reference` is the entry's position in the
+reflog, so it renumbers as entries are added and dropped; `commit` is what
+identifies the entry. `detached` is an object carrying the commit `HEAD` is at.
 `unreadable` is the reason the project could not be inspected. Fields may be
 added, so consumers must ignore keys they do not recognise.
+
+The scope of `clean` is what the check reads: the project's tracked and
+untracked files, its stash entries, its local branches, and whether `HEAD` is
+detached. Files in the bay root, files in a directory that holds no checkout,
+ignored files, and commits kept alive only by a reflog sit outside it and are
+not part of the answer. Widening or narrowing that scope changes what `clean`
+means, so it is a change to this contract rather than a detail of the check.
 
 `bay status` has no `warnings` of its own: the only warning it prints is for a
 clean project whose `remotes` name nothing but `local`, which a tool can read
