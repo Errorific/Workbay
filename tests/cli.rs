@@ -2997,6 +2997,24 @@ fn status_reports_a_submodule_that_moved_or_changed() {
         ),
         "a submodule changed inside was not reported"
     );
+
+    // Untracked content inside the submodule is drift too, and git has a
+    // setting that hides only that, so the flags have to keep it as well.
+    git_in(&submodule, &["restore", "--quiet", "README.md"]);
+    assert_eq!(
+        git_stdout(&submodule, &["status", "--porcelain"]),
+        "",
+        "the submodule is not back to its committed content"
+    );
+    fs::write(submodule.join("untracked.txt"), "scratch\n").expect("writes an untracked file");
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    M sub\n"
+        ),
+        "a submodule with untracked content was not reported"
+    );
 }
 
 #[test]
