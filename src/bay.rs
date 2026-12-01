@@ -2476,6 +2476,24 @@ mod tests {
         );
     }
 
+    #[test]
+    fn warns_about_a_dot_directory_that_is_not_a_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(root.join(".git")).expect("creates the directory");
+        write_bay(&root.join("fix-retry"));
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), ["fix-retry"]);
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains(".git"),
+            "{}",
+            listing.warnings[0]
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn warns_about_a_symbolic_link_in_the_root() {

@@ -392,7 +392,9 @@ the rules every command finds a bay by: a real directory holding a real
 `workbay.json`. A symbolic link is not a bay, and a file is not listed. Live
 discovery skips `.archive` by name, which keeps the archive out of the live list;
 other dot-directories are discovered like any other, because a bay renamed by
-hand keeps its name and a restored entry can carry a dot name.
+hand keeps its name and a restored entry can carry a dot name. A dot directory
+that is not a bay, such as `.git` in a root that is also a working tree, warns
+like any other non-bay directory.
 
 An entry that is not a bay does not fail the listing. It is reported on stderr
 with the reason, so one stray directory cannot hide the bays beside it. An
@@ -744,8 +746,8 @@ differ by that second.
 An archived bay lives at `<root>/.archive/<YYYYMMDDTHHMMSSZ>-<name>`, where the
 name is the bay's live directory name. The archive is nested inside the
 workbays root so that closing is a rename on one filesystem rather than a copy,
-and so that one setting configures both. The archive is a dotfile, so a scan of
-the root for live bays excludes it.
+and so that one setting configures both. A scan of the root for live bays
+excludes `.archive` by name.
 
 The timestamp is UTC to the second, written so that lexical order is
 chronological, which is what retention will read. The archive date is the only
