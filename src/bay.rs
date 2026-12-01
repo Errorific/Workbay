@@ -2488,7 +2488,8 @@ mod tests {
         assert_eq!(names(&listing), ["fix-retry"]);
         assert_eq!(listing.warnings.len(), 1);
         assert!(
-            listing.warnings[0].contains(".git"),
+            listing.warnings[0].contains(".git")
+                && listing.warnings[0].contains("the directory has no workbay.json manifest"),
             "{}",
             listing.warnings[0]
         );
