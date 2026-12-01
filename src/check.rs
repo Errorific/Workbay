@@ -50,11 +50,11 @@ impl Serialize for Status {
 
 /// One project in a bay, as `bay status` reports it.
 ///
-/// The findings are a change, a branch, a detached `HEAD`, and a project git
-/// could not read. The verdict also needs somewhere the work could be stored,
-/// which is what `remotes` says. `status` is derived from both rather than
-/// stored, so they cannot drift apart, and an empty finding carries no meaning
-/// beyond nothing found.
+/// The findings are a change, a stash, a branch, a detached `HEAD`, and a
+/// project git could not read. The verdict also needs somewhere the work could
+/// be stored, which is what `remotes` says. `status` is derived from both
+/// rather than stored, so they cannot drift apart, and an empty finding carries
+/// no meaning beyond nothing found.
 #[derive(Debug)]
 pub struct Project {
     /// The project's name, which is the name of its directory in the bay.
@@ -69,6 +69,8 @@ pub struct Project {
     pub remotes: Vec<String>,
     /// Tracked changes and untracked files, leaving out what git ignores.
     pub changes: Vec<Change>,
+    /// Stash entries, newest first, which is git's order.
+    pub stashes: Vec<Stash>,
     /// Local branches whose commits are on no remote.
     pub branches: Vec<Branch>,
     /// `HEAD`, when it is on no branch and at a commit no remote holds.
@@ -83,6 +85,7 @@ impl Project {
         self.unreadable.is_none()
             && !self.remotes.is_empty()
             && self.changes.is_empty()
+            && self.stashes.is_empty()
             && self.branches.is_empty()
             && self.detached.is_none()
     }
@@ -121,6 +124,9 @@ impl Project {
                 "uncommitted change",
                 "uncommitted changes",
             ));
+        }
+        if !self.stashes.is_empty() {
+            parts.push(plural(self.stashes.len(), "stash", "stashes"));
         }
         if !self.branches.is_empty() {
             parts.push(plural(
@@ -165,6 +171,10 @@ impl Project {
             ));
         }
 
+        for stash in &self.stashes {
+            out.push_str(&format!("\n  stash {}: {}", stash.reference, stash.message));
+        }
+
         for branch in &self.branches {
             out.push_str(&format!(
                 "\n  branch {}: {}",
@@ -195,6 +205,7 @@ impl Serialize for Project {
             remotes: &'a [String],
             status: Status,
             changes: &'a [Change],
+            stashes: &'a [Stash],
             branches: &'a [Branch],
             detached: &'a Option<Detached>,
             unreadable: &'a Option<String>,
@@ -207,6 +218,7 @@ impl Serialize for Project {
             remotes: &self.remotes,
             status: self.status(),
             changes: &self.changes,
+            stashes: &self.stashes,
             branches: &self.branches,
             detached: &self.detached,
             unreadable: &self.unreadable,
@@ -222,6 +234,21 @@ pub struct Change {
     pub code: String,
     /// The path, relative to the project.
     pub path: String,
+}
+
+/// A stash entry, which is work git holds only in this checkout.
+#[derive(Debug, Serialize)]
+pub struct Stash {
+    /// The reference git prints for the entry, such as `stash@{0}`.
+    ///
+    /// It names the entry's position in the reflog, so it renumbers as entries
+    /// are added and dropped. `commit` is what identifies the entry.
+    pub reference: String,
+    /// The stash commit, which is the entry itself wherever the reflog has
+    /// moved it to.
+    pub commit: String,
+    /// Git's description of the entry, such as `WIP on main: 1a2b3c4 notes`.
+    pub message: String,
 }
 
 /// A local branch whose commits are on no remote.
@@ -295,6 +322,7 @@ pub(crate) fn project(path: PathBuf) -> Project {
         url: None,
         remotes: Vec::new(),
         changes: Vec::new(),
+        stashes: Vec::new(),
         branches: Vec::new(),
         detached: None,
         unreadable: None,
@@ -315,6 +343,7 @@ pub(crate) fn project(path: PathBuf) -> Project {
         // depend on what git said afterwards.
         project.remotes.clear();
         project.changes.clear();
+        project.stashes.clear();
         project.branches.clear();
         project.detached = None;
         project.unreadable = Some(reason);
@@ -330,6 +359,7 @@ fn inspect(project: &mut Project) -> Result<(), String> {
     project.url = git::line(&project.path, &["remote", "get-url", "origin"]).ok();
     project.remotes = remotes(&project.path)?;
     project.changes = changes(&project.path)?;
+    project.stashes = stashes(&project.path)?;
 
     // Without a remote there is nothing a branch could be stored on, so the
     // project is reported once rather than branch by branch with each one's
@@ -392,6 +422,70 @@ fn changes(project: &Path) -> Result<Vec<Change>, String> {
     changes.sort_by(|left, right| left.path.cmp(&right.path));
 
     Ok(changes)
+}
+
+/// Every stash entry, newest first, which is the order `git stash list`
+/// reports.
+///
+/// A stash entry is reachable only from the reflog of `refs/stash`, which
+/// nothing fetches or pushes, so every entry is work that exists only here.
+/// Whether its content also landed somewhere else is not asked: a stash is a
+/// deliberate local save, and the containment test a branch gets would report a
+/// stash whose change was committed and pushed as stored.
+fn stashes(project: &Path) -> Result<Vec<Stash>, String> {
+    // Signature verification is turned off because the project's configuration
+    // would otherwise put the result of verifying a signed stash on the same
+    // output. The reference, commit and message are passed as fields rather
+    // than composed into one, so a message holding any punctuation still
+    // separates cleanly.
+    let listing = git::line(
+        project,
+        &[
+            "stash",
+            "list",
+            "--no-show-signature",
+            "--format=%gd%x00%H%x00%gs",
+        ],
+    )?;
+
+    parse_stashes(&listing)
+}
+
+/// Reads the output of `git stash list` as stash entries.
+///
+/// An entry is one line holding the reference, the commit and the message
+/// separated by NULs. A line carrying no separator at all is not an entry and
+/// is left out: git writes signature verification to the same output when the
+/// project's configuration asks for it, and such a line must not cost the
+/// entries around it. A line that does carry the separator but not the three
+/// fields is output bay does not understand, and it fails the read rather than
+/// being dropped, because dropping it could report a stash as absent. Git
+/// stores a stash message as a single reflog line, so an entry never straddles
+/// two lines.
+fn parse_stashes(listing: &str) -> Result<Vec<Stash>, String> {
+    let mut stashes = Vec::new();
+
+    for line in listing.lines() {
+        if !line.contains('\0') {
+            continue;
+        }
+
+        let fields: Vec<&str> = line.split('\0').collect();
+        match fields.as_slice() {
+            [reference, commit, message] => stashes.push(Stash {
+                reference: (*reference).to_owned(),
+                commit: (*commit).to_owned(),
+                message: (*message).to_owned(),
+            }),
+            _ => {
+                return Err(format!(
+                    "git stash list reported an entry bay cannot read: {line}"
+                ));
+            }
+        }
+    }
+
+    Ok(stashes)
 }
 
 /// Local branches whose commits no remote holds.
@@ -561,5 +655,64 @@ fn plural(number: usize, singular: &str, plural: &str) -> String {
         format!("{number} {singular}")
     } else {
         format!("{number} {plural}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_stashes_reads_every_entry() {
+        // Two entries as git reports them, newest first. The messages are
+        // git's own, which include a branch name and a commit subject.
+        let listing = "stash@{0}\0d1ed8f2a\0WIP on main: 1a2b3c4 fix: retry\nstash@{1}\0a3c9b7e1\0On main: half done\n";
+
+        let stashes = parse_stashes(listing).expect("reads the entries");
+
+        assert_eq!(stashes.len(), 2);
+        assert_eq!(stashes[0].reference, "stash@{0}");
+        assert_eq!(stashes[0].commit, "d1ed8f2a");
+        assert_eq!(stashes[0].message, "WIP on main: 1a2b3c4 fix: retry");
+        assert_eq!(stashes[1].reference, "stash@{1}");
+        assert_eq!(stashes[1].commit, "a3c9b7e1");
+        assert_eq!(stashes[1].message, "On main: half done");
+    }
+
+    #[test]
+    fn parse_stashes_leaves_out_a_line_that_is_not_an_entry() {
+        // What a signed stash looks like with signature verification on: git
+        // writes the verification line to the same output as the entries.
+        let listing = "Good \"git\" signature for test@example.com with ED25519 key SHA256:abc\nstash@{0}\0d1ed8f2a\0On main: a stash\n";
+
+        let stashes = parse_stashes(listing).expect("reads the entries");
+
+        assert_eq!(stashes.len(), 1);
+        assert_eq!(stashes[0].reference, "stash@{0}");
+        assert_eq!(stashes[0].commit, "d1ed8f2a");
+        assert_eq!(stashes[0].message, "On main: a stash");
+    }
+
+    #[test]
+    fn parse_stashes_refuses_a_line_that_carries_a_separator_but_no_entry() {
+        // A line that has the separator is claiming to be an entry, so one with
+        // too few or too many fields is output bay does not understand rather
+        // than noise to drop.
+        for listing in [
+            "stash@{0}\0d1ed8f2a\n",
+            "stash@{0}\0d1ed8f2a\0On main: a stash\0one field too many\n",
+        ] {
+            let reason = parse_stashes(listing).expect_err("refuses the entry");
+
+            assert!(
+                reason.starts_with("git stash list reported an entry bay cannot read: "),
+                "unexpected reason: {reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_stashes_reads_nothing_from_nothing() {
+        assert!(parse_stashes("").expect("reads no entries").is_empty());
     }
 }

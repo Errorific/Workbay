@@ -392,6 +392,7 @@ $ bay status fix-retry
   other: dirty
     ?? notes.md
     M src/lib.rs
+    stash stash@{0}: WIP on fix-retry: 7c1d2b0 a note
     branch fix-retry: 2 commits on no remote
 ```
 
@@ -411,12 +412,23 @@ Each project is `clean` or `dirty`. A project is dirty when it holds any of:
 |---|---|
 | No remote to push to | The project has no remote at all, so nothing in it can be stored anywhere else. Reported once for the project rather than per branch. |
 | An uncommitted change | A tracked file differs from `HEAD` or from the index, or an untracked file is not ignored. Ignored files are left out. |
+| A stash | An entry in the reflog of `refs/stash`. Nothing fetches or pushes that reference, so the work it holds exists only in this checkout. |
 | A branch with commits on no remote | A local branch whose commits no remote reference holds, and whose content the remote's default branch does not already hold |
 | A detached `HEAD` | `HEAD` is on no branch and at a commit no remote holds |
 | An uninspectable project | Git could not be asked. Reported rather than assumed clean. |
 
 The status of the bay is the status of its projects: dirty when any project is.
-A stash is not reported yet.
+
+Every stash is reported, whatever it holds. The entries are the ones
+`git stash list` reports, newest first, which is git's own order. Whether a
+stash's content also landed somewhere else is not asked: a stash is a
+deliberate local save, and the containment test a branch gets would report a
+stash whose change was committed and pushed as stored.
+
+The reflog is read for stashes and nothing else. A commit that only the reflog
+still names, which a `reset --hard` leaves behind, is not reported, because
+finding it would mean reading every repository's reflog. That is a known limit
+of the check, and one more reason `bay close` archives rather than deletes.
 
 A project whose only remote is `local`, which `bay add` points at the checkout
 the project was copied from, is checked like any other: that checkout is a place
@@ -484,6 +496,13 @@ is called repeatedly by agents, and a fetch writes references.
       "changes": [
         {"code": "??", "path": "notes.md"}
       ],
+      "stashes": [
+        {
+          "reference": "stash@{0}",
+          "commit": "9f1c0a7b3d5e8f2a4c6b8d0e1f3a5c7b9d1e3f5a",
+          "message": "WIP on fix-retry: 7c1d2b0 a note"
+        }
+      ],
       "branches": [
         {"name": "fix-retry", "commits_on_no_remote": 2}
       ],
@@ -506,14 +525,24 @@ $ bay status fix-retry
 has none or git cannot report it, so a project that failed after its remote was
 read reports both a `url` and an `unreadable` reason. `remotes` is every remote
 the project has, in name order, which is where its work can be stored; it is
-empty when git could not be asked at all, and `unreadable` says so. `changes`
-and `branches` are empty, and `detached` and `unreadable` are null, when nothing
-of that kind was found. A project is `clean` when it has at least one remote and
-the other findings are empty. `code` is the code git's porcelain status gives
-the change, such as `M`, `A`, or `??`. `detached` is an object carrying the
-commit `HEAD` is at. `unreadable` is the reason the project could not be
-inspected. Fields may be added, so consumers must ignore keys they do not
-recognise.
+empty when git could not be asked at all, and `unreadable` says so. `changes`,
+`stashes` and `branches` are empty, and `detached` and `unreadable` are null,
+when nothing of that kind was found. A project is `clean` when it has at least
+one remote and the other findings are empty. `code` is the code git's porcelain
+status gives the change, such as `M`, `A`, or `??`. `stashes` is every stash
+entry, newest first, each with the reference git prints for it, the stash
+commit, and git's description of it. `reference` is the entry's position in the
+reflog, so it renumbers as entries are added and dropped; `commit` is what
+identifies the entry. `detached` is an object carrying the commit `HEAD` is at.
+`unreadable` is the reason the project could not be inspected. Fields may be
+added, so consumers must ignore keys they do not recognise.
+
+The scope of `clean` is what the check reads: the project's tracked and
+untracked files, its stash entries, its local branches, and whether `HEAD` is
+detached. Files in the bay root, files in a directory that holds no checkout,
+ignored files, and commits kept alive only by a reflog sit outside it and are
+not part of the answer. Widening or narrowing that scope changes what `clean`
+means, so it is a change to this contract rather than a detail of the check.
 
 `bay status` has no `warnings` of its own: the only warning it prints is for a
 clean project whose `remotes` name nothing but `local`, which a tool can read
@@ -717,8 +746,7 @@ These are deliberately absent until something needs them:
 - **Status scanning beyond projects.** `bay status` inspects the projects in a
   bay and nothing else, so it says nothing about files in the bay root or in a
   directory that holds no git checkout. Those are scratch space by assumption
-  for now. A stash is not reported either, so a bay holding one can be closed
-  without it being mentioned.
+  for now.
 - **A project with no remote at all.** `bay add` always gives a copied project
   a `local` remote, and warns when the source had no remote of its own, so this
   is a checkout made in a bay by hand rather than one bay added. Nothing in it can be

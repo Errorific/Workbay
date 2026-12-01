@@ -62,9 +62,9 @@ bay add git@github.com:owner/repo.git
 - Leave `origin` alone. Do not push to `local`: it points at the library copy
   and exists so branches the copy dropped can be recovered.
 - `bay status` reports what the projects in this bay hold that exists nowhere
-  else: uncommitted and untracked files, branches no remote holds, a detached
-  `HEAD`, and a project that cannot be read. It changes nothing, so run it as
-  often as you like, from anywhere in the bay.
+  else: uncommitted and untracked files, stashes, branches no remote holds, a
+  detached `HEAD`, and a project that cannot be read. It changes nothing, so run
+  it as often as you like, from anywhere in the bay.
 - A project copied from a checkout that had no remote of its own is judged
   against that checkout, so `bay status` can call it clean while nothing is on a
   server. It warns when that is the case.
