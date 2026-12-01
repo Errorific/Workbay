@@ -69,9 +69,9 @@ The command set is landing one command at a time. `bay add` either clones from
 the URL it is given or copies a checkout from a project library; keeping a
 library pristine and running a project's setup are not implemented yet. `bay
 status` reports the bay it targets, its manifest, and what each of its projects
-holds that exists nowhere else: uncommitted and untracked files, branches with
-commits on no remote, a detached `HEAD`, and a project with no remote to push
-to or one git cannot inspect. Files in the bay root and
+holds that exists nowhere else: uncommitted and untracked files, stashes,
+branches with commits on no remote, a detached `HEAD`, and a project with no
+remote to push to or one git cannot inspect. Files in the bay root and
 directories that hold no git checkout are not reported yet.
 
 Creating a bay:

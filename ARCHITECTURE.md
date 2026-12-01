@@ -76,9 +76,9 @@ The major responsibilities are:
   into the binary, printed or installed into a user's skill store. See
   [Agent guidance](docs/design/agent-guidance.md).
 - **Safety check** -- inspects each project in a bay for uncommitted and
-  untracked files, branches with commits on no remote, and a detached `HEAD`,
-  and reports a project with no remote to push to or one git cannot inspect. It
-  decides whether the bay can be closed. See
+  untracked files, stashes, branches with commits on no remote, and a detached
+  `HEAD`, and reports a project with no remote to push to or one git cannot
+  inspect. It decides whether the bay can be closed. See
   [Bays](docs/design/bays.md#when-a-branch-counts-as-stored).
 - **`Cli`** -- the `bay` command and its human and `--json` output.
 

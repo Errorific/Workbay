@@ -2811,6 +2811,7 @@ fn status_reports_a_clean_project() {
                 "remotes": ["local", "origin"],
                 "status": "clean",
                 "changes": [],
+                "stashes": [],
                 "branches": [],
                 "detached": null,
                 "unreadable": null,
@@ -2911,6 +2912,76 @@ fn status_stops_listing_changes_after_ten_and_still_counts_them() {
             .len(),
         12,
         "the JSON dropped changes the text left out"
+    );
+}
+
+#[test]
+fn status_reports_stashes_and_close_refuses_them() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    fs::write(project.join("README.md"), "first change\n").expect("modifies a tracked file");
+    git_in(&project, &["stash", "push", "--quiet", "-m", "first stash"]);
+    fs::write(project.join("README.md"), "second change\n").expect("modifies a tracked file");
+    git_in(
+        &project,
+        &["stash", "push", "--quiet", "-m", "second stash"],
+    );
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    stash stash@{{0}}: On main: second stash\n    stash stash@{{1}}: On main: first stash\n"
+        )
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value["status"],
+        serde_json::json!("dirty"),
+        "a stash did not make the bay dirty"
+    );
+    assert_eq!(
+        value["projects"][0]["stashes"],
+        serde_json::json!([
+            {"reference": "stash@{0}", "message": "On main: second stash"},
+            {"reference": "stash@{1}", "message": "On main: first stash"},
+        ])
+    );
+
+    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to close bay {}: project-x has 2 stashes; use --force to archive it anyway\n",
+            bay.display()
+        )
+    );
+    assert!(bay.is_dir(), "a refused close moved the bay");
+}
+
+#[test]
+fn status_does_not_report_a_stash_after_it_is_dropped() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    fs::write(project.join("README.md"), "stashed\n").expect("modifies a tracked file");
+    git_in(&project, &["stash", "push", "--quiet", "-m", "a stash"]);
+    git_in(&project, &["stash", "drop", "--quiet"]);
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
     );
 }
 

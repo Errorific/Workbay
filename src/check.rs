@@ -50,11 +50,11 @@ impl Serialize for Status {
 
 /// One project in a bay, as `bay status` reports it.
 ///
-/// The findings are a change, a branch, a detached `HEAD`, and a project git
-/// could not read. The verdict also needs somewhere the work could be stored,
-/// which is what `remotes` says. `status` is derived from both rather than
-/// stored, so they cannot drift apart, and an empty finding carries no meaning
-/// beyond nothing found.
+/// The findings are a change, a stash, a branch, a detached `HEAD`, and a
+/// project git could not read. The verdict also needs somewhere the work could
+/// be stored, which is what `remotes` says. `status` is derived from both
+/// rather than stored, so they cannot drift apart, and an empty finding carries
+/// no meaning beyond nothing found.
 #[derive(Debug)]
 pub struct Project {
     /// The project's name, which is the name of its directory in the bay.
@@ -69,6 +69,8 @@ pub struct Project {
     pub remotes: Vec<String>,
     /// Tracked changes and untracked files, leaving out what git ignores.
     pub changes: Vec<Change>,
+    /// Stash entries, newest first, which is git's order.
+    pub stashes: Vec<Stash>,
     /// Local branches whose commits are on no remote.
     pub branches: Vec<Branch>,
     /// `HEAD`, when it is on no branch and at a commit no remote holds.
@@ -83,6 +85,7 @@ impl Project {
         self.unreadable.is_none()
             && !self.remotes.is_empty()
             && self.changes.is_empty()
+            && self.stashes.is_empty()
             && self.branches.is_empty()
             && self.detached.is_none()
     }
@@ -121,6 +124,9 @@ impl Project {
                 "uncommitted change",
                 "uncommitted changes",
             ));
+        }
+        if !self.stashes.is_empty() {
+            parts.push(plural(self.stashes.len(), "stash", "stashes"));
         }
         if !self.branches.is_empty() {
             parts.push(plural(
@@ -165,6 +171,10 @@ impl Project {
             ));
         }
 
+        for stash in &self.stashes {
+            out.push_str(&format!("\n  stash {}: {}", stash.reference, stash.message));
+        }
+
         for branch in &self.branches {
             out.push_str(&format!(
                 "\n  branch {}: {}",
@@ -195,6 +205,7 @@ impl Serialize for Project {
             remotes: &'a [String],
             status: Status,
             changes: &'a [Change],
+            stashes: &'a [Stash],
             branches: &'a [Branch],
             detached: &'a Option<Detached>,
             unreadable: &'a Option<String>,
@@ -207,6 +218,7 @@ impl Serialize for Project {
             remotes: &self.remotes,
             status: self.status(),
             changes: &self.changes,
+            stashes: &self.stashes,
             branches: &self.branches,
             detached: &self.detached,
             unreadable: &self.unreadable,
@@ -222,6 +234,15 @@ pub struct Change {
     pub code: String,
     /// The path, relative to the project.
     pub path: String,
+}
+
+/// A stash entry, which is work git holds only in this checkout.
+#[derive(Debug, Serialize)]
+pub struct Stash {
+    /// The reference git prints for the entry, such as `stash@{0}`.
+    pub reference: String,
+    /// Git's description of the entry, such as `WIP on main: 1a2b3c4 notes`.
+    pub message: String,
 }
 
 /// A local branch whose commits are on no remote.
@@ -295,6 +316,7 @@ pub(crate) fn project(path: PathBuf) -> Project {
         url: None,
         remotes: Vec::new(),
         changes: Vec::new(),
+        stashes: Vec::new(),
         branches: Vec::new(),
         detached: None,
         unreadable: None,
@@ -315,6 +337,7 @@ pub(crate) fn project(path: PathBuf) -> Project {
         // depend on what git said afterwards.
         project.remotes.clear();
         project.changes.clear();
+        project.stashes.clear();
         project.branches.clear();
         project.detached = None;
         project.unreadable = Some(reason);
@@ -330,6 +353,7 @@ fn inspect(project: &mut Project) -> Result<(), String> {
     project.url = git::line(&project.path, &["remote", "get-url", "origin"]).ok();
     project.remotes = remotes(&project.path)?;
     project.changes = changes(&project.path)?;
+    project.stashes = stashes(&project.path)?;
 
     // Without a remote there is nothing a branch could be stored on, so the
     // project is reported once rather than branch by branch with each one's
@@ -392,6 +416,35 @@ fn changes(project: &Path) -> Result<Vec<Change>, String> {
     changes.sort_by(|left, right| left.path.cmp(&right.path));
 
     Ok(changes)
+}
+
+/// Every stash entry, newest first, which is the order `git stash list`
+/// reports.
+///
+/// A stash entry is reachable only from the reflog of `refs/stash`, which
+/// nothing fetches or pushes, so every entry is work that exists only here.
+/// Whether its content also landed somewhere else is not asked: a stash is a
+/// deliberate local save, and the containment test a branch gets would report a
+/// stash whose change was committed and pushed as stored.
+fn stashes(project: &Path) -> Result<Vec<Stash>, String> {
+    // Git stores a stash message as a single reflog line, so one entry is one
+    // line, and the NUL separates the reference from the message within it.
+    let listing = git::line(project, &["stash", "list", "--format=%gd%x00%gs"])?;
+
+    listing
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (reference, message) = line.split_once('\0').ok_or_else(|| {
+                format!("git stash list reported an entry bay cannot read: {line}")
+            })?;
+
+            Ok(Stash {
+                reference: reference.to_owned(),
+                message: message.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// Local branches whose commits no remote holds.
