@@ -46,7 +46,8 @@ projects a task needs is left to the agent.
 
 Workbay is in early development and has no release yet. It is written in Rust
 and will install as a single small binary with no runtime dependencies beyond
-`git`.
+`git` 2.38 or newer, which is what the status check needs to merge a branch in
+memory.
 
 ## Usage
 
@@ -56,7 +57,7 @@ The initial command set:
 |---|---|
 | `bay create <slug>` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
-| `bay status [slug]` | Report anything in a bay that isn't safely pushed |
+| `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name>` | Put an archived bay back in the workbays root |
 | `bay skills list` | Report bundled agent skills and whether they are installed |
@@ -67,10 +68,11 @@ The initial command set:
 The command set is landing one command at a time. `bay add` either clones from
 the URL it is given or copies a checkout from a project library; keeping a
 library pristine and running a project's setup are not implemented yet. `bay
-status` currently reports the bay it targets and its manifest; scanning the
-bay's projects for work that is not safely pushed has not been implemented yet.
-Until it is, `bay close` reports every bay as safe to close and says on stderr
-that it did not check.
+status` reports the bay it targets, its manifest, and what each of its projects
+holds that exists nowhere else: uncommitted and untracked files, branches with
+commits on no remote, a detached `HEAD`, and a project with no remote to push
+to or one git cannot inspect. Files in the bay root and
+directories that hold no git checkout are not reported yet.
 
 Creating a bay:
 
@@ -114,16 +116,24 @@ adding a `local` remote that points back at it. Only the immediate children of
 each configured library are searched.
 
 Closing it moves it out of the way rather than deleting it, so a mistake costs
-a restore rather than the work:
+a restore rather than the work. It refuses while a project still holds work that
+is not stored anywhere else, naming what it found:
+
+```console
+$ bay close fix-retry
+bay: refusing to close bay /home/woba/workbays/fix-retry: repo has 2 uncommitted changes; use --force to archive it anyway
+```
+
+Once nothing is left, or with `--force`, the bay is archived:
 
 ```console
 $ bay close fix-retry
 ✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
-warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work
 ```
 
 `bay close` with no slug closes the bay the working directory is in. A
-`--force` close archives a bay that `status` reports as unsafe to discard.
+`--force` close archives a bay that `status` reports as unsafe to discard, and
+says what it discarded.
 
 Putting a bay back takes the name it was archived under:
 

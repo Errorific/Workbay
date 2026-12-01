@@ -198,8 +198,8 @@ fn failure(output: &Output) -> String {
 
 /// Asserts the command succeeded and returns its stdout and stderr.
 ///
-/// `bay status` warns on stderr until the safety scan lands, so its tests
-/// cannot use [`success`], which requires an empty stderr.
+/// Used where a command reports something on stderr, such as a warning about
+/// an added project's remote or a manifest from a later version.
 fn success_reporting(output: &Output) -> (String, String) {
     assert!(
         output.status.success(),
@@ -211,12 +211,6 @@ fn success_reporting(output: &Output) -> (String, String) {
         String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8"),
     )
 }
-
-/// The warning `bay status` prints while the safety scan is missing.
-const STATUS_WARNING: &str = "warning: bay status does not yet check the bay's projects, so uncommitted, stashed, and unpushed work is not reported\n";
-
-/// The warning `bay close` prints while the safety scan is missing.
-const CLOSE_WARNING: &str = "warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work\n";
 
 /// The warning `bay close` prints when it leaves the caller in the archive.
 const CLOSE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it\n";
@@ -254,6 +248,86 @@ fn snapshot(directory: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
 
     entries.sort();
     entries
+}
+
+/// Creates a bare repository whose default branch is `main`, for tests to push
+/// to without a network.
+fn create_bare_repo(path: &Path) {
+    git_in(
+        path.parent().expect("the repository has a parent"),
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            path.file_name()
+                .expect("the repository has a name")
+                .to_str()
+                .expect("the name is UTF-8"),
+        ],
+    );
+}
+
+/// Creates a project in the library under `directory`, with a bare repository
+/// of its own as `origin`, and returns the bare repository.
+fn add_project(directory: &Path, name: &str) -> PathBuf {
+    let remote = directory.join(format!("{name}-remote.git"));
+    create_bare_repo(&remote);
+
+    let source = directory.join("src").join(name);
+    create_repo_with_origin(&source, remote.to_str().expect("the path is UTF-8"));
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+
+    remote
+}
+
+/// A bay holding one project whose `origin` is a bare repository on disk, so a
+/// test can push and fetch without a network.
+///
+/// Returns the bay, the project's directory, and the bare repository.
+fn bay_with_project(directory: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let remote = add_project(directory, "project-x");
+
+    let library = directory.join("src");
+    write_library_config(directory, &[&library]);
+    success(&run_in(directory, &["create", "fix-retry"]));
+    success(&run_in(directory, &["add", "project-x", "fix-retry"]));
+
+    let bay = workbays_root(directory).join("fix-retry");
+    let project = bay.join("project-x");
+    (bay, project, remote)
+}
+
+/// Squash-merges `branch` from `project` into the remote's `main`, the way a
+/// pull request does, leaving the branch itself on no remote.
+fn squash_merge_upstream(directory: &Path, project: &Path, remote: &Path, branch: &str) {
+    let message = format!("squash of {branch}");
+    let other = directory.join("other");
+    git_in(
+        directory,
+        &[
+            "clone",
+            "--quiet",
+            remote.to_str().expect("the path is UTF-8"),
+            "other",
+        ],
+    );
+
+    git_in(
+        &other,
+        &[
+            "fetch",
+            "--quiet",
+            project.to_str().expect("the path is UTF-8"),
+            branch,
+        ],
+    );
+    git_in(&other, &["merge", "--squash", "FETCH_HEAD"]);
+    git_in(&other, &["commit", "--quiet", "-m", &message]);
+    git_in(&other, &["push", "--quiet", "origin", "main"]);
+
+    // Containment is judged against what this bay last fetched.
+    git_in(project, &["fetch", "--quiet", "origin"]);
 }
 
 #[test]
@@ -1447,7 +1521,7 @@ fn add_by_name_warns_when_the_source_has_no_origin() {
     );
     assert_eq!(
         stderr,
-        "warning: ~/library/repo has no origin remote, so the project has no remote to push to\n"
+        "warning: ~/library/repo has no remote, so the project's only remote is the checkout it came from\n"
     );
     assert_eq!(
         git_stdout(&bay, &["remote", "get-url", "local"]).trim(),
@@ -1940,6 +2014,84 @@ fn add_ignores_a_hook_that_would_abort_the_copy() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn add_ignores_a_hook_that_would_abort_the_local_fetch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo(&source);
+    // Without this, fetch records the remote's head by itself and the copy's
+    // own recording is not what the assertion below sees.
+    git_in(&source, &["config", "fetch.followRemoteHEAD", "never"]);
+    let hook = source.join(".git/hooks/reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("writes the hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("makes it executable");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    let (_, stderr) = success_reporting(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    assert!(
+        stderr.contains("has no remote"),
+        "unexpected stderr: {stderr}"
+    );
+
+    // The fetch and the head it records run through the same suppression as
+    // every other write the copy makes. An unsuppressed one is aborted by the
+    // hook, and the head is then missing.
+    assert_eq!(
+        git_stdout(
+            &bay,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/remotes/local/main"
+            ]
+        )
+        .trim(),
+        "refs/remotes/local/main"
+    );
+    assert_eq!(
+        git_stdout(
+            &bay,
+            &["symbolic-ref", "--quiet", "refs/remotes/local/HEAD"]
+        )
+        .trim(),
+        "refs/remotes/local/main"
+    );
+}
+
+#[test]
+fn add_by_name_does_not_warn_about_a_source_that_has_a_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let source = library.join("repo");
+    create_repo_with_origin(&source, "https://example.invalid/origin.git");
+    git_in(&source, &["remote", "rename", "origin", "upstream"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    // A remote other than `origin` is still somewhere to push, so the project
+    // gets neither the warning nor a fetch of the checkout it came from.
+    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        git_stdout(
+            &bay,
+            &["for-each-ref", "--format=%(refname)", "refs/remotes/local"],
+        ),
+        ""
+    );
+}
+
 #[test]
 fn add_drops_worktree_registrations_from_the_copy() {
     let directory = TempDir::new().expect("temp dir");
@@ -2176,7 +2328,7 @@ fn status_reports_a_bay_named_on_the_command_line() {
 
     // The working directory is outside the workbays root, so only the slug can
     // name the bay.
-    let (stdout, stderr) = success_reporting(&run_from(
+    let stdout = success(&run_from(
         directory.path(),
         directory.path(),
         &["status", "fix-retry"],
@@ -2186,7 +2338,6 @@ fn status_reports_a_bay_named_on_the_command_line() {
         stdout,
         format!("✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n")
     );
-    assert_eq!(stderr, STATUS_WARNING);
 }
 
 #[test]
@@ -2196,13 +2347,12 @@ fn status_reports_the_bay_that_holds_the_working_directory() {
     let bay = workbays_root(directory.path()).join("fix-retry");
     let created_at = manifest_field(&bay, "created_at");
 
-    let (stdout, stderr) = success_reporting(&run_from(directory.path(), &bay, &["status"]));
+    let stdout = success(&run_from(directory.path(), &bay, &["status"]));
 
     assert_eq!(
         stdout,
         format!("✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n")
     );
-    assert_eq!(stderr, STATUS_WARNING);
 }
 
 #[test]
@@ -2219,7 +2369,7 @@ fn status_reports_the_bay_from_a_directory_inside_one_of_its_projects() {
         "created_at",
     );
 
-    let (stdout, _) = success_reporting(&run_from(directory.path(), &nested, &["status"]));
+    let stdout = success(&run_from(directory.path(), &nested, &["status"]));
 
     assert_eq!(
         stdout,
@@ -2236,7 +2386,7 @@ fn status_reports_a_bay_renamed_by_hand_under_its_directory_name() {
     fs::rename(root.join("fix-retry"), &renamed).expect("renames the bay");
     let created_at = manifest_field(&renamed, "created_at");
 
-    let (stdout, stderr) = success_reporting(&run_from(
+    let stdout = success(&run_from(
         directory.path(),
         directory.path(),
         &["status", "fix-retry-two"],
@@ -2246,7 +2396,6 @@ fn status_reports_a_bay_renamed_by_hand_under_its_directory_name() {
         stdout,
         format!("✓ Bay fix-retry-two at ~/workbays/fix-retry-two, created {created_at}\n")
     );
-    assert_eq!(stderr, STATUS_WARNING);
 }
 
 #[test]
@@ -2260,7 +2409,7 @@ fn status_and_close_follow_a_directory_name_that_is_not_a_slug() {
 
     // The name is outside the slug grammar, so only the working directory can
     // name this bay.
-    let (stdout, stderr) =
+    let (stdout, _) =
         success_reporting(&run_from(directory.path(), &renamed, &["status", "--json"]));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(
@@ -2270,9 +2419,10 @@ fn status_and_close_follow_a_directory_name_that_is_not_a_slug() {
             "version": 1,
             "slug": "My Bay",
             "created_at": &created_at,
+            "status": "clean",
+            "projects": [],
         })
     );
-    assert_eq!(stderr, STATUS_WARNING);
 
     let (stdout, stderr) =
         success_reporting(&run_from(directory.path(), &renamed, &["close", "--json"]));
@@ -2292,12 +2442,11 @@ fn status_and_close_follow_a_directory_name_that_is_not_a_slug() {
             "slug": "My Bay",
             "created_at": &created_at,
             "archived_at": &archived_at,
+            "discarded": null,
+            "warnings": [],
         })
     );
-    assert_eq!(
-        stderr,
-        format!("{CLOSE_LEFT_BEHIND_WARNING}{CLOSE_WARNING}")
-    );
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
 }
 
 #[test]
@@ -2307,7 +2456,7 @@ fn status_prints_the_bay_as_json() {
     let bay = workbays_root(directory.path()).join("fix-retry");
     let created_at = manifest_field(&bay, "created_at");
 
-    let (stdout, stderr) = success_reporting(&run_from(
+    let stdout = success(&run_from(
         directory.path(),
         directory.path(),
         &["status", "fix-retry", "--json"],
@@ -2321,11 +2470,9 @@ fn status_prints_the_bay_as_json() {
             "version": 1,
             "slug": "fix-retry",
             "created_at": created_at,
+            "status": "clean",
+            "projects": [],
         })
-    );
-    assert_eq!(
-        stderr, STATUS_WARNING,
-        "the warning must not go to stdout, where it would spoil the JSON"
     );
 }
 
@@ -2488,7 +2635,7 @@ fn status_warns_about_a_manifest_version_it_does_not_know() {
     assert_eq!(
         stderr,
         format!(
-            "warning: {} was written as manifest version 2; this version of bay understands version 1\n{STATUS_WARNING}",
+            "warning: {} was written as manifest version 2; this version of bay understands version 1\n",
             manifest.display()
         )
     );
@@ -2575,20 +2722,896 @@ fn status_fails_for_a_symbolic_link_in_the_root() {
 }
 
 #[test]
-fn status_writes_nothing() {
+fn status_writes_nothing_into_a_bay_with_no_projects() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let bay = workbays_root(directory.path()).join("fix-retry");
     let before = snapshot(directory.path());
 
-    success_reporting(&run_from(directory.path(), &bay, &["status"]));
-    success_reporting(&run_from(directory.path(), &bay, &["status", "--json"]));
+    // A project is where the writes can happen: git refreshes its own index
+    // cache, and testing a branch for containment leaves unreferenced objects.
+    // What bay itself must not do is change a reference or the manifest, which
+    // `status_does_not_change_a_project` covers.
+    success(&run_from(directory.path(), &bay, &["status"]));
+    success(&run_from(directory.path(), &bay, &["status", "--json"]));
 
     assert_eq!(
         before,
         snapshot(directory.path()),
         "bay status changed the working tree"
     );
+}
+
+#[test]
+fn status_does_not_change_a_project() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+
+    // An unpushed branch makes the check do everything it can, including the
+    // merge that decides whether the branch is already in the remote.
+    git_in(&project, &["switch", "--quiet", "-c", "wip"]);
+    fs::write(project.join("README.md"), "wip\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "wip work"]);
+    let manifest = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
+    let refs = git_stdout(
+        &project,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+
+    success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        refs,
+        git_stdout(
+            &project,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        "bay status moved a reference"
+    );
+    assert_eq!(
+        manifest,
+        fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest"),
+        "bay status rewrote the manifest"
+    );
+}
+
+#[test]
+fn status_reports_a_clean_project() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, remote) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": bay,
+            "version": 1,
+            "slug": "fix-retry",
+            "created_at": created_at,
+            "status": "clean",
+            "projects": [{
+                "name": "project-x",
+                "path": project,
+                "url": remote,
+                "remotes": ["local", "origin"],
+                "status": "clean",
+                "changes": [],
+                "branches": [],
+                "detached": null,
+                "unreadable": null,
+            }],
+        })
+    );
+}
+
+#[test]
+fn status_reports_uncommitted_changes_and_leaves_out_ignored_files() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // Committed first, so the ignore file itself is not one of the changes.
+    fs::write(project.join(".gitignore"), "ignored/\n").expect("writes the ignore file");
+    git_in(&project, &["add", ".gitignore"]);
+    git_in(
+        &project,
+        &["commit", "--quiet", "-m", "ignore build output"],
+    );
+    git_in(&project, &["push", "--quiet", "origin", "main"]);
+
+    fs::write(project.join("README.md"), "changed\n").expect("modifies a tracked file");
+    fs::write(project.join("notes.md"), "scratch\n").expect("writes an untracked file");
+    fs::write(project.join("staged.md"), "staged\n").expect("writes a staged file");
+    git_in(&project, &["add", "staged.md"]);
+    fs::create_dir_all(project.join("ignored")).expect("creates an ignored directory");
+    fs::write(project.join("ignored").join("output"), "x").expect("writes an ignored file");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    M README.md\n    ?? notes.md\n    A staged.md\n"
+        )
+    );
+}
+
+#[test]
+fn status_does_not_report_a_file_git_ignores() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    fs::write(project.join(".gitignore"), "ignored/\n").expect("writes the ignore file");
+    git_in(&project, &["add", ".gitignore"]);
+    git_in(
+        &project,
+        &["commit", "--quiet", "-m", "ignore build output"],
+    );
+    git_in(&project, &["push", "--quiet", "origin", "main"]);
+    fs::create_dir_all(project.join("ignored")).expect("creates an ignored directory");
+    fs::write(project.join("ignored").join("output"), "x").expect("writes an ignored file");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
+    );
+}
+
+#[test]
+fn status_stops_listing_changes_after_ten_and_still_counts_them() {
+    let directory = TempDir::new().expect("temp dir");
+    let (_, project, _) = bay_with_project(directory.path());
+
+    for index in 0..12 {
+        fs::write(project.join(format!("note-{index}.md")), "scratch\n")
+            .expect("writes an untracked file");
+    }
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout.lines().last().expect("a last line"),
+        "    ... and 2 more",
+        "unexpected report: {stdout}"
+    );
+    assert_eq!(
+        stdout.matches("?? note-").count(),
+        10,
+        "unexpected report: {stdout}"
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value["projects"][0]["changes"]
+            .as_array()
+            .expect("an array")
+            .len(),
+        12,
+        "the JSON dropped changes the text left out"
+    );
+}
+
+#[test]
+fn status_reports_a_branch_whose_commits_are_on_no_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "-c", "fix-retry"]);
+    fs::write(project.join("README.md"), "branch work\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    branch fix-retry: 1 commit on no remote\n"
+        )
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value["status"],
+        serde_json::json!("dirty"),
+        "the bay's status was not derived from its projects"
+    );
+    assert_eq!(
+        value["projects"][0]["branches"],
+        serde_json::json!([{"name": "fix-retry", "commits_on_no_remote": 1}])
+    );
+
+    git_in(&project, &["push", "--quiet", "-u", "origin", "fix-retry"]);
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
+    );
+}
+
+#[test]
+fn status_does_not_report_a_branch_squash_merged_into_the_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, remote) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "-c", "fix-retry"]);
+    fs::write(project.join("README.md"), "branch work\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
+    squash_merge_upstream(directory.path(), &project, &remote, "fix-retry");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
+    );
+}
+
+#[test]
+fn status_reports_a_branch_with_a_commit_added_after_the_squash() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, remote) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "-c", "fix-retry"]);
+    fs::write(project.join("README.md"), "branch work\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
+    squash_merge_upstream(directory.path(), &project, &remote, "fix-retry");
+
+    fs::write(project.join("later.txt"), "later\n").expect("writes a file");
+    git_in(&project, &["add", "later.txt"]);
+    git_in(
+        &project,
+        &["commit", "--quiet", "-m", "work after the squash"],
+    );
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    branch fix-retry: 2 commits on no remote\n"
+        )
+    );
+}
+
+#[test]
+fn status_does_not_count_a_branch_that_only_the_local_remote_holds() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // The library checkout has a branch the project was copied without. It
+    // comes back through the `local` remote, which names another checkout
+    // rather than anything on a remote.
+    let source = directory.path().join("src").join("project-x");
+    git_in(&source, &["switch", "--quiet", "-c", "other-work"]);
+    fs::write(source.join("other.txt"), "other\n").expect("writes a file");
+    git_in(&source, &["add", "other.txt"]);
+    git_in(&source, &["commit", "--quiet", "-m", "other work"]);
+
+    git_in(&project, &["fetch", "--quiet", "local"]);
+    git_in(
+        &project,
+        &["switch", "--quiet", "-c", "from-local", "local/other-work"],
+    );
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    branch from-local: 1 commit on no remote\n"
+        )
+    );
+}
+
+#[test]
+fn status_reports_a_detached_head_holding_a_commit_on_no_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "--detach"]);
+    fs::write(project.join("README.md"), "detached\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "detached work"]);
+    let commit = git_stdout(&project, &["rev-parse", "HEAD"]);
+    let commit = commit.trim();
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    detached HEAD at {commit}\n"
+        )
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value["projects"][0]["detached"],
+        serde_json::json!({"commit": commit})
+    );
+}
+
+#[test]
+fn status_does_not_report_a_detached_head_at_a_published_commit() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "--detach", "origin/main"]);
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
+    );
+}
+
+#[test]
+fn status_reports_a_project_it_cannot_inspect() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+
+    // A git directory that is a file is a linked worktree or a submodule, whose
+    // git data lives outside the bay.
+    fs::create_dir_all(bay.join("broken")).expect("creates the directory");
+    fs::write(bay.join("broken").join(".git"), "gitdir: ../elsewhere\n")
+        .expect("writes the git file");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  broken: dirty\n    cannot be inspected: its git directory is not a directory inside it, so it is a linked worktree, a submodule, or git cannot read it\n"
+        )
+    );
+
+    // What could not be read is unknown rather than absent, so the project does
+    // not also claim to have no remote.
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["projects"][0]["remotes"], serde_json::json!([]));
+    assert!(
+        value["projects"][0]["unreadable"].is_string(),
+        "the reason was not reported: {stdout}"
+    );
+}
+
+#[test]
+fn status_reports_nothing_it_read_before_a_project_broke() {
+    let directory = TempDir::new().expect("temp dir");
+    let (_bay, project, _) = bay_with_project(directory.path());
+
+    // A corrupt index makes `git status` fail while `git remote` still answers,
+    // so the project's remote is known and the rest of it is not.
+    fs::write(project.join(".git/index"), "not an index\n").expect("corrupts the index");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    let project = &value["projects"][0];
+
+    assert!(project["unreadable"].is_string(), "{stdout}");
+    assert_eq!(project["remotes"], serde_json::json!([]), "{stdout}");
+    assert_eq!(project["changes"], serde_json::json!([]), "{stdout}");
+    assert_eq!(project["branches"], serde_json::json!([]), "{stdout}");
+    assert_eq!(project["detached"], serde_json::json!(null), "{stdout}");
+
+    // Where the project came from is still reported, because it was read before
+    // the failure and does not depend on it.
+    assert!(project["url"].is_string(), "{stdout}");
+}
+
+#[test]
+fn status_does_not_merge_against_a_default_branch_that_is_not_a_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // Local work that only this checkout has: the branch, and a squash merge of
+    // it into `main` that was never pushed. The squash leaves `main`'s tree
+    // already holding the branch's content without holding its commits.
+    git_in(&project, &["switch", "--quiet", "-c", "wip"]);
+    fs::write(project.join("README.md"), "wip\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "wip work"]);
+    git_in(&project, &["switch", "--quiet", "main"]);
+    git_in(&project, &["merge", "--quiet", "--squash", "wip"]);
+    git_in(&project, &["commit", "--quiet", "-m", "squash wip"]);
+
+    // A hand-edited record of the remote's default branch, pointing at a local
+    // branch. Merging against it would find the work already there. Retargeting
+    // it also puts local `main`'s commit under `refs/remotes`, which is why
+    // `main` itself is not reported: the first test is git's own answer about
+    // what the remote references hold, and this guard only covers the
+    // containment test that follows it.
+    git_in(
+        &project,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/heads/main",
+        ],
+    );
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    branch wip: 1 commit on no remote\n"
+        )
+    );
+}
+
+#[test]
+fn status_does_not_report_a_directory_that_is_not_a_project() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, _, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    fs::create_dir_all(bay.join("scratch")).expect("creates a scratch directory");
+    fs::write(bay.join("notes.md"), "notes\n").expect("writes a file in the bay root");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        )
+    );
+}
+
+/// A bay holding one project copied from a library checkout with no `origin`,
+/// so the project's only remote is the `local` one pointing at that checkout.
+fn bay_with_local_only_project(directory: &Path) -> (PathBuf, PathBuf) {
+    let source = directory.join("src").join("no-origin");
+    create_repo(&source);
+    // Newer git records a remote's default branch on fetch by itself, so that
+    // is turned off here. The copy has to record it, because that is what makes
+    // the containment test work on every git version bay supports.
+    git_in(&source, &["config", "fetch.followRemoteHEAD", "never"]);
+    let library = directory.join("src");
+    write_library_config(directory, &[&library]);
+    success(&run_in(directory, &["create", "fix-retry"]));
+    let (_, stderr) = success_reporting(&run_in(directory, &["add", "no-origin", "fix-retry"]));
+    assert!(
+        stderr.contains("has no remote"),
+        "unexpected stderr: {stderr}"
+    );
+
+    let bay = workbays_root(directory).join("fix-retry");
+    let project = bay.join("no-origin");
+    (bay, project)
+}
+
+#[test]
+fn status_checks_a_project_against_the_local_checkout_it_came_from() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project) = bay_with_local_only_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // The copy records what the checkout held, so the branch the project
+    // started on is stored there rather than counted as its whole history.
+    let recorded = git_stdout(
+        &project,
+        &["for-each-ref", "--format=%(refname)", "refs/remotes/local"],
+    );
+    assert!(
+        recorded
+            .lines()
+            .any(|line| line == "refs/remotes/local/main"),
+        "the copy did not record the checkout's branches: {recorded}"
+    );
+    // Newer git records a remote's head on fetch, so the helper turns that off
+    // and this can only come from the copy recording it.
+    assert_eq!(
+        git_stdout(
+            &project,
+            &["symbolic-ref", "--quiet", "refs/remotes/local/HEAD"]
+        )
+        .trim(),
+        "refs/remotes/local/main"
+    );
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  no-origin: clean\n"
+        )
+    );
+    assert_eq!(
+        stderr,
+        "warning: no-origin has no remote other than the checkout it was copied from, so its work is stored only on this machine\n"
+    );
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["status", "fix-retry", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        stderr,
+        "warning: no-origin has no remote other than the checkout it was copied from, so its work is stored only on this machine\n"
+    );
+    assert_eq!(
+        value["projects"][0]["remotes"],
+        serde_json::json!(["local"])
+    );
+    assert_eq!(value["projects"][0]["status"], serde_json::json!("clean"));
+    assert_eq!(value["projects"][0]["branches"], serde_json::json!([]));
+}
+
+#[test]
+fn close_warns_about_a_project_stored_only_in_a_local_checkout() {
+    let directory = TempDir::new().expect("temp dir");
+    bay_with_local_only_project(directory.path());
+
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["close", "fix-retry", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("the output is not JSON");
+
+    assert_eq!(
+        value["warnings"],
+        serde_json::json!([
+            "no-origin has no remote other than the checkout it was copied from, so its work is stored only on this machine"
+        ])
+    );
+    assert_eq!(value["discarded"], serde_json::json!(null));
+    assert_eq!(
+        stderr,
+        "warning: no-origin has no remote other than the checkout it was copied from, so its work is stored only on this machine\n"
+    );
+}
+
+#[test]
+fn status_reports_a_commit_the_local_checkout_does_not_have() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project) = bay_with_local_only_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    fs::write(project.join("README.md"), "changed\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "local work"]);
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  no-origin: dirty\n    branch main: 1 commit on no remote\n"
+        )
+    );
+    assert_eq!(stderr, "");
+
+    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to close bay {}: no-origin has 1 branch with commits on no remote; use --force to archive it anyway\n",
+            bay.display()
+        )
+    );
+}
+
+#[test]
+fn add_does_not_fetch_local_for_a_project_that_has_a_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (_bay, project, _remote) = bay_with_project(directory.path());
+
+    // `local` is left out of the checks for a project that has a remote of its
+    // own, so nothing is read from it and nothing is recorded.
+    assert_eq!(
+        git_stdout(
+            &project,
+            &["for-each-ref", "--format=%(refname)", "refs/remotes/local"],
+        ),
+        ""
+    );
+}
+
+#[test]
+fn status_does_not_report_a_branch_squash_merged_into_the_local_checkout() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project) = bay_with_local_only_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // The branch exists only in the bay.
+    git_in(&project, &["switch", "--quiet", "-c", "fix-retry"]);
+    fs::write(project.join("README.md"), "branch work\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
+
+    // The checkout the project came from takes the same change by squash.
+    let source = directory.path().join("src").join("no-origin");
+    git_in(&source, &["switch", "--quiet", "-c", "fix-retry"]);
+    fs::write(source.join("README.md"), "branch work\n").expect("writes a file");
+    git_in(&source, &["commit", "--quiet", "-am", "branch work"]);
+    git_in(&source, &["switch", "--quiet", "main"]);
+    git_in(&source, &["merge", "--quiet", "--squash", "fix-retry"]);
+    git_in(&source, &["commit", "--quiet", "-m", "squash of fix-retry"]);
+    // The branch is deleted on merge, as it is in the flow this tests, so the
+    // bay's commit is on no remote reference and only containment can store it.
+    git_in(&source, &["branch", "--quiet", "-D", "fix-retry"]);
+
+    // Containment is judged against what this bay last fetched.
+    git_in(&project, &["fetch", "--quiet", "local"]);
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  no-origin: clean\n"
+        )
+    );
+    assert_eq!(
+        stderr,
+        "warning: no-origin has no remote other than the checkout it was copied from, so its work is stored only on this machine\n"
+    );
+}
+
+#[test]
+fn close_forced_on_a_local_only_project_says_nothing_about_storage() {
+    let directory = TempDir::new().expect("temp dir");
+    let (_bay, project) = bay_with_local_only_project(directory.path());
+
+    fs::write(project.join("README.md"), "changed\n").expect("modifies a tracked file");
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["close", "fix-retry", "--force", "--json"],
+    ));
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout).expect("the warning spoiled the JSON on stdout");
+
+    assert_eq!(
+        value["discarded"],
+        serde_json::json!("no-origin has 1 uncommitted change")
+    );
+    assert_eq!(value["warnings"], serde_json::json!([]));
+    assert_eq!(
+        stderr,
+        "warning: forced close archived work that is not stored anywhere else: no-origin has 1 uncommitted change\n"
+    );
+}
+
+#[test]
+fn status_reports_a_project_with_no_remote_at_all() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+
+    // A checkout made in the bay by hand has nowhere to store anything.
+    let handmade = bay.join("handmade");
+    create_repo(&handmade);
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  handmade: dirty\n    no remote to push to, so nothing in it is stored anywhere else\n"
+        )
+    );
+    assert_eq!(stderr, "");
+
+    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to close bay {}: handmade has no remote to push to, so nothing in it is stored anywhere else; use --force to archive it anyway\n",
+            bay.display()
+        )
+    );
+}
+
+#[test]
+fn status_does_not_let_a_tag_hide_an_unpushed_branch() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "-c", "wip"]);
+    fs::write(project.join("README.md"), "wip\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "wip work"]);
+    // A tag of the same name at a published commit shadows the branch when git
+    // is given the short name, which is how a branch reported clean could be
+    // archived with its work nowhere else.
+    git_in(&project, &["tag", "wip", "origin/main"]);
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    branch wip: 1 commit on no remote\n"
+        )
+    );
+}
+
+#[test]
+fn status_reports_a_branch_git_cannot_merge_into_the_remote() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, remote) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    git_in(&project, &["switch", "--quiet", "-c", "wip"]);
+    fs::write(project.join("README.md"), "from the branch\n").expect("writes a file");
+    git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
+
+    // The remote moves the same file a different way, so merging the branch
+    // into it conflicts instead of settling either way. A branch git cannot
+    // judge is not stored.
+    let other = directory.path().join("other");
+    git_in(
+        directory.path(),
+        &[
+            "clone",
+            "--quiet",
+            remote.to_str().expect("the path is UTF-8"),
+            "other",
+        ],
+    );
+    fs::write(other.join("README.md"), "from main\n").expect("writes a file");
+    git_in(&other, &["commit", "--quiet", "-am", "main work"]);
+    git_in(&other, &["push", "--quiet", "origin", "main"]);
+    git_in(&project, &["fetch", "--quiet", "origin"]);
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    branch wip: 1 commit on no remote\n"
+        )
+    );
+}
+
+#[test]
+fn status_reports_every_project_in_order() {
+    let directory = TempDir::new().expect("temp dir");
+    add_project(directory.path(), "beta");
+    add_project(directory.path(), "alpha");
+    let library = directory.path().join("src");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    success(&run_in(directory.path(), &["add", "beta", "fix-retry"]));
+    success(&run_in(directory.path(), &["add", "alpha", "fix-retry"]));
+
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    fs::write(bay.join("beta").join("README.md"), "beta\n").expect("writes a file");
+    fs::write(bay.join("alpha").join("README.md"), "alpha\n").expect("writes a file");
+
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  alpha: dirty\n    M README.md\n  beta: dirty\n    M README.md\n"
+        )
+    );
+
+    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to close bay {}: alpha has 1 uncommitted change; beta has 1 uncommitted change; use --force to archive it anyway\n",
+            bay.display()
+        )
+    );
+}
+
+#[test]
+fn close_refuses_a_bay_with_a_project_it_cannot_inspect() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    fs::remove_dir_all(project.join(".git")).expect("removes the git directory");
+    fs::write(project.join(".git"), "gitdir: ../elsewhere\n").expect("writes the git file");
+
+    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to close bay {}: project-x cannot be inspected: its git directory is not a directory inside it, so it is a linked worktree, a submodule, or git cannot read it; use --force to archive it anyway\n",
+            bay.display()
+        )
+    );
+    assert!(bay.is_dir(), "a refused close moved the bay");
+}
+
+#[test]
+fn close_refuses_a_bay_holding_work_and_changes_nothing() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let manifest = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
+
+    fs::write(project.join("README.md"), "changed\n").expect("modifies a tracked file");
+
+    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to close bay {}: project-x has 1 uncommitted change; use --force to archive it anyway\n",
+            bay.display()
+        )
+    );
+    assert!(bay.is_dir(), "a refused close moved the bay");
+    assert!(
+        !workbays_root(directory.path()).join(".archive").exists(),
+        "a refused close created the archive"
+    );
+    assert_eq!(
+        manifest,
+        fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest"),
+        "a refused close rewrote the manifest"
+    );
+}
+
+#[test]
+fn close_forced_archives_a_dirty_bay_and_says_what_it_discarded() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+
+    fs::write(project.join("README.md"), "changed\n").expect("modifies a tracked file");
+
+    let (_, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["close", "fix-retry", "--force"],
+    ));
+
+    assert_eq!(
+        stderr,
+        "warning: forced close archived work that is not stored anywhere else: project-x has 1 uncommitted change\n"
+    );
+    assert!(!bay.exists(), "the bay was left in the root");
+    assert!(only_archived(directory.path()).is_dir());
 }
 
 #[test]
@@ -2648,7 +3671,7 @@ fn close_archives_the_bay_named_on_the_command_line() {
     let bay = workbays_root(directory.path()).join("fix-retry");
     fs::write(bay.join("notes.md"), "scratch").expect("writes a file");
 
-    let (stdout, stderr) = success_reporting(&run_from(
+    let stdout = success(&run_from(
         directory.path(),
         directory.path(),
         &["close", "fix-retry"],
@@ -2667,7 +3690,6 @@ fn close_archives_the_bay_named_on_the_command_line() {
             archived.file_name().expect("a name").display()
         )
     );
-    assert_eq!(stderr, CLOSE_WARNING);
     assert!(!bay.exists(), "the bay was left in the root");
     assert_eq!(
         fs::read_to_string(archived.join("notes.md")).expect("reads"),
@@ -2685,10 +3707,7 @@ fn close_targets_the_bay_that_holds_the_working_directory() {
 
     let (_, stderr) = success_reporting(&run_from(directory.path(), &nested, &["close"]));
 
-    assert_eq!(
-        stderr,
-        format!("{CLOSE_LEFT_BEHIND_WARNING}{CLOSE_WARNING}")
-    );
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
     assert!(!bay.exists(), "the bay was left in the root");
     assert!(only_archived(directory.path()).is_dir());
 }
@@ -2702,12 +3721,12 @@ fn close_prints_the_archived_bay_as_json() {
         "created_at",
     );
 
-    let (stdout, stderr) = success_reporting(&run_from(
+    let stdout = success(&run_from(
         directory.path(),
         directory.path(),
         &["close", "fix-retry", "--json"],
     ));
-    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("the output is not JSON");
 
     let archived = only_archived(directory.path());
     let archived_at = manifest_field(&archived, "archived_at");
@@ -2719,11 +3738,9 @@ fn close_prints_the_archived_bay_as_json() {
             "slug": "fix-retry",
             "created_at": created_at,
             "archived_at": archived_at,
+            "discarded": null,
+            "warnings": [],
         })
-    );
-    assert_eq!(
-        stderr, CLOSE_WARNING,
-        "the warning must not go to stdout, where it would spoil the JSON"
     );
 }
 
@@ -2745,10 +3762,7 @@ fn close_from_inside_the_bay_still_prints_parseable_json() {
         value["path"],
         serde_json::json!(only_archived(directory.path()))
     );
-    assert_eq!(
-        stderr,
-        format!("{CLOSE_LEFT_BEHIND_WARNING}{CLOSE_WARNING}")
-    );
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
 }
 
 #[test]
@@ -2773,7 +3787,7 @@ fn close_warns_about_a_manifest_version_it_does_not_know() {
     assert_eq!(
         stderr,
         format!(
-            "warning: {} was written as manifest version 2; this version of bay understands version 1\n{CLOSE_WARNING}",
+            "warning: {} was written as manifest version 2; this version of bay understands version 1\n",
             archived.join("workbay.json").display()
         )
     );
@@ -2787,17 +3801,51 @@ fn close_warns_about_a_manifest_version_it_does_not_know() {
 }
 
 #[test]
-fn close_forced_archives_the_bay() {
+fn close_forced_json_carries_what_it_discarded() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    fs::write(project.join("README.md"), "changed\n").expect("modifies a tracked file");
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["close", "fix-retry", "--force", "--json"],
+    ));
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout).expect("the warning spoiled the JSON on stdout");
+
+    let archived = only_archived(directory.path());
+    let archived_at = manifest_field(&archived, "archived_at");
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": archived,
+            "version": 1,
+            "slug": "fix-retry",
+            "created_at": created_at,
+            "archived_at": archived_at,
+            "discarded": "project-x has 1 uncommitted change",
+            "warnings": [],
+        })
+    );
+    assert_eq!(
+        stderr,
+        "warning: forced close archived work that is not stored anywhere else: project-x has 1 uncommitted change\n"
+    );
+}
+
+#[test]
+fn close_forced_archives_a_clean_bay_without_a_warning() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let (_, stderr) = success_reporting(&run_from(
+    success(&run_from(
         directory.path(),
         directory.path(),
         &["close", "fix-retry", "--force"],
     ));
 
-    assert_eq!(stderr, CLOSE_WARNING);
     assert!(
         !workbays_root(directory.path()).join("fix-retry").exists(),
         "the bay was left in the root"

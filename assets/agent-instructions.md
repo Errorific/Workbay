@@ -26,7 +26,7 @@ this directory.
 - Do not edit `workbay.json` or this file; they belong to `bay`.
 - Do not run `bay close`. Archiving is the coordinator's decision, made after
   work is pushed. Leave committed work pushed, or say clearly what is still only
-  in this bay.
+  in this bay, which `bay status` reports.
 
 ## Projects
 

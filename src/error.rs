@@ -242,10 +242,11 @@ pub enum Error {
 
     /// The safety check found work that closing the bay would discard.
     #[error(
-        "refusing to close bay {}: it holds work that is not safely stored; use --force to archive it anyway",
-        path.display()
+        "refusing to close bay {}: {}; use --force to archive it anyway",
+        path.display(),
+        findings
     )]
-    BayNotSafeToClose { path: PathBuf },
+    BayNotSafeToClose { path: PathBuf, findings: String },
 
     /// A command was pointed inside the archive, whose bays are not targets.
     #[error(

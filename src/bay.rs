@@ -9,6 +9,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::Serialize;
 
 use crate::agent;
+use crate::check;
 use crate::error::Error;
 use crate::manifest::{self, Manifest};
 
@@ -106,7 +107,7 @@ impl ArchiveName {
 /// change reaches every output together. `slug` is the bay's name, which is
 /// the name of its directory.
 #[derive(Serialize)]
-struct View {
+struct BayView {
     path: String,
     version: u32,
     slug: String,
@@ -117,15 +118,20 @@ struct View {
 
 /// Renders a bay's path, name and manifest as JSON.
 fn to_json(path: &Path, name: &OsStr, manifest: &Manifest) -> Result<String, Error> {
-    let view = View {
+    Ok(serde_json::to_string_pretty(&bay_view(
+        path, name, manifest,
+    ))?)
+}
+
+/// The fields every bay output reports.
+fn bay_view(path: &Path, name: &OsStr, manifest: &Manifest) -> BayView {
+    BayView {
         path: path.to_string_lossy().into_owned(),
         version: manifest.version,
         slug: name.to_string_lossy().into_owned(),
         created_at: manifest.created_at,
         archived_at: manifest.archived_at,
-    };
-
-    Ok(serde_json::to_string_pretty(&view)?)
+    }
 }
 
 /// A bay that was created.
@@ -157,9 +163,9 @@ impl Created {
 
 /// A bay that a command is acting on, as reported by `bay status`.
 ///
-/// Only the bay's identity is known yet. The safety check will add what it
-/// finds in the bay's projects here, so a command such as `bay close` gets the
-/// bay's identity and its safety from one place.
+/// The bay's identity and what its projects hold are read together, so a
+/// command such as `bay close` gets both from one place and cannot act on a
+/// different picture from the one `bay status` reports.
 #[derive(Debug)]
 pub struct Status {
     /// The bay's directory.
@@ -168,17 +174,60 @@ pub struct Status {
     pub name: OsString,
     /// The manifest read from it.
     pub manifest: Manifest,
+    /// The projects in it, each with what it holds that exists nowhere else.
+    pub projects: Vec<check::Project>,
 }
 
 impl Status {
     /// Whether closing the bay would discard work.
     ///
-    /// Every bay reports safe because nothing in it is inspected yet: the
-    /// safety check that will read the bay's projects is not implemented.
-    /// `bay close` asks this rather than testing the target itself, so the
-    /// check and the decision it feeds change together.
+    /// The answer comes from the bay's projects rather than from a separate
+    /// test, so the report, the refusal and the forced discard all describe
+    /// the same findings.
     pub fn is_safe_to_close(&self) -> bool {
-        true
+        self.projects.iter().all(check::Project::is_clean)
+    }
+
+    /// What the bay's projects hold, as a clause for an error or a warning.
+    pub fn findings(&self) -> String {
+        self.projects
+            .iter()
+            .filter_map(|project| {
+                project
+                    .summary()
+                    .map(|summary| format!("{} {summary}", project.name))
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// What is worth saying about a bay that is otherwise safe to close.
+    ///
+    /// A project whose only remote is the checkout it was copied from holds its
+    /// work on this machine and nowhere else. Its checks pass when it is clean,
+    /// so it is not a finding, but leaving it is worth a word. A project that
+    /// also holds work of its own is already reported by what that work is, so
+    /// this says nothing about it.
+    pub fn warnings(&self) -> Vec<String> {
+        self.projects
+            .iter()
+            .filter(|project| project.is_clean() && project.is_local_only())
+            .map(|project| {
+                format!(
+                    "{} has no remote other than the checkout it was copied from, so its work is stored only on this machine",
+                    project.name
+                )
+            })
+            .collect()
+    }
+
+    /// The bay's status, derived from its projects.
+    fn status(&self) -> check::Status {
+        if self.is_safe_to_close() {
+            check::Status::Clean
+        } else {
+            check::Status::Dirty
+        }
     }
 
     /// Renders the bay for a person, abbreviating a path below `home`.
@@ -194,12 +243,33 @@ impl Status {
             out.push_str(&format!(", archived {archived_at}"));
         }
 
+        for project in &self.projects {
+            for line in project.describe().lines() {
+                out.push_str("\n  ");
+                out.push_str(line);
+            }
+        }
+
         out
     }
 
     /// Renders the bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
-        to_json(&self.path, &self.name, &self.manifest)
+        #[derive(Serialize)]
+        struct View<'a> {
+            #[serde(flatten)]
+            bay: BayView,
+            status: check::Status,
+            projects: &'a [check::Project],
+        }
+
+        let view = View {
+            bay: bay_view(&self.path, &self.name, &self.manifest),
+            status: self.status(),
+            projects: &self.projects,
+        };
+
+        Ok(serde_json::to_string_pretty(&view)?)
     }
 }
 
@@ -212,6 +282,11 @@ pub struct Archived {
     pub name: OsString,
     /// The manifest written to it.
     pub manifest: Manifest,
+    /// What was archived without being stored anywhere else, when close was
+    /// forced past it.
+    pub discarded: Option<String>,
+    /// What the close warned about, as a clause per project.
+    pub warnings: Vec<String>,
 }
 
 impl Archived {
@@ -226,7 +301,21 @@ impl Archived {
 
     /// Renders the archived bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
-        to_json(&self.path, &self.name, &self.manifest)
+        #[derive(Serialize)]
+        struct View<'a> {
+            #[serde(flatten)]
+            bay: BayView,
+            discarded: &'a Option<String>,
+            warnings: &'a [String],
+        }
+
+        let view = View {
+            bay: bay_view(&self.path, &self.name, &self.manifest),
+            discarded: &self.discarded,
+            warnings: &self.warnings,
+        };
+
+        Ok(serde_json::to_string_pretty(&view)?)
     }
 }
 
@@ -391,21 +480,23 @@ pub fn find_containing(root: &Path, from: &Path) -> Result<PathBuf, Error> {
     require_bay(root.join(name))
 }
 
-/// Reports a bay's identity from its manifest.
+/// Reports a bay's identity and what its projects hold.
 ///
 /// The bay's directory is confirmed to hold a manifest first, so a command
 /// pointed at the wrong path reports a missing bay rather than an unreadable
-/// manifest. Nothing inside the bay's projects is inspected yet; the safety
-/// check's findings will be added here.
+/// manifest. What the projects hold is then read from the disk, which is what
+/// `bay close` refuses on.
 pub fn status(bay: &Path) -> Result<Status, Error> {
     let path = require_bay(bay.to_path_buf())?;
     let name = bay_name(&path);
     let manifest = manifest::read(&path)?;
+    let projects = check::bay(&path)?;
 
     Ok(Status {
         path,
         name,
         manifest,
+        projects,
     })
 }
 
@@ -428,14 +519,28 @@ fn close_at(
 ) -> Result<Archived, Error> {
     let status = status(bay)?;
 
-    if !force && !status.is_safe_to_close() {
-        return Err(Error::BayNotSafeToClose { path: status.path });
+    // A forced close archives what a plain close would have refused, and says
+    // what that was once the bay is safely in the archive.
+    let discarded = if status.is_safe_to_close() {
+        None
+    } else {
+        Some(status.findings())
+    };
+
+    if !force && let Some(findings) = &discarded {
+        return Err(Error::BayNotSafeToClose {
+            path: status.path.clone(),
+            findings: findings.clone(),
+        });
     }
+
+    let warnings = status.warnings();
 
     let Status {
         path: live,
         name,
         mut manifest,
+        ..
     } = status;
 
     // The manifest and the directory name record the same moment, so
@@ -480,6 +585,8 @@ fn close_at(
         path,
         name,
         manifest,
+        discarded,
+        warnings,
     })
 }
 
@@ -1237,6 +1344,7 @@ mod tests {
             path: PathBuf::from("/home/woba/workbays/fix-retry"),
             name: OsString::from("fix-retry"),
             manifest: manifest(),
+            projects: Vec::new(),
         };
 
         assert_eq!(
@@ -1253,6 +1361,7 @@ mod tests {
             path: PathBuf::from("/mnt/workbays/fix-retry"),
             name: OsString::from("fix-retry"),
             manifest,
+            projects: Vec::new(),
         };
 
         assert_eq!(
@@ -1267,6 +1376,7 @@ mod tests {
             path: PathBuf::from("/home/woba/workbays/fix-retry"),
             name: OsString::from("fix-retry"),
             manifest: manifest(),
+            projects: Vec::new(),
         };
 
         let value: serde_json::Value =
@@ -1279,6 +1389,8 @@ mod tests {
                 "version": manifest::VERSION,
                 "slug": "fix-retry",
                 "created_at": "2026-11-16T05:12:34Z",
+                "status": "clean",
+                "projects": [],
             })
         );
     }
@@ -1291,6 +1403,7 @@ mod tests {
             path: PathBuf::from("/mnt/workbays/fix-retry"),
             name: OsString::from("fix-retry"),
             manifest,
+            projects: Vec::new(),
         };
 
         let value: serde_json::Value =
@@ -1300,11 +1413,11 @@ mod tests {
             value["archived_at"],
             serde_json::json!("2026-11-20T01:02:03Z")
         );
-        assert_eq!(value.as_object().expect("an object").len(), 5);
+        assert_eq!(value.as_object().expect("an object").len(), 7);
     }
 
     #[test]
-    fn a_bay_reports_safe_to_close_while_nothing_is_checked() {
+    fn a_bay_with_no_projects_is_safe_to_close() {
         let directory = TempDir::new().expect("temp dir");
         let bay = directory.path().join("fix-retry");
         write_bay(&bay);
@@ -1834,6 +1947,8 @@ mod tests {
             path: PathBuf::from("/home/woba/workbays/.archive/20261120T010203Z-fix-retry"),
             name: OsString::from("fix-retry"),
             manifest: archived_manifest(),
+            discarded: None,
+            warnings: Vec::new(),
         };
 
         assert_eq!(
@@ -1848,6 +1963,8 @@ mod tests {
             path: PathBuf::from("/home/woba/workbays/.archive/20261120T010203Z-fix-retry"),
             name: OsString::from("fix-retry"),
             manifest: archived_manifest(),
+            discarded: None,
+            warnings: Vec::new(),
         };
 
         let value: serde_json::Value =
@@ -1861,6 +1978,8 @@ mod tests {
                 "slug": "fix-retry",
                 "created_at": "2026-11-16T05:12:34Z",
                 "archived_at": "2026-11-20T01:02:03Z",
+                "discarded": null,
+                "warnings": [],
             })
         );
     }

@@ -48,10 +48,10 @@ directory has. See
 [Name bays by their directory](../decisions/2026-11-18-name-bays-by-their-directory.md).
 
 Only facts that cannot be derived from the disk are stored. The bay's name,
-the projects a bay holds, the files that are not in any project, uncommitted
-changes, stashes, and branches with commits on no remote are all read from the
-bay when they are needed. A stored copy would be a second answer to a question
-the disk already answers, and the copy is the one that goes stale.
+the projects a bay holds, uncommitted changes, branches with commits on no
+remote, and whether a project's `HEAD` is detached are all read from the bay
+when they are needed. A stored copy would be a second answer to a question the
+disk already answers, and the copy is the one that goes stale.
 
 The manifest is written atomically: a temporary file in the bay, synced, then
 renamed over `workbay.json`, then the directory itself is synced. An
@@ -273,8 +273,13 @@ The project is then copied rather than cloned:
    would reference them.
 9. Clean anything untracked left inside the entries that were copied, including
    inside submodules, which `git clean` in the parent does not reach.
-10. Add a `local` remote pointing at the checkout the project came from.
-    `origin` keeps whatever the source had, which may be nothing.
+10. Add a `local` remote pointing at the checkout the project came from, so a
+    branch dropped from the copy can be fetched back on purpose. `origin` keeps
+    whatever the source had, which may be nothing. When `local` is the copy's
+    only remote, its branches are fetched once and the branch its `HEAD` names
+    is recorded, so the copy knows what the source held and what to compare a
+    branch against. See
+    [when a branch counts as stored](#when-a-branch-counts-as-stored).
 11. Confirm the tree is clean before reporting success, with the flags that make
     the check independent of the copied configuration.
 
@@ -295,8 +300,14 @@ knows, and a stale record falls through to the fallbacks.
 
 Dropping the inherited branches matters because they belong to whatever was
 being done in that checkout. Kept, they would present another task's work as the
-bay's own. They remain reachable through `local`, so `git fetch local` restores
-any of them.
+bay's own. They are only dropped from the copy: the source checkout still holds
+them, which is where to recover one from. `local` points there so that bringing
+one into the bay is deliberate, with `git fetch local` and then checking out
+`local/<branch>`. In a project that has a remote of its own, `local` is left
+out of the answer about what is stored, so a branch taken from it is reported as
+one with commits on no remote. In a project whose only remote is `local`, the
+check counts against that checkout, so what it holds is stored and anything else
+is reported.
 
 Because the copy is taken from the checkout's files rather than through git, it
 has no consistency guarantee beyond the refusal above. A destination filesystem
@@ -336,13 +347,20 @@ $ bay add daily-note-calendar fix-retry
 ✓ Added project daily-note-calendar to ~/workbays/fix-retry/daily-note-calendar from ~/src/daily-note-calendar
 ```
 
-A source with no `origin` remote is still added, with a warning on stderr:
+A source with no remote to push to is still added, with a warning on stderr:
 
 ```console
 $ bay add cadence-journal fix-retry
 ✓ Added project cadence-journal to ~/workbays/fix-retry/cadence-journal from ~/src/cadence-journal
-warning: ~/src/cadence-journal has no origin remote, so the project has no remote to push to
+warning: ~/src/cadence-journal has no remote, so the project's only remote is the checkout it came from
 ```
+
+Such a project's only remote is `local`, pointing at the checkout it came from,
+so `bay add` fetches that remote once and records the branch the checkout's
+`HEAD` names. The copy therefore starts with references to what the source held
+rather than with none, which is what lets `bay status` tell stored work from work
+that exists only in the bay. Nothing else fetches, and a source that has a
+remote of its own is not fetched at all.
 
 `--json` prints the same project for tools:
 
@@ -363,37 +381,148 @@ consumers must ignore keys they do not recognise.
 
 ## `bay status [slug]`
 
-`bay status` reports the bay a command targets and the manifest read from it.
-It writes nothing.
+`bay status` reports the bay a command targets, the manifest read from it, and
+what each of its projects holds that exists nowhere else. It changes no
+reference, no tracked file, and no manifest.
 
 ```console
 $ bay status fix-retry
 ✓ Bay fix-retry at ~/workbays/fix-retry, created 2026-11-16T05:12:34Z
-warning: bay status does not yet check the bay's projects, so uncommitted, stashed, and unpushed work is not reported
+  repo: clean
+  other: dirty
+    ?? notes.md
+    M src/lib.rs
+    branch fix-retry: 2 commits on no remote
 ```
 
-`--json` prints the same bay for tools:
+Changes are listed in path order, which is bay's own ordering rather than the
+order git reports them in, and a project names at most ten of them and says how
+many more there are. `--json` lists all of them.
+
+A project is an immediate child of the bay that holds a git directory of its
+own. The list therefore comes from the disk rather than from the manifest, and
+a directory without a git directory, or a file in the bay root, is not reported
+yet. A child whose git directory is not a real directory inside it, which is a
+linked worktree or a submodule, is reported as uninspectable.
+
+Each project is `clean` or `dirty`. A project is dirty when it holds any of:
+
+| Finding | Meaning |
+|---|---|
+| No remote to push to | The project has no remote at all, so nothing in it can be stored anywhere else. Reported once for the project rather than per branch. |
+| An uncommitted change | A tracked file differs from `HEAD` or from the index, or an untracked file is not ignored. Ignored files are left out. |
+| A branch with commits on no remote | A local branch whose commits no remote reference holds, and whose content the remote's default branch does not already hold |
+| A detached `HEAD` | `HEAD` is on no branch and at a commit no remote holds |
+| An uninspectable project | Git could not be asked. Reported rather than assumed clean. |
+
+The status of the bay is the status of its projects: dirty when any project is.
+A stash is not reported yet.
+
+A project whose only remote is `local`, which `bay add` points at the checkout
+the project was copied from, is checked like any other: that checkout is a place
+its work exists, so the checks can pass. When it is clean, `bay status` and
+`bay close` warn on stderr that its work is stored only on this machine, because
+nothing has been pushed anywhere. A project that also holds work of its own is
+reported by that work rather than by a warning.
+
+### When a branch counts as stored
+
+A branch is stored when a remote holds its commits, which is the answer
+`git rev-list <branch> --not --remotes` gives. The `local` remote is left out
+when the project has a remote of its own, because `bay add` points it at the
+checkout the project was copied from, so its references name another checkout on
+this machine rather than anything a server holds. A project whose only remote is
+`local` has nowhere else for its work to be, so there `local` is what is
+checked, against the references `bay add` recorded from that checkout.
+
+Branch names are resolved as full references throughout, because git prefers a
+tag of the same name over a branch, which would judge the tag's commits and
+report a branch as stored when it is not.
+
+Everything is squash-merged and the source branch is deleted on merge, so a
+finished task's branch has commits on no remote. Commits alone would therefore
+report every completed bay as unsafe. A branch is also stored when merging it
+into the remote's default branch would change nothing, which is the state a
+squash merge leaves behind: `git merge-tree --write-tree` merges the two
+without touching the index, the working tree, or any reference, and a result
+equal to the target's own tree means the branch adds nothing to it. The same
+answer covers a branch that was merged without squashing, and one whose change
+landed independently.
+
+Anything git cannot answer counts as not stored, including a conflict and a git
+too old for `--write-tree`. An undetected merge costs a `--force`; an assumed
+one costs the work. A detached `HEAD` is judged the same way: it is reported
+when its commit is on no remote.
+
+`bay` needs git 2.38 or newer for this. On an older git the check cannot answer
+at all, so everything is reported rather than assumed safe.
+
+Nothing fetches, except the one `git fetch local` that `bay add` runs for a
+project with no remote of its own. A branch counts as stored against what the
+bay last fetched, so a merge that landed upstream since then leaves the branch
+reported until something fetches. Reading no network is deliberate: `bay status`
+is called repeatedly by agents, and a fetch writes references.
+
+### Output
+
+`--json` prints the same report for tools:
 
 ```json
 {
   "path": "/home/woba/workbays/fix-retry",
   "version": 1,
   "slug": "fix-retry",
-  "created_at": "2026-11-16T05:12:34Z"
+  "created_at": "2026-11-16T05:12:34Z",
+  "status": "dirty",
+  "projects": [
+    {
+      "name": "repo",
+      "path": "/home/woba/workbays/fix-retry/repo",
+      "url": "git@github.com:owner/repo.git",
+      "remotes": ["local", "origin"],
+      "status": "dirty",
+      "changes": [
+        {"code": "??", "path": "notes.md"}
+      ],
+      "branches": [
+        {"name": "fix-retry", "commits_on_no_remote": 2}
+      ],
+      "detached": null,
+      "unreadable": null
+    }
+  ]
 }
 ```
 
-`path` has the meaning it has in `bay create`'s output. `archived_at` is added
-when the manifest records it, and the human line gains an archive date while
-the warning on stderr stays as it is:
+`path` has the meaning it has in `bay create`'s output, and `archived_at` is
+added when the manifest records it. The human line then gains an archive date:
 
 ```console
 $ bay status fix-retry
 ✓ Bay fix-retry at ~/workbays/fix-retry, created 2026-11-16T05:12:34Z, archived 2026-11-20T01:02:03Z
 ```
 
-The warning goes to stderr in both forms, so the JSON on stdout stays
-parseable, and it disappears when the safety check reports the bay's contents.
+`url` is the URL the project's `origin` remote points at, and is null when it
+has none or git cannot report it, so a project that failed after its remote was
+read reports both a `url` and an `unreadable` reason. `remotes` is every remote
+the project has, in name order, which is where its work can be stored; it is
+empty when git could not be asked at all, and `unreadable` says so. `changes`
+and `branches` are empty, and `detached` and `unreadable` are null, when nothing
+of that kind was found. A project is `clean` when it has at least one remote and
+the other findings are empty. `code` is the code git's porcelain status gives
+the change, such as `M`, `A`, or `??`. `detached` is an object carrying the
+commit `HEAD` is at. `unreadable` is the reason the project could not be
+inspected. Fields may be added, so consumers must ignore keys they do not
+recognise.
+
+`bay status` has no `warnings` of its own: the only warning it prints is for a
+clean project whose `remotes` name nothing but `local`, which a tool can read
+from the project itself. `bay close` reports it because an archived bay has no project
+list to read.
+
+`bay status` changes no reference, no tracked file, and no manifest. It does
+let git refresh a project's index stat cache, which is a cache, and testing a
+branch for containment writes unreferenced objects that git collects later.
 
 A manifest whose shape this binary can read is read whatever `version` it
 records, so a field added by a later version does not make an older bay
@@ -403,9 +532,6 @@ read is reported against its version when that version is ahead of this binary,
 because that needs a newer `bay` rather than a repaired manifest. Tolerance of
 an unrecognised version is part of the
 [manifest decision](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
-
-What the bay's projects contain is not inspected yet, so `bay status` says
-nothing about whether the bay is safe to archive.
 
 ## `bay close [slug]`
 
@@ -422,7 +548,23 @@ nothing about whether the bay is safe to archive.
 ```console
 $ bay close fix-retry
 ✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
-warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work
+```
+
+When the check finds work that exists nowhere else, close refuses, names what it
+found, and changes nothing:
+
+```console
+$ bay close fix-retry
+bay: refusing to close bay /home/woba/workbays/fix-retry: repo has 2 uncommitted changes, 1 branch with commits on no remote; use --force to archive it anyway
+```
+
+`--force` archives it anyway and says what it discarded, after the bay is safely
+in the archive:
+
+```console
+$ bay close fix-retry --force
+✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
+warning: forced close archived work that is not stored anywhere else: repo has 2 uncommitted changes, 1 branch with commits on no remote
 ```
 
 `--json` prints the archived bay for tools:
@@ -433,15 +575,20 @@ warning: bay close does not yet check the bay's projects; the bay was archived w
   "version": 1,
   "slug": "fix-retry",
   "created_at": "2026-11-17T22:14:07Z",
-  "archived_at": "2026-11-17T22:14:12Z"
+  "archived_at": "2026-11-17T22:14:12Z",
+  "discarded": null,
+  "warnings": []
 }
 ```
 
 `path` is the bay's directory in the archive, not the directory it was in.
-`archived_at` is the same moment the directory name records. The warning goes
-to stderr in both forms. A manifest whose version is not the one this binary
-writes is reported on stderr, as `bay status` reports it, because close
-rewrites the manifest.
+`archived_at` is the same moment the directory name records. `discarded` is
+what a forced close archived without it being stored anywhere else, and is null
+when there was nothing, so a tool that force-closes can record what it did.
+`warnings` is what close said on stderr, as a clause per project, which today is
+only a clean project whose work is stored in a local checkout and nowhere else. A
+manifest whose version is not the one this binary writes is reported on stderr,
+as `bay status` reports it, because close rewrites the manifest.
 
 The final component of `path` is the archive date and the bay's name, which is
 its live directory name. `slug` reports that same name, so it is the suffix of
@@ -488,10 +635,12 @@ stays live.
 ### Refusing, and `--force`
 
 The decision comes from the status check, not from `bay close` re-testing the
-bay, so the two cannot disagree. Today the check reports every bay as safe to
-close, because it does not read the bay's contents at all, and `bay close` says
-so on stderr. When the scan lands, a refusal will report what it found, and
-`--force` will archive anyway after reporting what it discarded.
+bay, so the two cannot disagree. A refusal names what it found and changes
+nothing, and `--force` archives anyway, reporting what it discarded once the bay
+is in the archive. The refusal is bounded by what the check implements: a
+branch merged upstream since the bay last fetched is still reported, which is
+the case `--force` exists for. See `bay status` above and
+[Treat a branch as stored](../decisions/2026-11-30-treat-a-branch-as-stored.md).
 
 ### A working directory inside the bay
 
@@ -565,12 +714,16 @@ These are deliberately absent until something needs them:
   to other tooling; `bay add` reads a library whether it is a working area kept
   by hand or a pristine one, and running a project's setup is not implemented.
   Nothing about the project list is stored in the manifest.
-- **Status scanning.** `bay status` will scan the bay for uncommitted files,
-  stashes, branches with commits on no remote, and detached commits, and will
-  report directories in the root that are not bays. `AGENTS.md` and
-  `workbay.json` are bay furniture rather than stray work, so the scan must not
-  report them. Until the scan lands it checks only that the bay it targets
-  exists and reads its manifest, and `bay close` archives whatever it is given.
+- **Status scanning beyond projects.** `bay status` inspects the projects in a
+  bay and nothing else, so it says nothing about files in the bay root or in a
+  directory that holds no git checkout. Those are scratch space by assumption
+  for now. A stash is not reported either, so a bay holding one can be closed
+  without it being mentioned.
+- **A project with no remote at all.** `bay add` always gives a copied project
+  a `local` remote, and warns when the source had no remote of its own, so this
+  is a checkout made in a bay by hand rather than one bay added. Nothing in it can be
+  stored anywhere else, so it is reported and `bay close` refuses until
+  `--force`.
 - **Archive retention.** What purges an archive, and after how long, is not
   decided. The directory names are written to make it a lexical comparison.
 - **Archived bays as targets.** Recognising an archived bay as the bay a

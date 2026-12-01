@@ -90,6 +90,9 @@ pub struct Added {
     /// The checkout in a project library the project was copied from,
     /// absent when it was cloned from a URL.
     pub source: Option<PathBuf>,
+    /// Whether the project has a remote other than the `local` one, which is
+    /// where its work can be stored.
+    pub has_remote: bool,
 }
 
 impl Added {
@@ -177,6 +180,7 @@ pub fn add(bay: &Path, repo: &Repo) -> Result<Added, Error> {
         name: repo.name.clone(),
         remote_url: Some(repo.url.clone()),
         source: None,
+        has_remote: true,
     })
 }
 
@@ -191,11 +195,12 @@ pub fn add_from_library(bay: &Path, project: &library::Project) -> Result<Added,
     let path = create_project_directory(bay, &project.name)?;
 
     match library::copy(project, &path) {
-        Ok(remote_url) => Ok(Added {
+        Ok(copied) => Ok(Added {
             path,
             name: project.name.clone(),
-            remote_url,
+            remote_url: copied.origin,
             source: Some(project.path.clone()),
+            has_remote: copied.has_remote,
         }),
         Err(reason) => {
             // Everything in the directory came from this attempt, so leaving
@@ -397,6 +402,7 @@ mod tests {
             name: "repo".to_owned(),
             remote_url: None,
             source: Some(PathBuf::from("/home/woba/src/repo")),
+            has_remote: false,
         };
 
         assert_eq!(
@@ -412,6 +418,7 @@ mod tests {
             name: "repo".to_owned(),
             remote_url: Some("https://github.com/owner/repo.git".to_owned()),
             source: None,
+            has_remote: true,
         };
 
         assert_eq!(
@@ -428,6 +435,7 @@ mod tests {
             name: "repo".to_owned(),
             remote_url: Some("https://github.com/owner/repo.git".to_owned()),
             source: None,
+            has_remote: true,
         };
 
         let value: serde_json::Value =
@@ -452,6 +460,7 @@ mod tests {
             name: "repo".to_owned(),
             remote_url: None,
             source: Some(directory.path().join("library").join("repo")),
+            has_remote: false,
         };
 
         let value: serde_json::Value =

@@ -75,9 +75,11 @@ The major responsibilities are:
 - **Agent guidance** -- the `AGENTS.md` seeded into a bay and the skills bundled
   into the binary, printed or installed into a user's skill store. See
   [Agent guidance](docs/design/agent-guidance.md).
-- **Safety check** -- inspects every repository in a bay for uncommitted files,
-  stashes, unpushed branches, and detached commits, and decides whether the bay
-  can be closed.
+- **Safety check** -- inspects each project in a bay for uncommitted and
+  untracked files, branches with commits on no remote, and a detached `HEAD`,
+  and reports a project with no remote to push to or one git cannot inspect. It
+  decides whether the bay can be closed. See
+  [Bays](docs/design/bays.md#when-a-branch-counts-as-stored).
 - **`Cli`** -- the `bay` command and its human and `--json` output.
 
 ## Architectural Invariants
@@ -91,7 +93,7 @@ The major responsibilities are:
   git's other transports, because `ext::` runs a command and a local path would
   clone whatever the caller can reach rather than a remote. A project on this
   machine is added by name from a project library, which copies the checkout
-  and inherits its `origin`, warning when it has none.
+  and inherits its remotes, warning when it has none of its own.
 - **Close archives, it doesn't delete.** A bug in the safety check should cost a
   restore, not lost work.
 - **Safety checks read the disk, not the manifest.** The manifest lives in the
@@ -113,8 +115,9 @@ The major responsibilities are:
   prints or installs the bundled skill. See
   [Implement bay in Rust](docs/decisions/2026-11-02-implement-bay-in-rust.md).
 - **Squash merges.** Branches merged by squash, with the source branch deleted,
-  look unpushed to git. The safety check treats a branch as safe when its tip
-  matches the last commit of a merged pull request, not merely when the branch
-  name matches.
+  look unpushed to git. The safety check also treats a branch as stored when
+  merging it into the remote's default branch would change nothing, which is
+  what a squash merge leaves behind. It reads only what the bay has fetched, so
+  it needs no network and no merge-request lookup.
 - **Concurrency.** Bays isolate files, not running processes. Ports, test
   databases, and containers are out of scope.

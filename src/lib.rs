@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod bay;
+pub mod check;
 pub mod config;
 pub mod error;
 pub mod library;
@@ -46,7 +47,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Report which bay a command targets and what its manifest records
+    /// Report a bay and what its projects hold that exists nowhere else
     Status {
         /// Bay to report, defaulting to the bay holding the working directory
         slug: Option<String>,
@@ -211,9 +212,11 @@ impl Cli {
                     println!("{}", added.describe(env::var_os("HOME")));
                 }
 
-                if let (Some(source), None) = (&added.source, &added.remote_url) {
+                if let Some(source) = &added.source
+                    && !added.has_remote
+                {
                     eprintln!(
-                        "warning: {} has no origin remote, so the project has no remote to push to",
+                        "warning: {} has no remote, so the project's only remote is the checkout it came from",
                         bay::abbreviate_home(source, env::var_os("HOME"))
                     );
                 }
@@ -228,10 +231,10 @@ impl Cli {
                     println!("{}", status.describe(env::var_os("HOME")));
                 }
 
+                for warning in status.warnings() {
+                    eprintln!("warning: {warning}");
+                }
                 warn_manifest_version(&path, &status.manifest);
-                eprintln!(
-                    "warning: bay status does not yet check the bay's projects, so uncommitted, stashed, and unpushed work is not reported"
-                );
             }
             Command::Close { slug, force, json } => {
                 let (_, root, path) = target(slug.as_deref())?;
@@ -251,15 +254,22 @@ impl Cli {
                     println!("{}", archived.describe(env::var_os("HOME")));
                 }
 
+                if let Some(discarded) = &archived.discarded {
+                    eprintln!(
+                        "warning: forced close archived work that is not stored anywhere else: {discarded}"
+                    );
+                }
+
+                for warning in &archived.warnings {
+                    eprintln!("warning: {warning}");
+                }
+
                 if left_behind {
                     eprintln!(
                         "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it"
                     );
                 }
                 warn_manifest_version(&archived.path, &archived.manifest);
-                eprintln!(
-                    "warning: bay close does not yet check the bay's projects; the bay was archived without checking for uncommitted, stashed, or unpushed work"
-                );
             }
             Command::Restore { name, json } => {
                 // The name is validated before the configuration is read, so a

@@ -36,6 +36,12 @@ const BUSY_MARKERS: &[&str] = &[
 /// Branch names looked for when the repository records no default of its own.
 const FALLBACK_BRANCHES: &[&str] = &["main", "master"];
 
+/// The remote the copy is given, pointing at the checkout it came from.
+///
+/// It names another checkout on this machine rather than a server, so it is
+/// left out of a project's answer when that project has a remote of its own.
+pub(crate) const LOCAL_REMOTE: &str = "local";
+
 /// Git configuration that finds no hooks, used while the copy is being made.
 const HOOKS_DISABLED: &str = "core.hooksPath=/dev/null";
 
@@ -92,7 +98,7 @@ pub struct Project {
 pub fn find(libraries: &[PathBuf], name: &Name, config_path: &Path) -> Result<Project, Error> {
     for library in libraries {
         let candidate = library.join(name.as_str());
-        if is_repository(&candidate) {
+        if git::is_checkout(&candidate) {
             return Ok(Project {
                 path: candidate,
                 name: name.as_str().to_owned(),
@@ -169,11 +175,10 @@ pub(crate) fn check_source(project: &Project) -> Result<(), Error> {
 
 /// Copies a project into `destination`, which must exist and be empty.
 ///
-/// Returns the URL the copy's `origin` remote points at, when it has one. The
-/// copy is left on the repository's default branch with the source's other
+/// The copy is left on the repository's default branch with the source's other
 /// local branches, stashes and reflogs dropped, so it starts as clean as a
 /// clone and holds only the branch the project works on.
-pub(crate) fn copy(project: &Project, destination: &Path) -> Result<Option<String>, String> {
+pub(crate) fn copy(project: &Project, destination: &Path) -> Result<Copied, String> {
     copy_entries(&project.path, destination)?;
     ensure_destination(destination)?;
     drop_worktree_registrations(destination)?;
@@ -185,9 +190,19 @@ pub(crate) fn copy(project: &Project, destination: &Path) -> Result<Option<Strin
 
     let origin = origin_url(destination);
     add_local_remote(destination, &project.path)?;
+    let has_remote = record_local_branches(destination)?;
     ensure_clean(destination)?;
 
-    Ok(origin)
+    Ok(Copied { origin, has_remote })
+}
+
+/// What the copy has where its work can be stored.
+#[derive(Debug)]
+pub(crate) struct Copied {
+    /// The URL the copy's `origin` remote points at, when it has one.
+    pub origin: Option<String>,
+    /// Whether the copy has a remote other than the `local` one.
+    pub has_remote: bool,
 }
 
 /// Whether a value can be a project's directory name.
@@ -199,35 +214,6 @@ pub(crate) fn is_usable_directory_name(name: &str) -> bool {
         && !name
             .chars()
             .any(|character| matches!(character, '/' | '\\'))
-}
-
-/// Whether a path is the top of a repository whose git directory is a real
-/// directory inside it.
-///
-/// Asking git rather than looking for `.git` excludes a worktree, whose git
-/// directory belongs to another checkout, a submodule, whose git directory
-/// belongs to the enclosing repository, a bare repository, and a directory
-/// that merely sits inside a checkout. Requiring `.git` to be a real directory
-/// also excludes a checkout whose `.git` is a symbolic link, which a copy
-/// would leave pointing at the source.
-fn is_repository(candidate: &Path) -> bool {
-    if !is_real_directory(candidate) {
-        return false;
-    }
-    let Some(path) = canonical(candidate) else {
-        return false;
-    };
-    let (Ok(top), Ok(git_dir)) = (
-        git::line(&path, &["rev-parse", "--show-toplevel"]),
-        git::line(&path, &["rev-parse", "--absolute-git-dir"]),
-    ) else {
-        return false;
-    };
-
-    let expected_git_dir = path.join(".git");
-    canonical(Path::new(top.as_str())).as_deref() == Some(path.as_path())
-        && canonical(Path::new(git_dir.as_str())).as_deref() == Some(expected_git_dir.as_path())
-        && is_real_directory(&expected_git_dir)
 }
 
 /// Copies every top-level entry that holds a tracked file, and `.git`.
@@ -268,7 +254,7 @@ fn ensure_destination(destination: &Path) -> Result<(), String> {
     let path = fs::canonicalize(destination)
         .map_err(|source| format!("reading {}: {source}", destination.display()))?;
 
-    if canonical(Path::new(top.as_str())).as_deref() == Some(path.as_path()) {
+    if git::canonical(Path::new(top.as_str())).as_deref() == Some(path.as_path()) {
         Ok(())
     } else {
         Err(format!(
@@ -300,7 +286,7 @@ fn drop_worktrees(git_dir: &Path) -> Result<(), String> {
     // A linked module directory would take the walk outside the copy, and
     // removing anything there would reach into the source.
     let modules = git_dir.join("modules");
-    if !is_real_directory(&modules) {
+    if !git::is_real_directory(&modules) {
         return Ok(());
     }
 
@@ -314,7 +300,7 @@ fn drop_worktrees(git_dir: &Path) -> Result<(), String> {
         let path = entry.path();
         // Git only creates directories here, and a link would take the walk
         // and the copy's submodules outside the destination.
-        if !is_real_directory(&path) {
+        if !git::is_real_directory(&path) {
             return Err(format!(
                 "{} is not a directory, so the copy is not self-contained",
                 path.display()
@@ -549,7 +535,7 @@ fn origin_url(destination: &Path) -> Option<String> {
 /// Records the checkout the project was copied from.
 fn add_local_remote(destination: &Path, source: &Path) -> Result<(), String> {
     let output = git::command(destination)
-        .args(["remote", "add", "local"])
+        .args(["remote", "add", LOCAL_REMOTE])
         .arg(source)
         .output()
         .map_err(|source| format!("running git: {source}"))?;
@@ -559,6 +545,38 @@ fn add_local_remote(destination: &Path, source: &Path) -> Result<(), String> {
     } else {
         Err(git::failure_reason(&output))
     }
+}
+
+/// Records the branches the source checkout held, so a project with no remote
+/// of its own can still tell what is stored.
+///
+/// Such a project's only remote is `local`, and `bay` checks it like any other
+/// remote, so the copy needs its references, and the source's default branch,
+/// from the start. Nothing is fetched for a project that has a remote of its
+/// own, because `bay` leaves `local` out of that project's answer and the
+/// references would go unread.
+///
+/// Returns whether the copy has a remote other than `local`.
+fn record_local_branches(destination: &Path) -> Result<bool, String> {
+    let remotes = git::line(destination, &["remote"])?;
+    if remotes
+        .lines()
+        .any(|name| !name.is_empty() && name != LOCAL_REMOTE)
+    {
+        return Ok(true);
+    }
+
+    // Both writes go through the same suppression as the rest of the copy, so
+    // a hook the source carries cannot decide whether the project is added.
+    run_hookless(destination, &["fetch", "--quiet", LOCAL_REMOTE])?;
+
+    // Git does not record a remote's default branch on every fetch, and an
+    // older git never does, so it is asked for. A source whose `HEAD` is
+    // detached has no default branch to record, which leaves the containment
+    // test without a target rather than failing the copy.
+    let _ = run_hookless(destination, &["remote", "set-head", LOCAL_REMOTE, "--auto"]);
+
+    Ok(false)
 }
 
 /// Confirms the copy holds no changes, so a bay never starts with work in it
@@ -611,7 +629,7 @@ fn first_change(destination: &Path, status: &[u8]) -> Option<String> {
     // A checkout git will not remove has a `.git` of its own, as a directory,
     // or as a file when it is a linked worktree.
     let git_dir = destination.join(path).join(".git");
-    let nested = is_real_directory(&git_dir)
+    let nested = git::is_real_directory(&git_dir)
         || fs::symlink_metadata(&git_dir).is_ok_and(|metadata| metadata.is_file());
 
     if nested && code == "??" {
@@ -631,14 +649,6 @@ fn first_change(destination: &Path, status: &[u8]) -> Option<String> {
     }
 
     Some(format!("{code} {}", path.display()))
-}
-
-fn is_real_directory(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
-}
-
-fn canonical(path: &Path) -> Option<PathBuf> {
-    fs::canonicalize(path).ok()
 }
 
 #[cfg(test)]

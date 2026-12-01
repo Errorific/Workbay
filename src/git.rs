@@ -1,6 +1,7 @@
 //! Running git and turning its output into something worth reporting.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// A git command running in `directory`.
@@ -77,6 +78,48 @@ pub(crate) fn failure_reason(output: &Output) -> String {
     } else {
         lines.join("; ")
     }
+}
+
+/// Whether `path` is the top of its own checkout.
+///
+/// Git finds a repository by walking up from the working directory, so a
+/// directory inside somebody else's checkout answers for that checkout, and a
+/// command run in it would read and write that repository. A project has to be
+/// its own: `git rev-parse --show-toplevel` has to resolve to the directory
+/// itself, and `--absolute-git-dir` to a real `.git` directory inside it. That
+/// excludes a linked worktree and a submodule, whose git directories belong to
+/// another checkout, a bare repository, and a directory that merely sits
+/// inside a checkout. Requiring `.git` to be a real directory also excludes a
+/// checkout whose `.git` is a symbolic link.
+pub(crate) fn is_checkout(candidate: &Path) -> bool {
+    if !is_real_directory(candidate) {
+        return false;
+    }
+    let Some(path) = canonical(candidate) else {
+        return false;
+    };
+    let (Ok(top), Ok(git_dir)) = (
+        line(&path, &["rev-parse", "--show-toplevel"]),
+        line(&path, &["rev-parse", "--absolute-git-dir"]),
+    ) else {
+        return false;
+    };
+
+    let expected_git_dir = path.join(".git");
+    canonical(Path::new(top.as_str())).as_deref() == Some(path.as_path())
+        && canonical(Path::new(git_dir.as_str())).as_deref() == Some(expected_git_dir.as_path())
+        && is_real_directory(&expected_git_dir)
+}
+
+/// Whether `path` is a directory itself rather than a link to one.
+pub(crate) fn is_real_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+/// A path with its links resolved, which is how git reports the paths it
+/// returns.
+pub(crate) fn canonical(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path).ok()
 }
 
 /// Whether a git line is progress or a status message rather than an
