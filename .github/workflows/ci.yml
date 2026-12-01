@@ -10,10 +10,16 @@ env:
 
 jobs:
   check:
-    name: Check
-    # Linux only: macOS runners cost about 10x as much on a private repository,
-    # and macOS is covered by local runs. See CONTRIBUTING.md.
-    runs-on: ubuntu-latest
+    name: Check (${{ matrix.os }})
+    # Both platforms: the repository is public, so neither runner costs
+    # anything, and a Linux-only run never compiles code behind
+    # #[cfg(target_os = "macos")]. See CONTRIBUTING.md.
+    strategy:
+      # Report every platform even when one of them fails.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Installs the toolchain and components pinned in rust-toolchain.toml
