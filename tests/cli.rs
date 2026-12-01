@@ -2946,12 +2946,30 @@ fn status_reports_a_submodule_that_moved_or_changed() {
     git_in(&project, &["commit", "--quiet", "-am", "add the submodule"]);
     git_in(&project, &["push", "--quiet", "origin", "main"]);
 
+    // A submodule in sync with the commit the project records is not a
+    // finding, so a check that reported every submodule would be caught here.
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: clean\n"
+        ),
+        "a submodule in sync with the project was reported as a change"
+    );
+
     // A project can configure git to leave submodule changes out. The check
     // passes the flag that overrides it, so the drift is still reported.
     git_in(&project, &["config", "diff.ignoreSubmodules", "all"]);
 
     let submodule = project.join("sub");
+    let recorded = git_stdout(&project, &["rev-parse", "HEAD:sub"]);
+
     git_in(&submodule, &["checkout", "--quiet", "HEAD^"]);
+    assert_ne!(
+        git_stdout(&submodule, &["rev-parse", "HEAD"]),
+        recorded,
+        "the submodule did not move off the commit the project records"
+    );
     let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
     assert_eq!(
         stdout,
@@ -2961,9 +2979,15 @@ fn status_reports_a_submodule_that_moved_or_changed() {
         "a submodule on another commit was not reported"
     );
 
-    // Back on the commit the project records, with a change inside it, which
-    // is drift the same flag has to reveal.
+    // Back on the commit the project records, with a change inside it, which is
+    // drift the same flag has to reveal, so the submodule has to be on the
+    // recorded commit for this to be a change inside it.
     git_in(&submodule, &["checkout", "--quiet", "main"]);
+    assert_eq!(
+        git_stdout(&submodule, &["rev-parse", "HEAD"]),
+        recorded,
+        "the submodule did not return to the commit the project records"
+    );
     fs::write(submodule.join("README.md"), "changed\n").expect("modifies a tracked file");
     let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
     assert_eq!(
