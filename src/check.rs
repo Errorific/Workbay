@@ -448,32 +448,44 @@ fn stashes(project: &Path) -> Result<Vec<Stash>, String> {
         ],
     )?;
 
-    Ok(parse_stashes(&listing))
+    parse_stashes(&listing)
 }
 
 /// Reads the output of `git stash list` as stash entries.
 ///
 /// An entry is one line holding the reference, the commit and the message
-/// separated by NULs. A line without that shape is not an entry and is left
-/// out: git writes signature verification to the same output when it is asked
-/// to, and such a line must not cost the entries around it. Git stores a stash
-/// message as a single reflog line, so an entry never straddles two lines.
-fn parse_stashes(listing: &str) -> Vec<Stash> {
-    listing
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\0');
-            let reference = fields.next()?;
-            let commit = fields.next()?;
-            let message = fields.next()?;
+/// separated by NULs. A line carrying no separator at all is not an entry and
+/// is left out: git writes signature verification to the same output when the
+/// project's configuration asks for it, and such a line must not cost the
+/// entries around it. A line that does carry the separator but not the three
+/// fields is output bay does not understand, and it fails the read rather than
+/// being dropped, because dropping it could report a stash as absent. Git
+/// stores a stash message as a single reflog line, so an entry never straddles
+/// two lines.
+fn parse_stashes(listing: &str) -> Result<Vec<Stash>, String> {
+    let mut stashes = Vec::new();
 
-            Some(Stash {
-                reference: reference.to_owned(),
-                commit: commit.to_owned(),
-                message: message.to_owned(),
-            })
-        })
-        .collect()
+    for line in listing.lines() {
+        if !line.contains('\0') {
+            continue;
+        }
+
+        let fields: Vec<&str> = line.split('\0').collect();
+        match fields.as_slice() {
+            [reference, commit, message] => stashes.push(Stash {
+                reference: (*reference).to_owned(),
+                commit: (*commit).to_owned(),
+                message: (*message).to_owned(),
+            }),
+            _ => {
+                return Err(format!(
+                    "git stash list reported an entry bay cannot read: {line}"
+                ));
+            }
+        }
+    }
+
+    Ok(stashes)
 }
 
 /// Local branches whose commits no remote holds.
@@ -656,7 +668,7 @@ mod tests {
         // git's own, which include a branch name and a commit subject.
         let listing = "stash@{0}\0d1ed8f2a\0WIP on main: 1a2b3c4 fix: retry\nstash@{1}\0a3c9b7e1\0On main: half done\n";
 
-        let stashes = parse_stashes(listing);
+        let stashes = parse_stashes(listing).expect("reads the entries");
 
         assert_eq!(stashes.len(), 2);
         assert_eq!(stashes[0].reference, "stash@{0}");
@@ -673,7 +685,7 @@ mod tests {
         // writes the verification line to the same output as the entries.
         let listing = "Good \"git\" signature for test@example.com with ED25519 key SHA256:abc\nstash@{0}\0d1ed8f2a\0On main: a stash\n";
 
-        let stashes = parse_stashes(listing);
+        let stashes = parse_stashes(listing).expect("reads the entries");
 
         assert_eq!(stashes.len(), 1);
         assert_eq!(stashes[0].reference, "stash@{0}");
@@ -682,7 +694,25 @@ mod tests {
     }
 
     #[test]
+    fn parse_stashes_refuses_a_line_that_carries_a_separator_but_no_entry() {
+        // A line that has the separator is claiming to be an entry, so one with
+        // too few or too many fields is output bay does not understand rather
+        // than noise to drop.
+        for listing in [
+            "stash@{0}\0d1ed8f2a\n",
+            "stash@{0}\0d1ed8f2a\0On main: a stash\0one field too many\n",
+        ] {
+            let reason = parse_stashes(listing).expect_err("refuses the entry");
+
+            assert!(
+                reason.starts_with("git stash list reported an entry bay cannot read: "),
+                "unexpected reason: {reason}"
+            );
+        }
+    }
+
+    #[test]
     fn parse_stashes_reads_nothing_from_nothing() {
-        assert!(parse_stashes("").is_empty());
+        assert!(parse_stashes("").expect("reads no entries").is_empty());
     }
 }
