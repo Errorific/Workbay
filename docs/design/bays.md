@@ -417,6 +417,11 @@ Each project is `clean` or `dirty`. A project is dirty when it holds any of:
 | A detached `HEAD` | `HEAD` is on no branch and at a commit no remote holds |
 | An uninspectable project | Git could not be asked. Reported rather than assumed clean. |
 
+A submodule on a different commit than the project records, or one with changes
+inside it, is an uncommitted change. The project's own `diff.ignoreSubmodules`
+setting cannot hide it, because the check asks git for submodule changes
+whatever that setting says.
+
 The status of the bay is the status of its projects: dirty when any project is.
 
 Every stash is reported, whatever it holds. The entries are the ones

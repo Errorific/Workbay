@@ -2920,6 +2920,62 @@ fn status_stops_listing_changes_after_ten_and_still_counts_them() {
 }
 
 #[test]
+fn status_reports_a_submodule_that_moved_or_changed() {
+    let directory = TempDir::new().expect("temp dir");
+    let (bay, project, _) = bay_with_project(directory.path());
+    let created_at = manifest_field(&bay, "created_at");
+
+    // A submodule source with two commits, so the submodule can be left on a
+    // commit the project does not record.
+    let source = directory.path().join("sub-source");
+    create_repo(&source);
+    fs::write(source.join("README.md"), "second\n").expect("modifies a tracked file");
+    git_in(&source, &["commit", "--quiet", "-am", "second"]);
+    git_in(
+        &project,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--quiet",
+            source.to_str().expect("the path is UTF-8"),
+            "sub",
+        ],
+    );
+    git_in(&project, &["commit", "--quiet", "-am", "add the submodule"]);
+    git_in(&project, &["push", "--quiet", "origin", "main"]);
+
+    // A project can configure git to leave submodule changes out. The check
+    // passes the flag that overrides it, so the drift is still reported.
+    git_in(&project, &["config", "diff.ignoreSubmodules", "all"]);
+
+    let submodule = project.join("sub");
+    git_in(&submodule, &["checkout", "--quiet", "HEAD^"]);
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    M sub\n"
+        ),
+        "a submodule on another commit was not reported"
+    );
+
+    // Back on the commit the project records, with a change inside it, which
+    // is drift the same flag has to reveal.
+    git_in(&submodule, &["checkout", "--quiet", "main"]);
+    fs::write(submodule.join("README.md"), "changed\n").expect("modifies a tracked file");
+    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n  project-x: dirty\n    M sub\n"
+        ),
+        "a submodule changed inside was not reported"
+    );
+}
+
+#[test]
 fn status_reports_stashes_and_close_refuses_them() {
     let directory = TempDir::new().expect("temp dir");
     let (bay, project, _) = bay_with_project(directory.path());
