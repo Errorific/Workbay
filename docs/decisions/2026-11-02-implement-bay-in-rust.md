@@ -2,7 +2,8 @@
 title: Implement bay in Rust
 date: 2026-11-02
 status: accepted
-references: []
+references:
+  - 2026-12-02-publish-release-binaries-on-github.md
 superseded_by: null
 ---
 

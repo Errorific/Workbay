@@ -51,15 +51,22 @@ Apple silicon macOS. Download the archive for your platform from the
 `bay` on your `PATH`:
 
 ```console
-$ tar -xzf bay-0.1.0-aarch64-apple-darwin.tar.gz
-$ install -m 755 bay-0.1.0-aarch64-apple-darwin/bay ~/.local/bin/bay
+$ tar -xzf "bay-<version>-aarch64-apple-darwin.tar.gz"
+$ mkdir -p ~/.local/bin
+$ install -m 755 "bay-<version>-aarch64-apple-darwin/bay" ~/.local/bin/bay
 ```
 
-Every archive is listed in `SHA256SUMS` in the same release, so it can be
-checked before use:
+Replace `<version>` with the version you downloaded, which is part of both the
+archive name and the directory inside it.
+
+Every archive is listed in `SHA256SUMS` in the same release. Run the check in the
+directory holding the archive you downloaded: `--ignore-missing` skips the ones
+you did not download, and on GNU coreutils the equivalent is
+`sha256sum --check --ignore-missing SHA256SUMS`.
 
 ```console
-$ shasum -a 256 --check SHA256SUMS
+$ shasum -a 256 --check --ignore-missing SHA256SUMS
+bay-<version>-aarch64-apple-darwin.tar.gz: OK
 ```
 
 The archives are not signed or notarised, so macOS refuses a copy that a
@@ -70,7 +77,8 @@ and a `curl` download never sets it.
 status check needs to merge a branch in memory. Both bundled agent skills are
 compiled into the binary, so the archive is the whole install.
 
-Intel macOS is not built. Build from source on any platform instead:
+Intel macOS is not built. Build from source on any platform instead, which
+needs a Rust toolchain:
 
 ```console
 $ cargo install --git https://github.com/Errorific/Workbay.git

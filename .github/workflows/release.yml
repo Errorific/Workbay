@@ -27,13 +27,20 @@ jobs:
           set -eu
           version="${TAG#v}"
 
-          manifest_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+          manifest_version="$(awk '
+            /^\[/ { package = ($0 == "[package]") }
+            package && /^version = "/ { sub(/^version = "/, ""); sub(/"$/, ""); print; exit }
+          ' Cargo.toml)"
           if [ "$version" != "$manifest_version" ]; then
             echo "::error::tag $TAG names version $version, but Cargo.toml has $manifest_version"
             exit 1
           fi
 
-          if ! grep -Eq "^## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+          # Matched literally, because a tag can carry semver build metadata.
+          if ! awk -v heading="## [$version] - " '
+            index($0, heading) == 1 && $0 ~ /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { found = 1 }
+            END { exit !found }
+          ' CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no \"## [$version] - YYYY-MM-DD\" section"
             exit 1
           fi
@@ -54,11 +61,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # GitHub maps `ubuntu-latest` to x86_64 only; an arm64 runner needs its
+          # own label.
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-          - runner: macos-latest
+          # The tests run on the runner, so this needs an arm64 image rather than
+          # whichever architecture `macos-latest` currently means.
+          - runner: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
@@ -82,6 +93,15 @@ jobs:
           cp "target/${{ matrix.target }}/release/bay" "dist/$name/"
           cp LICENSE "dist/$name/"
           tar --create --gzip --file "dist/$name.tar.gz" --directory dist "$name"
+      # The release profile is not what `cargo test` built, so check the binary
+      # that actually ships.
+      - name: Check the packaged binary reports the release version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          name="bay-${TAG#v}-${{ matrix.target }}"
+          "dist/$name/bay" --version | grep -F -- "${TAG#v}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.target }}
@@ -115,6 +135,7 @@ jobs:
           awk -v heading="## [$version]" '
             index($0, heading) == 1 { section = 1; next }
             section && index($0, "## [") == 1 { exit }
+            section && /^\[[^]]*\]:/ { exit }
             section { print }
           ' CHANGELOG.md > notes.md
           cat >> notes.md <<'MARKDOWN'
@@ -129,9 +150,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -eu
-          # Re-running the workflow for the same tag refreshes the same draft
-          # release instead of failing on one that already exists.
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
+          # A re-run replaces the assets of the same draft, so a failed job can
+          # be retried without cleanup. A published release is never touched:
+          # its archives and checksums are what users already downloaded.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != "true" ]; then
+              echo "::error::$TAG is published; release a new version instead of replacing its assets"
+              exit 1
+            fi
+            gh release edit "$TAG" --notes-file notes.md
+          else
             gh release create "$TAG" --draft --title "$TAG" --notes-file notes.md --verify-tag
           fi
           gh release upload "$TAG" --clobber dist/*.tar.gz dist/SHA256SUMS

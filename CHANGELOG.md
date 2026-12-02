@@ -31,6 +31,9 @@ The first release.
 - `bay config init` writes a starter configuration, and `bay config show`
   reports the configuration in effect and the file it came from.
 - Commands that report a result accept `--json` for machine-readable output.
+- Prebuilt binaries for x86_64 and aarch64 Linux, linked statically against musl
+  so they do not depend on the distribution's glibc, and for Apple silicon
+  macOS.
 
 [unreleased]: https://github.com/Errorific/Workbay/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/Errorific/Workbay/releases/tag/v0.1.0

@@ -27,8 +27,8 @@ them.
 Use this template for a new ADR. Keep the tone analytical and direct, state
 trade-offs plainly, and make the decision brief and definitive. Use an H3
 subsection with explicit pros and cons for each option considered. The
-`references` field is an array of relative paths to related ADRs, research, or
-design documents.
+`references` field is an array of relative paths to related ADRs, research,
+design documents, or development guides.
 
 ```markdown
 ---
@@ -82,3 +82,4 @@ record.
 | 2026-11-30 | [Treat a branch as stored when a remote holds its commits or its content](2026-11-30-treat-a-branch-as-stored.md) | Accepted |
 | 2026-11-30 | [Ship agent guidance with the binary](2026-11-30-ship-agent-guidance-with-the-binary.md) | Accepted, narrowed by [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) |
 | 2026-12-02 | [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) | Accepted |
+| 2026-12-02 | [Publish release binaries on GitHub](2026-12-02-publish-release-binaries-on-github.md) | Accepted |

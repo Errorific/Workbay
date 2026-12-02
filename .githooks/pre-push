@@ -3,8 +3,9 @@
 # cannot reach GitHub without a release section to publish it with.
 #
 # Enable once per clone with `git config core.hooksPath .githooks`. The release
-# workflow runs the same checks again, because a hook only protects the clone
-# that enabled it and `git push --no-verify` skips it.
+# workflow re-checks the changelog, the manifest version, and that the tag is on
+# `main`, because a hook only protects the clone that enabled it and
+# `git push --no-verify` skips it.
 
 set -eu
 
@@ -23,7 +24,10 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
 	version="${local_ref#refs/tags/v}"
 
 	if git show "${local_ref}:CHANGELOG.md" 2>/dev/null |
-		grep -Eq "^## \[${version}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$"; then
+		awk -v heading="## [${version}] - " '
+			index($0, heading) == 1 && $0 ~ /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { found = 1 }
+			END { exit !found }
+		'; then
 		continue
 	fi
 

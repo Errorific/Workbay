@@ -17,17 +17,25 @@ fn heading_name(line: &str) -> Option<&str> {
     Some(name)
 }
 
-/// Whether `date` is written as `YYYY-MM-DD`, which is the date format Keep a
-/// Changelog asks for.
+/// Whether `date` is written as `YYYY-MM-DD`, the date format Keep a Changelog
+/// asks for, with a plausible year, month, and day.
 fn is_iso_date(date: &str) -> bool {
     let bytes = date.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(index, byte)| matches!(index, 4 | 7) || byte.is_ascii_digit())
+    {
+        return false;
+    }
+
+    let year = date[0..4].parse::<u32>().expect("four digits");
+    let month = date[5..7].parse::<u32>().expect("two digits");
+    let day = date[8..10].parse::<u32>().expect("two digits");
+    year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
 #[test]

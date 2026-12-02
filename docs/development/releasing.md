@@ -24,8 +24,8 @@ rather than publishing something mislabelled.
    add a new empty `## [Unreleased]` above it, and add the `[unreleased]` and
    `[<version>]` comparison links at the bottom.
 3. Commit both, open a pull request, and merge it. `cargo test` fails while the
-   version and the changelog section disagree, so the pull request cannot merge
-   without them.
+   version and the changelog section disagree, so the pull request fails until
+   both agree.
 4. Tag the merged commit on `main` and push the tag:
 
    ```console
@@ -34,7 +34,7 @@ rather than publishing something mislabelled.
    $ git push origin v0.1.0
    ```
 
-5. The [release workflow](../.github/workflows/release.yml) verifies the tag,
+5. The [release workflow](../../.github/workflows/release.yml) verifies the tag,
    tests and builds each target, and creates a **draft** release with the
    archives, `SHA256SUMS`, and release notes taken from the changelog section.
 6. Check the draft, then publish it:
@@ -75,27 +75,35 @@ $ git config core.hooksPath .githooks
 |---|---|---|
 | `bay-<version>-x86_64-unknown-linux-musl.tar.gz` | `ubuntu-latest` | Static, so it does not depend on the distribution's glibc |
 | `bay-<version>-aarch64-unknown-linux-musl.tar.gz` | `ubuntu-24.04-arm` | Static |
-| `bay-<version>-aarch64-apple-darwin.tar.gz` | `macos-latest` | Apple silicon only; Intel macOS is not built |
+| `bay-<version>-aarch64-apple-darwin.tar.gz` | `macos-15` | Apple silicon only; Intel macOS is not built |
 
 Each archive holds the `bay` binary and `LICENSE`. `SHA256SUMS` covers all
 three. The binary bundles both agent skills, so the archive is the whole
 install.
 
-Targets are built natively: no cross-compilation is involved, which is why each
-target can run its own tests before it is packaged. The musl targets need no
-external toolchain beyond `rustup target add`.
+Each target is compiled and its tests are run on a runner of the same
+architecture, so no archive is packaged without its tests having passed on that
+architecture. The musl targets need no external toolchain beyond
+`rustup target add`.
 
 ## Recovering from a bad tag
 
-- Nothing published yet, because the release is still a draft:
-  `gh release delete v0.1.0 --cleanup-tag` removes the draft and the tag. Fix
-  `main`, then tag again.
+- Nothing published yet. If a draft release exists, `gh release delete v0.1.0
+  --cleanup-tag` removes the draft, its assets, and the tag; run
+  `git tag --delete v0.1.0` if the local tag survives. If the workflow failed
+  before the release job ran, there is no release for that command to find and
+  it fails, so delete the tags directly: `git push --delete origin v0.1.0` and
+  `git tag --delete v0.1.0`. Fix `main`, then tag again.
 - Published: do not rewrite the tag. Release the fix as the next patch version,
   and mark the broken section `[YANKED]` in the changelog the way Keep a
   Changelog describes.
 
-Re-running the workflow for a tag that already has a draft refreshes that draft
-and replaces its assets, so a failed job can be retried without cleanup.
+Re-running the workflow for a tag that already has a draft replaces its assets
+and regenerates its notes from the changelog, so a failed job can be retried
+without cleanup and the notes cannot drift from the changelog. Editing the draft
+notes by hand is pointless for the same reason. A published release is refused
+instead: its archives and `SHA256SUMS` are what users already downloaded, so a
+correction is a new version.
 
 ## Known limits
 
