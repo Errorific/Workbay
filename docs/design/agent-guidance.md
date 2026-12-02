@@ -35,26 +35,33 @@ for a failed manifest write.
 
 Two skills ship with the binary, one Markdown file each:
 
-| Skill | For | Covers |
+| Skill | Kind | Covers |
 |---|---|---|
-| `workbay` | Anyone managing bays, including from inside a bay they are not working in | Every command with its flags and semantics, how a command finds its bay, the configuration, skill installation, and the rules that keep work safe |
-| `working-in-a-bay` | An agent doing a task inside one bay | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay |
+| `workbay` | Reference for the tool | Every command with its flags and semantics, how a command finds its bay, the configuration, skill installation, and the rules that keep work safe |
+| `working-in-a-bay` | Conduct inside a bay | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay |
 
-They are split by role, not by command. The two roles have different
-permissions: the in-bay skill's central rule is that the agent must not close the
-bay it is working in, while the general skill has to explain `bay close` and
-`--force` to the role that decides them. One document holding both would put the
-recipe beside the prohibition and leave an agent to resolve the contradiction,
-and skill discovery matches on `description`, so one description covering both
-roles would over-trigger for each.
+The two are not one subject divided by audience. `workbay` describes the tool and
+applies to every invocation, including the ones an agent makes while working
+inside a bay, because `bay add` and `bay status` are run there. `working-in-a-bay`
+describes how to behave in the bay and stacks on the tool reference, assuming it
+rather than repeating it.
 
-The general skill is deliberately not a partial disclosure of the command
-surface. An agent that runs `bay --help` will find every command anyway, so the
-skill documents all of them and states the rules behind them, rather than
-pretending some do not exist. `working-in-a-bay` does not repeat the command
-reference: it names the commands the agent uses and defers to
-`bay skills get workbay` for the rest. Each skill is still self-sufficient for
-the decisions it covers, because a bay can load one without the other.
+Separating them lets both be complete on their own terms. A tool reference has to
+describe every command, including `bay close`, so it cannot protect the one
+caller that must not use it. Conduct rules have to be unmissable, and a manual
+consulted for syntax is the wrong place for them. Each description then matches
+one question: whether a `bay` command is involved, and whether the task is being
+done inside a bay. Dividing the guidance by audience instead would leave the
+agent inside the bay as a user of the tool that the reference does not address,
+even though it runs the commands most often.
+
+The reference is deliberately not a partial disclosure of the command surface.
+An agent that runs `bay --help` will find every command anyway, so the skill
+documents all of them and states the rules behind them, rather than pretending
+some do not exist. `working-in-a-bay` does not repeat the command reference: it
+names the commands the agent uses and defers to `bay skills get workbay` for the
+rest. Each skill is still self-sufficient for the decisions it covers, because a
+bay can load one without the other.
 
 The skills live at `skills/workbay/SKILL.md` and
 `skills/working-in-a-bay/SKILL.md` in this repository and are compiled into the

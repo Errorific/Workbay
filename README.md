@@ -185,10 +185,10 @@ write, that it should load the `working-in-a-bay` skill before adding projects,
 and that creating or closing bays is not its decision. The text is built in for
 now and will become configurable.
 
-`bay` bundles two skills. `workbay` covers the whole command surface and the
-rules behind it, for anyone managing bays. `working-in-a-bay` is the playbook for
-doing a task inside one. Install both into the user's skill store so harnesses
-that read `.agents` discover them:
+`bay` bundles two skills. `workbay` is the reference for the whole command
+surface and the rules behind it. `working-in-a-bay` is the conduct playbook for
+doing a task inside one, and it assumes the reference. Install both into the
+user's skill store so harnesses that read `.agents` discover them:
 
 ```console
 $ bay skills install

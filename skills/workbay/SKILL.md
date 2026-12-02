@@ -1,6 +1,6 @@
 ---
 name: "workbay"
-description: "Drive the `bay` command: create, list, inspect, close, and restore workbays, configure the workbays root and project libraries, and manage the bundled agent skills. Covers every command and the rules behind them. Use when managing bays, which is any work on a bay that is not the bay you are working in: creating one for a task, checking whether one already holds a task, closing or restoring one, or looking up what a command does. To do a task inside a bay, load the `working-in-a-bay` skill."
+description: "The reference for the `bay` command: every command with its flags, what it changes, and the rules that keep work safe, from creating a bay to closing one. Use when running any `bay` command, or when looking up what one does. If you are working inside a bay, load `working-in-a-bay` as well: it is the conduct skill for the bay you are in, and it assumes this one."
 metadata:
   version: "2026.12.02"
 ---
@@ -16,17 +16,21 @@ out at once.
 Bays live in the workbays root, `~/workbays` unless configured otherwise.
 Closing a bay moves its directory into `<root>/.archive`.
 
-## Two roles
+## How this skill fits
 
-- **Managing bays** -- create, list, check, close, restore, configure, install
-  skills. This skill covers that role and every command it uses.
-- **Working in a bay** -- doing the task inside one bay. That is the
-  `working-in-a-bay` skill's job.
+This is the reference for the `bay` command. It describes the tool, not a role,
+so it applies to every invocation: setting up a bay, checking one, closing one,
+or asking for the status of the bay you are standing in.
 
-You are working in a bay when a directory at or above the working directory holds
-`workbay.json`. That bay is the one you must not manage: do not create, close,
-restore, or configure it, and never close it. Managing a different bay is fine,
-including from inside the one you are working in.
+`working-in-a-bay` is a separate skill about conduct inside a bay: which
+projects the task needs, how to add them, and what not to do to the bay you are
+working in. It stacks on this one and assumes it, and it does not repeat the
+command reference. Load it with `bay skills get working-in-a-bay` when you are
+doing a task in a bay.
+
+That conduct skill still needs this one. An agent working in a bay runs `bay add`
+and `bay status` there, and the reference is what answers those. What the conduct
+skill adds is which of the commands are yours to run against the bay you are in.
 
 `bay --help` and `bay <command> --help` print the flags. `--json` is available on
 every command and is the integration contract, so ignore keys you do not
@@ -211,8 +215,8 @@ path = "~/src"
 - Never delete, move, or rename a bay directory by hand. A bay is its directory,
   and a hand-made name outside the slug grammar cannot be named on the command
   line.
-- Do not close a bay you are working in. Decide from the managing role, after
-  `bay status` and after the work is pushed.
+- Do not close a bay you are working in. The work has to be pushed first, and
+  the decision is not yours while you are the one doing the task.
 - Before creating a bay, run `bay list` for one that already holds the task.
   Bays are cheap, but two bays for one task split the work and neither is
   complete.

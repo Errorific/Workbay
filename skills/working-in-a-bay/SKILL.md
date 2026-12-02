@@ -1,6 +1,6 @@
 ---
 name: "working-in-a-bay"
-description: "Work inside a workbay: decide which project checkouts a task needs, add them with `bay add`, and keep work inside the bay until it is pushed and archived. Use when starting or resuming work in a bay, when a task spans several repositories, or when a project is not yet in the bay. The `workbay` skill documents the commands themselves."
+description: "Work inside a workbay: decide which project checkouts a task needs, add them with `bay add`, and keep work inside the bay until it is pushed and archived. Use when starting or resuming work in a bay, when a task spans several repositories, or when a project is not yet in the bay. The conduct skill for the bay you are in; `workbay` is the reference for the commands themselves."
 metadata:
   version: "2026.12.02"
 ---
@@ -19,17 +19,17 @@ with them.
 - Directories beside it are project checkouts unless you created them for
   scratch work. `AGENTS.md` and `workbay.json` hold agent guidance and bay
   state; leave them to `bay`.
-- `bay skills get working-in-a-bay` prints the copy of this skill bundled with
-  the `bay` binary. `bay skills get workbay` prints the full command reference,
-  which covers every command and flag. The bundled copies are authoritative if
-  an installed copy differs.
+- `bay skills get working-in-a-bay` prints this skill, and `bay skills get workbay`
+  prints the reference for every command and flag. This skill is about how to
+  behave in the bay, and it assumes that reference. Both bundled copies are
+  authoritative if an installed copy differs.
 - `bay config show` reports the workbays root and the configured project
   libraries.
 - The bay's `AGENTS.md` applies everywhere in the bay. A project's own
   `AGENTS.md` applies inside that project; read it when you start work there.
-- The coordinator is whoever manages this bay with the `workbay` skill. It
-  creates, closes, restores, and configures bays; while you are working here it
-  is not you.
+- The coordinator is whoever is responsible for this bay's lifecycle: it
+  created the bay, decides when the task is complete, and closes it. While you
+  are working here it is not you.
 
 ## Decide what the bay needs
 
