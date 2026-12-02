@@ -104,8 +104,9 @@ Reads directory entries and manifests and runs no git command.
   was archived, or `-` when the manifest records none.
 - A directory that is not a bay is reported on stderr rather than listed. A
   missing root is an empty listing, not an error.
-- `--archived` lists the archive instead. In the table each name carries the
-  archive date and is the argument `bay restore` takes.
+- `--archived` lists the archive instead. In the table each name is the argument
+  `bay restore` takes, and carries the archive date unless the entry was moved
+  into the archive by hand.
 - `--json` reports a `bays` array of bay records. An archived record's `slug` is
   the name without the archive date, so take the restore argument from the last
   component of `path`.
@@ -120,12 +121,12 @@ Reports, per project, what exists nowhere else:
 - a detached `HEAD` at a commit no remote holds;
 - a project with no remote to push to, or one git cannot read.
 
-A branch or a detached `HEAD` also counts as stored when merging it into the
-remote's default branch would change nothing, which is what a squash merge leaves
-behind. The `local` remote does not count as one holding work when the project
-has another remote, because it names the checkout the project was copied from.
-The check reads only what the bay has fetched: no network, no merge-request
-lookup.
+A branch also counts as stored when merging it into the remote's default branch
+would change nothing, which is what a squash merge leaves behind. For a branch
+and for a detached `HEAD`, the `local` remote does not count as one holding work
+when the project has another remote, because it names the checkout the project
+was copied from. The check reads only what the bay has fetched: no network, no
+merge-request lookup.
 
 It changes no reference, tracked file, or manifest, so it is safe to run at any
 time. Files in the bay root and directories that hold no checkout of their own
