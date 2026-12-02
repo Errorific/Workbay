@@ -53,10 +53,16 @@ pub struct Skill {
     pub content: &'static str,
 }
 
-const BUNDLED: &[Skill] = &[Skill {
-    name: "workbay",
-    content: include_str!("../skills/workbay/SKILL.md"),
-}];
+const BUNDLED: &[Skill] = &[
+    Skill {
+        name: "workbay",
+        content: include_str!("../skills/workbay/SKILL.md"),
+    },
+    Skill {
+        name: "working-in-a-bay",
+        content: include_str!("../skills/working-in-a-bay/SKILL.md"),
+    },
+];
 
 impl Skill {
     /// Every skill bundled into the binary.
@@ -630,22 +636,33 @@ fn skill_path(root: &Path, skill: &Skill) -> PathBuf {
         .join(SKILL_FILE_NAME)
 }
 
-/// Describes an installed workbay skill that differs from the bundled one.
+/// Describes every installed skill that differs from the bundled copy.
 ///
-/// Returns `None` when no skill is installed or the installed skill matches the
-/// bundled content. A missing skill is not stale: a bay's instructions can still
-/// load it with `bay skills get`.
-pub fn stale_skill_warning(home: Option<OsString>) -> Option<String> {
-    let root = skill_root(None, home.clone()).ok()?;
-    let skill = Skill::find("workbay").expect("the workbay skill is bundled");
-    let path = skill_path(&root, skill);
+/// Returns nothing when no skill is installed or every installed skill matches
+/// the bundled content. A missing skill is not stale: a bay's instructions can
+/// still load it with `bay skills get`.
+pub fn stale_skill_warnings(home: Option<OsString>) -> Vec<String> {
+    let Ok(root) = skill_root(None, home.clone()) else {
+        return Vec::new();
+    };
+
+    Skill::all()
+        .iter()
+        .filter_map(|skill| stale_warning(skill, &root, home.clone()))
+        .collect()
+}
+
+/// Describes one installed skill that differs from the bundled copy.
+fn stale_warning(skill: &Skill, root: &Path, home: Option<OsString>) -> Option<String> {
+    let path = skill_path(root, skill);
 
     let content = match fs::read_to_string(&path) {
         Ok(content) => content,
         Err(source) if source.kind() == io::ErrorKind::NotFound => return None,
         Err(_) => {
             return Some(format!(
-                "the installed workbay skill at {} could not be read; run bay skills install --force to replace it",
+                "the installed {} skill at {} could not be read; run bay skills install --force to replace it",
+                skill.name,
                 abbreviate_home(&path, home)
             ));
         }
@@ -657,22 +674,25 @@ pub fn stale_skill_warning(home: Option<OsString>) -> Option<String> {
 
     let Some(frontmatter) = Frontmatter::parse(&content) else {
         return Some(format!(
-            "the installed workbay skill at {} has no readable frontmatter; run bay skills install --force to replace it",
+            "the installed {} skill at {} has no readable frontmatter; run bay skills install --force to replace it",
+            skill.name,
             abbreviate_home(&path, home)
         ));
     };
 
     if frontmatter.name.as_ref() != skill.name {
         return Some(format!(
-            "the installed skill at {} is not the workbay skill; run bay skills install --force to replace it",
-            abbreviate_home(&path, home)
+            "the installed skill at {} is not the {} skill; run bay skills install --force to replace it",
+            abbreviate_home(&path, home),
+            skill.name
         ));
     }
 
     let bundled = skill.version();
     let Some(installed) = frontmatter.version.as_deref() else {
         return Some(format!(
-            "the installed workbay skill at {} records no version; the bundled version is {bundled} (bay {}). Run bay skills update to refresh it",
+            "the installed {} skill at {} records no version; the bundled version is {bundled} (bay {}). Run bay skills update to refresh it",
+            skill.name,
             abbreviate_home(&path, home),
             bay_version()
         ));
@@ -681,19 +701,23 @@ pub fn stale_skill_warning(home: Option<OsString>) -> Option<String> {
     let bundled_version = skill.parsed_version();
     let message = match SkillVersion::parse(installed) {
         Some(installed_version) if installed_version > bundled_version => format!(
-            "the installed workbay skill is version {installed}, newer than the version {bundled} bundled with bay {}. It was installed by a newer version of bay. Run bay skills update --force to downgrade it",
+            "the installed {} skill is version {installed}, newer than the version {bundled} bundled with bay {}. It was installed by a newer version of bay. Run bay skills update --force to downgrade it",
+            skill.name,
             bay_version()
         ),
         Some(installed_version) if installed_version < bundled_version => format!(
-            "the installed workbay skill is version {installed}, older than the version {bundled} bundled with bay {}. Run bay skills update to refresh it",
+            "the installed {} skill is version {installed}, older than the version {bundled} bundled with bay {}. Run bay skills update to refresh it",
+            skill.name,
             bay_version()
         ),
         Some(_) => format!(
-            "the installed workbay skill is version {installed}, but differs from the version {bundled} bundled with bay {}. Run bay skills update to refresh it",
+            "the installed {} skill is version {installed}, but differs from the version {bundled} bundled with bay {}. Run bay skills update to refresh it",
+            skill.name,
             bay_version()
         ),
         None => format!(
-            "the installed workbay skill records version {installed}, which bay cannot compare with the version {bundled} bundled with bay {}. Run bay skills update to refresh it",
+            "the installed {} skill records version {installed}, which bay cannot compare with the version {bundled} bundled with bay {}. Run bay skills update to refresh it",
+            skill.name,
             bay_version()
         ),
     };
@@ -757,6 +781,7 @@ mod tests {
     fn instructions_point_at_the_bundled_skill() {
         let text = instructions();
 
+        assert!(text.contains("bay skills get working-in-a-bay"));
         assert!(text.contains("bay skills get workbay"));
         assert!(text.contains("bay add"));
         assert!(text.contains("bay close"));
@@ -835,18 +860,20 @@ mod tests {
     }
 
     #[test]
-    fn install_writes_the_bundled_skill() {
+    fn install_writes_every_bundled_skill() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
 
         let installed = install_all(&root, false).expect("installs");
 
-        assert_eq!(installed.len(), 1);
-        assert!(installed[0].changed);
-        assert_eq!(
-            fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().content
-        );
+        assert_eq!(installed.len(), Skill::all().len());
+        for (installed, skill) in installed.iter().zip(Skill::all()) {
+            assert!(installed.changed);
+            assert_eq!(
+                fs::read_to_string(skill_path(&root, skill)).expect("reads the skill"),
+                skill.content
+            );
+        }
     }
 
     #[test]
@@ -857,7 +884,7 @@ mod tests {
 
         let installed = install_all(&root, false).expect("installs again");
 
-        assert!(!installed[0].changed);
+        assert!(installed.iter().all(|item| !item.changed));
     }
 
     #[test]
@@ -912,8 +939,8 @@ mod tests {
 
         let updated = update_all(directory.path(), false).expect("updates");
 
-        assert!(!updated[0].installed);
-        assert!(!updated[0].changed);
+        assert!(updated.iter().all(|item| !item.installed));
+        assert!(updated.iter().all(|item| !item.changed));
     }
 
     #[test]
@@ -1174,10 +1201,34 @@ mod tests {
     }
 
     #[test]
-    fn stale_skill_warning_is_quiet_without_an_installed_skill() {
+    fn stale_skill_warnings_are_quiet_without_an_installed_skill() {
         let directory = TempDir::new().expect("temp dir");
 
-        assert!(stale_skill_warning(home(&directory)).is_none());
+        assert!(stale_skill_warnings(home(&directory)).is_empty());
+    }
+
+    #[test]
+    fn stale_skill_warnings_report_every_installed_skill() {
+        let directory = TempDir::new().expect("temp dir");
+        let store = directory.path().join(".agents");
+        for skill in Skill::all() {
+            let path = skill_path(&store, skill);
+            fs::create_dir_all(path.parent().expect("has a parent"))
+                .expect("creates the skill directory");
+            let content = skill.content.replace(
+                &format!("version: \"{}\"", skill.version()),
+                "version: \"0.0.1\"",
+            );
+            fs::write(path, content).expect("writes the skill");
+        }
+
+        let warnings = stale_skill_warnings(home(&directory));
+
+        assert_eq!(warnings.len(), Skill::all().len());
+        for (warning, skill) in warnings.iter().zip(Skill::all()) {
+            assert!(warning.contains(skill.name), "{warning}");
+            assert!(warning.contains("version 0.0.1"), "{warning}");
+        }
     }
 
     #[test]
@@ -1185,8 +1236,10 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         write_installed(&directory.path().join(".agents"), &with_version("0.0.1"));
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("version 0.0.1"), "{warning}");
         assert!(warning.contains(&workbay().version()), "{warning}");
         assert!(warning.contains(env!("CARGO_PKG_VERSION")), "{warning}");
@@ -1202,8 +1255,10 @@ mod tests {
             &with_version("2099.01.01"),
         );
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("version 2099.01.01"), "{warning}");
         assert!(warning.contains(&workbay().version()), "{warning}");
         assert!(warning.contains("newer"), "{warning}");
@@ -1217,8 +1272,10 @@ mod tests {
         fs::create_dir_all(skill_path_in(&directory.path().join(".agents")))
             .expect("creates a directory");
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("could not be read"), "{warning}");
         assert!(warning.contains("bay skills install --force"), "{warning}");
     }
@@ -1228,8 +1285,10 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         write_installed(&directory.path().join(".agents"), "different");
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("no readable frontmatter"), "{warning}");
         assert!(warning.contains("bay skills install --force"), "{warning}");
     }
@@ -1242,8 +1301,10 @@ mod tests {
             "---\nname: \"other\"\ndescription: \"Another skill\"\n---\n",
         );
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("not the workbay skill"), "{warning}");
     }
 
@@ -1255,8 +1316,10 @@ mod tests {
             "---\nname: \"workbay\"\ndescription: \"A workbay skill\"\n---\n",
         );
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("records no version"), "{warning}");
         assert!(warning.contains(&workbay().version()), "{warning}");
         assert!(warning.contains("bay skills update"), "{warning}");
@@ -1267,8 +1330,10 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         write_installed(&directory.path().join(".agents"), &with_version("banana"));
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("cannot compare"), "{warning}");
         assert!(warning.contains(&workbay().version()), "{warning}");
     }
@@ -1279,8 +1344,10 @@ mod tests {
         let content = format!("{}\nCustom note\n", workbay().content);
         write_installed(&directory.path().join(".agents"), &content);
 
-        let warning = stale_skill_warning(home(&directory)).expect("warns");
+        let warnings = stale_skill_warnings(home(&directory));
+        let warning = warnings.first().expect("warns");
 
+        assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
         assert!(warning.contains("differs"), "{warning}");
         assert!(warning.contains(&workbay().version()), "{warning}");
         assert!(warning.contains("bay skills update"), "{warning}");
@@ -1291,7 +1358,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         write_installed(&directory.path().join(".agents"), workbay().content);
 
-        assert!(stale_skill_warning(home(&directory)).is_none());
+        assert!(stale_skill_warnings(home(&directory)).is_empty());
     }
 
     #[test]

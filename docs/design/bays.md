@@ -182,15 +182,16 @@ existing fields are not renamed or removed.
 `bay create` writes `AGENTS.md` into the bay root. It primes an agent that
 starts there: that the directory is a workbay, where notes and scratch output
 belong, that the project checkouts are separate from that scratch space, that a
-project's own instructions apply inside it, and that the agent should load the
-`workbay` skill with `bay skills get workbay` before adding projects.
+project's own instructions apply inside it, that the agent should load the
+`working-in-a-bay` skill with `bay skills get working-in-a-bay` before adding
+projects, and that the `workbay` skill covers every command.
 
 The text is one embedded asset and does not name the bay, so it is the same in
 every bay. It is written before the manifest, which is the point at which the
-directory becomes a bay. The skill itself is not copied into the bay. Bays
+directory becomes a bay. The skills themselves are not copied into the bay. Bays
 created before this change, and bays restored from archives created before it,
 have no `AGENTS.md`; nothing backfills them yet. See
-[Agent guidance](agent-guidance.md) for the skill, installation, and version
+[Agent guidance](agent-guidance.md) for the skills, installation, and version
 checks.
 
 ## `bay add <url|name>`

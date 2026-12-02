@@ -4719,6 +4719,63 @@ fn skill_version() -> String {
         .version()
 }
 
+fn skill_path_in(store: &str, skill: &agent::Skill) -> String {
+    format!("{store}/skills/{}/SKILL.md", skill.name)
+}
+
+/// The output `bay skills install` prints for every bundled skill.
+fn install_output(store: &str, changed: bool) -> String {
+    agent::Skill::all()
+        .iter()
+        .map(|skill| {
+            let path = skill_path_in(store, skill);
+            if changed {
+                format!(
+                    "✓ Installed {} skill {} to {path}\n",
+                    skill.name,
+                    skill.version()
+                )
+            } else {
+                format!(
+                    "✓ {} skill {} is already installed at {path}\n",
+                    skill.name,
+                    skill.version()
+                )
+            }
+        })
+        .collect()
+}
+
+/// The output `bay skills update` prints when `installed` names the only skill
+/// present in the store.
+fn update_output(store: &str, installed: Option<(&str, bool)>) -> String {
+    agent::Skill::all()
+        .iter()
+        .map(|skill| match installed {
+            Some((name, changed)) if name == skill.name => {
+                let path = skill_path_in(store, skill);
+                if changed {
+                    format!(
+                        "✓ Updated {} skill {} at {path}\n",
+                        skill.name,
+                        skill.version()
+                    )
+                } else {
+                    format!(
+                        "✓ {} skill {} is already installed at {path}\n",
+                        skill.name,
+                        skill.version()
+                    )
+                }
+            }
+            _ => format!(
+                "{} skill is not installed under {store}; run bay skills install --dir {store}\n",
+                skill.name
+            ),
+        })
+        .collect()
+}
+
 #[test]
 fn create_writes_the_agent_instructions() {
     let directory = TempDir::new().expect("temp dir");
@@ -4814,11 +4871,22 @@ fn skills_list_reports_the_bundled_skill() {
         ],
     ));
 
-    assert!(
-        stdout.starts_with(&format!("workbay {}\n  ", skill_version())),
-        "unexpected output: {stdout}"
+    for skill in agent::Skill::all() {
+        assert!(
+            stdout.contains(&format!(
+                "{} {}\n  {}",
+                skill.name,
+                skill.version(),
+                skill.description()
+            )),
+            "unexpected output: {stdout}"
+        );
+    }
+    assert_eq!(
+        stdout.matches("not installed under ~/store").count(),
+        agent::Skill::all().len(),
+        "{stdout}"
     );
-    assert!(stdout.contains("not installed under ~/store"), "{stdout}");
 }
 
 #[test]
@@ -4832,38 +4900,53 @@ fn skills_list_prints_json() {
         &["skills", "install", "--dir", store_arg, "--json"],
     ));
     let installed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(installed[0]["name"], serde_json::json!("workbay"));
-    assert_eq!(installed[0]["version"], serde_json::json!(skill_version()));
-    assert_eq!(installed[0]["changed"], serde_json::json!(true));
+    for (entry, skill) in installed
+        .as_array()
+        .expect("an array")
+        .iter()
+        .zip(agent::Skill::all())
+    {
+        assert_eq!(entry["name"], serde_json::json!(skill.name));
+        assert_eq!(entry["version"], serde_json::json!(skill.version()));
+        assert_eq!(entry["changed"], serde_json::json!(true));
+    }
 
     let stdout = success(&run_in(
         directory.path(),
         &["skills", "list", "--dir", store_arg, "--json"],
     ));
     let listed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(listed[0]["name"], serde_json::json!("workbay"));
-    assert_eq!(
-        listed[0]["installed"]["path"],
-        serde_json::json!(
-            store
-                .join("skills/workbay/SKILL.md")
-                .to_string_lossy()
-                .into_owned()
-        )
-    );
-    assert_eq!(listed[0]["installed"]["current"], serde_json::json!(true));
+    for (entry, skill) in listed
+        .as_array()
+        .expect("an array")
+        .iter()
+        .zip(agent::Skill::all())
+    {
+        assert_eq!(entry["name"], serde_json::json!(skill.name));
+        assert_eq!(entry["version"], serde_json::json!(skill.version()));
+        assert_eq!(
+            entry["installed"]["path"],
+            serde_json::json!(skill_path_in(&store.to_string_lossy(), skill))
+        );
+        assert_eq!(entry["installed"]["current"], serde_json::json!(true));
+    }
 }
 
 #[test]
-fn skills_get_prints_the_bundled_skill() {
+fn skills_get_prints_every_bundled_skill() {
     let directory = TempDir::new().expect("temp dir");
-    let skill = agent::Skill::find("workbay").expect("the workbay skill is bundled");
 
-    let stdout = success(&run_in(directory.path(), &["skills", "get", "workbay"]));
+    for skill in agent::Skill::all() {
+        let stdout = success(&run_in(directory.path(), &["skills", "get", skill.name]));
 
-    assert_eq!(stdout, skill.content);
-    assert!(stdout.starts_with("---\nname: \"workbay\"\n"));
-    assert!(stdout.ends_with('\n'));
+        assert_eq!(stdout, skill.content);
+        assert!(
+            stdout.starts_with(&format!("---\nname: \"{}\"\n", skill.name)),
+            "unexpected output for {}: {stdout}",
+            skill.name
+        );
+        assert!(stdout.ends_with('\n'));
+    }
 }
 
 #[test]
@@ -4898,33 +4981,25 @@ fn skills_install_writes_the_skill_and_is_idempotent() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join("store");
     let store_arg = store.to_str().expect("a UTF-8 path");
-    let version = skill_version();
 
     let stdout = success(&run_in(
         directory.path(),
         &["skills", "install", "--dir", store_arg],
     ));
-    assert_eq!(
-        stdout,
-        format!("✓ Installed workbay skill {version} to ~/store/skills/workbay/SKILL.md\n")
-    );
-    assert_eq!(
-        fs::read_to_string(store.join("skills/workbay/SKILL.md")).expect("reads the skill"),
-        agent::Skill::find("workbay")
-            .expect("the workbay skill is bundled")
-            .content
-    );
+    assert_eq!(stdout, install_output("~/store", true));
+    for skill in agent::Skill::all() {
+        assert_eq!(
+            fs::read_to_string(store.join("skills").join(skill.name).join("SKILL.md"))
+                .expect("reads the skill"),
+            skill.content
+        );
+    }
 
     let stdout = success(&run_in(
         directory.path(),
         &["skills", "install", "--dir", store_arg],
     ));
-    assert_eq!(
-        stdout,
-        format!(
-            "✓ workbay skill {version} is already installed at ~/store/skills/workbay/SKILL.md\n"
-        )
-    );
+    assert_eq!(stdout, install_output("~/store", false));
 }
 
 #[test]
@@ -4978,13 +5053,7 @@ fn skills_install_replaces_a_different_file_with_force() {
         ],
     ));
 
-    assert_eq!(
-        stdout,
-        format!(
-            "✓ Installed workbay skill {} to ~/store/skills/workbay/SKILL.md\n",
-            skill_version()
-        )
-    );
+    assert_eq!(stdout, install_output("~/store", true));
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
         agent::Skill::find("workbay")
@@ -5038,13 +5107,7 @@ fn skills_update_downgrades_with_force() {
         &["skills", "update", "--dir", store_arg, "--force"],
     ));
 
-    assert_eq!(
-        stdout,
-        format!(
-            "✓ Updated workbay skill {} at ~/store/skills/workbay/SKILL.md\n",
-            skill_version()
-        )
-    );
+    assert_eq!(stdout, update_output("~/store", Some(("workbay", true))));
     assert_eq!(
         fs::read_to_string(store.join("skills/workbay/SKILL.md")).expect("reads the skill"),
         agent::Skill::find("workbay")
@@ -5119,16 +5182,12 @@ fn skills_update_refreshes_an_installed_skill() {
     let store = directory.path().join("store");
     let store_arg = store.to_str().expect("a UTF-8 path");
     install_skill_at(&store, "0.0.1");
-    let version = skill_version();
 
     let stdout = success(&run_in(
         directory.path(),
         &["skills", "update", "--dir", store_arg],
     ));
-    assert_eq!(
-        stdout,
-        format!("✓ Updated workbay skill {version} at ~/store/skills/workbay/SKILL.md\n")
-    );
+    assert_eq!(stdout, update_output("~/store", Some(("workbay", true))));
     assert_eq!(
         fs::read_to_string(store.join("skills/workbay/SKILL.md")).expect("reads the skill"),
         agent::Skill::find("workbay")
@@ -5140,12 +5199,7 @@ fn skills_update_refreshes_an_installed_skill() {
         directory.path(),
         &["skills", "update", "--dir", store_arg],
     ));
-    assert_eq!(
-        stdout,
-        format!(
-            "✓ workbay skill {version} is already installed at ~/store/skills/workbay/SKILL.md\n"
-        )
-    );
+    assert_eq!(stdout, update_output("~/store", Some(("workbay", false))));
 }
 
 #[test]
@@ -5163,10 +5217,7 @@ fn skills_update_reports_a_missing_skill() {
         ],
     ));
 
-    assert_eq!(
-        stdout,
-        "workbay skill is not installed under ~/store; run bay skills install --dir ~/store\n"
-    );
+    assert_eq!(stdout, update_output("~/store", None));
 }
 
 #[test]
@@ -5181,10 +5232,23 @@ fn skills_update_prints_json() {
         &["skills", "update", "--dir", store_arg, "--json"],
     ));
     let updated: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(updated[0]["name"], serde_json::json!("workbay"));
-    assert_eq!(updated[0]["version"], serde_json::json!(skill_version()));
-    assert_eq!(updated[0]["installed"], serde_json::json!(true));
+    for (entry, skill) in updated
+        .as_array()
+        .expect("an array")
+        .iter()
+        .zip(agent::Skill::all())
+    {
+        assert_eq!(entry["name"], serde_json::json!(skill.name));
+        assert_eq!(entry["version"], serde_json::json!(skill.version()));
+    }
+    assert_eq!(
+        updated[0]["installed"],
+        serde_json::json!(true),
+        "{updated}"
+    );
     assert_eq!(updated[0]["changed"], serde_json::json!(true));
+    assert_eq!(updated[1]["installed"], serde_json::json!(false));
+    assert_eq!(updated[1]["changed"], serde_json::json!(false));
 
     let stdout = success(&run_in(
         directory.path(),
@@ -5206,8 +5270,10 @@ fn skills_update_prints_json() {
         ],
     ));
     let updated: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(updated[0]["installed"], serde_json::json!(false));
-    assert_eq!(updated[0]["changed"], serde_json::json!(false));
+    for entry in updated.as_array().expect("an array") {
+        assert_eq!(entry["installed"], serde_json::json!(false));
+        assert_eq!(entry["changed"], serde_json::json!(false));
+    }
 }
 
 #[test]
@@ -5229,7 +5295,9 @@ fn skills_list_prints_json_without_an_installation() {
 
     assert_eq!(listed[0]["name"], serde_json::json!("workbay"));
     assert_eq!(listed[0]["version"], serde_json::json!(skill_version()));
-    assert!(listed[0]["installed"].is_null());
+    for entry in listed.as_array().expect("an array") {
+        assert!(entry["installed"].is_null(), "{entry}");
+    }
 }
 
 #[test]
@@ -5238,17 +5306,17 @@ fn skills_install_uses_the_home_directory_by_default() {
 
     let stdout = success(&run_in(directory.path(), &["skills", "install"]));
 
-    assert_eq!(
-        stdout,
-        format!(
-            "✓ Installed workbay skill {} to ~/.agents/skills/workbay/SKILL.md\n",
-            skill_version()
-        )
-    );
+    assert_eq!(stdout, install_output("~/.agents", true));
     assert!(
         directory
             .path()
             .join(".agents/skills/workbay/SKILL.md")
+            .is_file()
+    );
+    assert!(
+        directory
+            .path()
+            .join(".agents/skills/working-in-a-bay/SKILL.md")
             .is_file()
     );
 

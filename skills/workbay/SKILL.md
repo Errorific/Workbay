@@ -1,89 +1,204 @@
 ---
 name: "workbay"
-description: "Work inside a workbay: decide which project checkouts a task needs, add them with `bay add`, and keep work inside the bay until it is pushed and archived. Use when starting or resuming work in a workbay, when a task spans several repositories, or when a project is not yet in the bay."
+description: "Drive the `bay` command: create, list, inspect, close, and restore workbays, configure the workbays root and project libraries, and manage the bundled agent skills. Covers every command and the rules behind them. Use when managing bays, which is any work on a bay that is not the bay you are working in: creating one for a task, checking whether one already holds a task, closing or restoring one, or looking up what a command does. To do a task inside a bay, load the `working-in-a-bay` skill."
 metadata:
-  version: "2026.12.01"
+  version: "2026.12.02"
 ---
 
-# Working in a workbay
+# The bay command
 
-A workbay is one task's workspace. It holds a `workbay.json` manifest and a
-directory for each project the task needs. It is not a git repository. Agents
-working in other bays have their own copies, so nothing in this bay is shared
-with them.
+A bay is one task's workspace: a directory holding a `workbay.json` manifest, an
+`AGENTS.md`, and a checkout of every project the task needs. A bay is not a git
+repository. Each project in it is a full checkout with its own refs, stash, and
+config, so bays share no git state and several can have the same branch checked
+out at once.
 
-## Orient
+Bays live in the workbays root, `~/workbays` unless configured otherwise.
+Closing a bay moves its directory into `<root>/.archive`.
 
-- The bay root is the nearest directory above you that contains
-  `workbay.json`. Start there.
-- Directories beside it are project checkouts unless you created them for
-  scratch work. `AGENTS.md` and `workbay.json` hold agent guidance and bay
-  state; leave them to `bay`.
-- `bay config show` reports the workbays root and the configured project
-  libraries.
-- The bay's `AGENTS.md` applies everywhere in the bay. A project's own
-  `AGENTS.md` applies inside that project; read it when you start work there.
-- `bay skills get workbay` prints the copy of this skill bundled with the `bay`
-  binary. It is authoritative if an installed copy differs.
+## Two roles
 
-## Decide what the bay needs
+- **Managing bays** -- create, list, check, close, restore, configure, install
+  skills. This skill covers that role and every command it uses.
+- **Working in a bay** -- doing the task inside one bay. That is the
+  `working-in-a-bay` skill's job.
 
-- A project belongs in the bay if the task will read or change it.
-- Add it as soon as you know. Do not work in a checkout outside the bay.
-- Project names are the immediate children of the configured project libraries.
-  `bay config show` prints the library paths; list one to see the projects it
-  holds. Libraries are read-only sources, never workspaces.
-- If the project is not in a library, add it by URL. Only `https://`, `ssh://`,
-  and the scp-like `[user@]host:path` form are accepted. Local paths,
-  `file://`, `git://`, and `ext::` are rejected.
-- If you cannot tell which project the task needs, ask. Do not guess a URL.
+You are working in a bay when a directory at or above the working directory holds
+`workbay.json`. That bay is the one you must not manage: do not create, close,
+restore, or configure it, and never close it. Managing a different bay is fine,
+including from inside the one you are working in.
 
-## Add a project
+`bay --help` and `bay <command> --help` print the flags. `--json` is available on
+every command and is the integration contract, so ignore keys you do not
+recognise: fields may be added and existing ones are not renamed or removed.
 
-```console
-bay add daily-note-calendar
-bay add git@github.com:owner/repo.git
-```
+## Finding the bay a command targets
 
-- The project is created at `<bay>/<name>`, where the name is the last path
-  segment of the URL without a trailing `.git`.
-- A name copies the checkout from the first configured library that holds it.
-  The copy keeps the library checkout's `origin` and gains a `local` remote
-  pointing back at it.
-- A URL is cloned from that remote, with `origin` set to it.
-- An existing directory or file at the project's path is an error. Check what
-  is there before removing anything.
+- `bay add`, `bay status`, and `bay close` take an optional slug. With one they
+  target `<root>/<slug>`; without one they target the bay holding the working
+  directory, which is the first path component below the root, so running from
+  inside a project inside a bay targets that bay.
+- A slug is validated exactly as `bay create` validates one, so `../elsewhere`
+  cannot name a directory outside the root.
+- The root itself is not a bay, nothing outside the root is a bay, and an
+  archived bay is not a target: a command run inside one reports an error.
+- A directory is a bay only when it holds a real `workbay.json`. A symlink is
+  not a bay, and `bay` never adopts or writes into a directory without a
+  manifest.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `bay create <slug>` | Create a bay, its instructions, and its manifest |
+| `bay add <url\|name> [slug]` | Add a project to a bay |
+| `bay list [--archived]` | List live or archived bays |
+| `bay status [slug]` | Report what a bay holds that exists nowhere else |
+| `bay close [slug] [--force]` | Archive a bay |
+| `bay restore <name>` | Put an archived bay back |
+| `bay config init\|show` | Write or report the user configuration |
+| `bay skills list\|get\|install\|update` | Manage the bundled agent skills |
+
+### `bay create <slug>`
+
+Creates `<root>/<slug>`, writes `AGENTS.md`, then writes the manifest. The
+manifest is written last, so a failure before it leaves a directory `bay` does
+not treat as a bay; a failed create removes the directory again.
+
+- A slug is lowercase ASCII letters, digits, and hyphens, starts and ends with a
+  letter or digit, and is at most 64 characters. It is rejected, not normalised.
+- An existing directory or file at that path is an error; nothing is
+  overwritten.
+- `--json` prints the bay's `path`, `version`, `slug`, and `created_at`.
+- It warns on stderr when an installed skill differs from the bundled copy. The
+  warning does not fail the create.
+
+### `bay add <url|name> [slug]`
+
+Adds one project to a bay. A target written as a URL is cloned; anything else is
+the name of a project in a configured library.
+
+- Only `https://`, `ssh://`, and the scp-like `[user@]host:path` form are
+  accepted. Local paths, `file://`, `git://`, and `ext::` are rejected, because
+  `ext::` runs a command and a local path is not a remote.
+- The project's directory is named after the last path segment of the URL with a
+  trailing `.git` removed.
+- A name is copied from the first configured library that holds it. The copy
+  starts on the project's default branch with nothing uncommitted, keeps the
+  source's `origin`, and gains a `local` remote pointing at the source. The
+  source's other branches, stashes, and ignored files are not copied.
+- A clone gets `origin` set to the URL.
+- An existing directory or file at the project's path is an error.
 - No project setup runs. Initialise submodules and install dependencies as the
   project's own instructions say.
+- A copied project whose source had no remote keeps none, and the command warns
+  that nothing is stored on a server.
 
-## Work inside the project
+### `bay list [--archived]`
 
-- Branch, commit, and test the way the project requires.
-- Leave `origin` alone. Do not push to `local`: it points at the library copy
-  and exists so branches the copy dropped can be recovered.
-- `bay status` reports what the projects in this bay hold that exists nowhere
-  else: uncommitted and untracked files, stashes, branches no remote holds, a
-  detached `HEAD`, and a project that cannot be read. It changes nothing, so run
-  it as often as you like, from anywhere in the bay.
-- A project copied from a checkout that had no remote of its own is judged
-  against that checkout, so `bay status` can call it clean while nothing is on a
-  server. It warns when that is the case.
-- Work that exists only in this bay is why closing a bay is dangerous. Push
-  finished work to a remote when the task calls for it.
+Reads directory entries and manifests and runs no git command.
 
-## Hand off
+- The `@` marks the bay the working directory is in, and the date is when the
+  bay was created.
+- A directory that is not a bay is reported on stderr rather than listed. A
+  missing root is an empty listing, not an error.
+- `--archived` lists the archive instead. Each name includes the archive date
+  and is the argument `bay restore` takes.
 
-- Run `bay status` and report what it says. It answers what is committed and
-  pushed and what is not.
-- Leave the work committed. Push branches that are ready.
-- Say clearly what is committed and pushed, and what is not.
-- Do not run `bay close`. The coordinator archives the bay after checking it,
-  and it refuses rather than archive work that exists only here.
-- Scratch files at the bay root are fine to leave. They are archived with the
-  bay.
+### `bay status [slug]`
 
-## Do not
+Reports, per project, what exists nowhere else:
 
-- Write into a project library, another bay, or anything under `.archive`.
-- Edit `workbay.json` or the bay's `AGENTS.md`.
-- Recreate or rename a project directory to work around an error.
+- uncommitted and untracked files, naming up to ten of them;
+- every entry in the reflog of `refs/stash`;
+- branches whose commits no remote holds;
+- a detached `HEAD` at a commit no remote holds;
+- a project with no remote to push to, or one git cannot read.
+
+A branch also counts as stored when merging it into the remote's default branch
+would change nothing, which is what a squash merge leaves behind. The check reads
+only what the bay has fetched: no network, no merge-request lookup.
+
+It changes nothing, so it is safe to run at any time. Files in the bay root and
+directories that hold no checkout of their own are not reported. A project copied
+from a checkout with no remote of its own is judged against that checkout, so it
+can report clean while nothing is on a server; the warning says so.
+
+`bay status` reports through its output, not its exit status: use `--json` to
+decide anything. The JSON carries the bay's `path`, `version`, `slug`,
+`created_at`, a `status` of `clean` or `dirty`, and a `projects` array whose
+entries carry `name`, `path`, `url`, `remotes`, `status`, `changes`, `stashes`,
+`branches`, `detached`, and `unreadable`.
+
+### `bay close [slug] [--force]`
+
+Archives a bay by moving its directory to
+`<root>/.archive/<UTC timestamp>-<slug>`, and records the archive date in the
+manifest. It archives, it never deletes, so a mistake costs a restore.
+
+- Without `--force` it refuses while `status` finds anything, naming what it
+  found. Push the work, or deal with it, rather than forcing.
+- `--force` archives anyway and names what it discarded. Use it only for a
+  finding you have already judged genuinely disposable; it is not a way past an
+  error message.
+- An archived bay is not a target: commands run inside one report an error.
+
+### `bay restore <name>`
+
+Takes an archive entry's name, including the archive date, and moves the bay back
+to `<root>/<slug>` under the name it had before. It refuses when something
+already holds that name.
+
+### `bay config init|show`
+
+The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
+`~/.config/workbay/config.toml` when `XDG_CONFIG_HOME` is unset or not absolute.
+
+```toml
+workbays_root = "~/workbays"
+
+[[project_library]]
+path = "~/src"
+```
+
+- `workbays_root` defaults to `~/workbays`.
+- Each `project_library` is a directory of project checkouts. A library is a
+  read-only source: `bay` never writes to one, and only its immediate children
+  are searched.
+- `init` writes a commented starter file and refuses when one already exists.
+- `show` reports the effective configuration and the file it came from.
+
+### `bay skills list|get|install|update`
+
+`bay` bundles two skills: `workbay`, this one, and `working-in-a-bay`.
+
+- `list [--dir DIR]` reports each skill's version and whether it is installed.
+- `get <name>` prints a bundled skill, frontmatter included.
+- `install [--dir DIR] [--force]` writes every bundled skill into the store,
+  defaulting to `~/.agents`, at `<store>/skills/<name>/SKILL.md`. It writes only
+  what is missing or different, and refuses to replace a different file without
+  `--force`.
+- `update [--dir DIR] [--force]` refreshes installed copies. It refreshes only a
+  file whose frontmatter names that skill, refuses a file with no readable
+  frontmatter, and refuses to downgrade a newer version without `--force`.
+- `--dir` is the store root, not the `skills` directory inside it, and must be
+  absolute or start with `~`.
+- Each skill records its own version, independent of `bay`'s, and that version
+  changes only when the skill changes.
+
+## Rules that keep work safe
+
+- Never write files directly into a project library, a bay you are not working
+  in, or anything under `.archive`. Change a bay through `bay`.
+- Never edit `workbay.json` or a bay's `AGENTS.md`. `bay` owns both, and the
+  manifest is what makes a directory a bay.
+- Never delete, move, or rename a bay directory by hand. A bay is its directory,
+  and a hand-made name outside the slug grammar cannot be named on the command
+  line.
+- Do not close a bay you are working in. Decide from the managing role, after
+  `bay status` and after the work is pushed.
+- Before creating a bay, run `bay list` for one that already holds the task.
+  Bays are cheap, but two bays for one task split the work and neither is
+  complete.
+- Do not work around a refusal. `bay close` refusing unsafe work and `bay add`
+  refusing an existing path both protect something that already exists.

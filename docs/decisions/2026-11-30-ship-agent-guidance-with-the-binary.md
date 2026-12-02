@@ -5,6 +5,7 @@ status: accepted
 references:
   - ../design/agent-guidance.md
   - ../research/agent-skill-distribution.md
+  - 2026-12-02-split-the-bundled-skills-by-role.md
 superseded_by: null
 ---
 

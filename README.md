@@ -181,26 +181,31 @@ Every command will offer `--json` output for tools and agents.
 
 `bay create` writes an `AGENTS.md` into the bay's root. It tells an agent that
 the directory is a workbay, what the project checkouts are, where it is safe to
-write, and that it should load the `workbay` skill before adding projects. The
-text is built in for now and will become configurable.
+write, that it should load the `working-in-a-bay` skill before adding projects,
+and that creating or closing bays is not its decision. The text is built in for
+now and will become configurable.
 
-`bay` bundles that skill. Install it into the user's skill store so harnesses
-that read `.agents` discover it:
+`bay` bundles two skills. `workbay` covers the whole command surface and the
+rules behind it, for anyone managing bays. `working-in-a-bay` is the playbook for
+doing a task inside one. Install both into the user's skill store so harnesses
+that read `.agents` discover them:
 
 ```console
 $ bay skills install
 ✓ Installed workbay skill <version> to ~/.agents/skills/workbay/SKILL.md
+✓ Installed working-in-a-bay skill <version> to ~/.agents/skills/working-in-a-bay/SKILL.md
 ```
 
 `bay skills install --dir <dir>` writes to another skill store, and `--force`
 replaces a different file at the same path. `bay skills update` refreshes an
-installed skill and refuses to downgrade a newer one without `--force`. The
-skill records its own version, which changes only when the skill changes, and
-`bay create` warns when an installed skill differs from the bundled copy.
+installed skill and refuses to downgrade a newer one without `--force`. Each
+skill records its own version, which changes only when that skill changes, and
+`bay create` warns for each installed skill that differs from the bundled copy.
 
-A bay does not need the skill to be installed: its `AGENTS.md` loads the copy
-bundled in the binary with `bay skills get workbay`. `bay skills list` reports
-the bundled skills and whether they are installed.
+A bay does not need either skill to be installed: its `AGENTS.md` loads the
+copies bundled in the binary with `bay skills get working-in-a-bay` and
+`bay skills get workbay`. `bay skills list` reports the bundled skills and
+whether they are installed.
 
 ### Configuration
 

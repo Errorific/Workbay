@@ -1,9 +1,9 @@
 # Agent guidance
 
 Workbay ships two kinds of agent guidance: the `AGENTS.md` seeded into each bay
-and the `workbay` skill bundled into the `bay` binary. This document covers what
-each contains, where it lives, how it is installed and updated, and why a bay
-does not carry its own copy of the skill.
+and the skills bundled into the `bay` binary. This document covers what each
+contains, where it lives, how it is installed and updated, and why a bay does not
+carry its own copy of a skill.
 
 ## The instructions seeded into a bay
 
@@ -16,8 +16,10 @@ that starts there:
   project checkouts.
 - Do not write to a project library, another bay, or the archive.
 - Project instructions apply inside their project.
-- Do not close the bay; the coordinator archives it after work is pushed.
-- Load the `workbay` skill with `bay skills get workbay`.
+- Load the `working-in-a-bay` skill with `bay skills get working-in-a-bay`, which
+  is the playbook for working here; the `workbay` skill documents every command.
+- Do not close the bay. Creating, closing, restoring, and configuring this bay
+  are the coordinator's decisions, made after work is pushed.
 
 The text is one asset, `assets/agent-instructions.md`, embedded into the binary.
 It does not name the bay, so it is the same in every bay. A configuration setting
@@ -29,44 +31,67 @@ point that makes a directory a bay, so a failure or crash before it leaves a
 directory `bay` does not adopt. A failed write removes the directory, as it does
 for a failed manifest write.
 
-## The bundled skill
+## The bundled skills
 
-The skill lives at `skills/workbay/SKILL.md` in this repository and is compiled
-into the binary with `include_str!`. It is one Markdown file, which is enough
-until a skill needs references or scripts.
+Two skills ship with the binary, one Markdown file each:
 
-The frontmatter records the skill's own version, independent of the `bay`
-version:
+| Skill | For | Covers |
+|---|---|---|
+| `workbay` | Anyone managing bays, including from inside a bay they are not working in | Every command with its flags and semantics, how a command finds its bay, the configuration, skill installation, and the rules that keep work safe |
+| `working-in-a-bay` | An agent doing a task inside one bay | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay |
+
+They are split by role, not by command. The two roles have different
+permissions: the in-bay skill's central rule is that the agent must not close the
+bay it is working in, while the general skill has to explain `bay close` and
+`--force` to the role that decides them. One document holding both would put the
+recipe beside the prohibition and leave an agent to resolve the contradiction,
+and skill discovery matches on `description`, so one description covering both
+roles would over-trigger for each.
+
+The general skill is deliberately not a partial disclosure of the command
+surface. An agent that runs `bay --help` will find every command anyway, so the
+skill documents all of them and states the rules behind them, rather than
+pretending some do not exist. `working-in-a-bay` does not repeat the command
+reference: it names the commands the agent uses and defers to
+`bay skills get workbay` for the rest. Each skill is still self-sufficient for
+the decisions it covers, because a bay can load one without the other.
+
+The skills live at `skills/workbay/SKILL.md` and
+`skills/working-in-a-bay/SKILL.md` in this repository and are compiled into the
+binary with `include_str!`. One Markdown file per skill is enough until a skill
+needs references or scripts.
+
+Each skill's frontmatter records that skill's own version, independent of the
+`bay` version:
 
 ```yaml
 ---
 name: "workbay"
 description: "..."
 metadata:
-  version: "2026.11.30"
+  version: "2026.12.02"
 ---
 ```
 
-The version changes only when the skill changes, so a point release of `bay` that
-does not touch the skill does not require an update. It is numeric and
-dot-separated so `bay` can order versions; a date is the convention. A test
-fails when a bundled skill's version is not numeric. The version is what
-`bay create`, `bay skills list`, and `bay skills update` compare against an
-installed copy.
+A version changes only when its skill changes, so a point release of `bay` that
+does not touch a skill does not require an update. Versions are numeric and
+dot-separated so `bay` can order them; a date is the convention. A test fails
+when a bundled skill's version is not numeric. The version is what `bay create`,
+`bay skills list`, and `bay skills update` compare against an installed copy.
 
 Frontmatter values are one-line scalars. Values containing a colon or other
 punctuation that YAML would reinterpret are JSON-quoted, and the reader unescapes
 them.
 
-## Where the skill is loaded from
+## Where the skills are loaded from
 
 There are two routes:
 
 1. **The user's skill store.** `bay skills install` writes
-   `<dir>/skills/workbay/SKILL.md`, defaulting to `~/.agents`. Harnesses that
+   `<dir>/skills/<name>/SKILL.md`, defaulting to `~/.agents`. Harnesses that
    read the Agent Skills convention from `.agents` discover it. `bay skills
-   update` refreshes an installed copy.
-2. **The binary.** `bay skills get workbay` prints the embedded copy. The seeded
+   update` refreshes installed copies.
+2. **The binary.** `bay skills get <name>` prints the embedded copy. The seeded
    `AGENTS.md` tells every agent to use this, so a bay works without a prior
    install and without the harness discovering `.agents`.
 
@@ -74,10 +99,10 @@ There are two routes:
 file and a rename. A symlinked skill file is written through the link, so a
 store managed by a dotfile tool keeps its link.
 
-A bay does not carry its own copy of the skill. A copy per bay would go stale as
-soon as the skill changes, and would give the same question two answers. The
-binary is the source of truth; installed copies are caches that record the skill
-version.
+A bay does not carry its own copy of either skill. A copy per bay would go stale
+as soon as a skill changes, and would give the same question two answers. The
+binary is the source of truth; installed copies are caches that record the
+skill version.
 
 ## Commands
 
@@ -107,8 +132,9 @@ or read directly.
 
 ## Staleness
 
-An installed skill records its own version. `bay create` checks the default store
-(`~/.agents`) after creating a bay:
+An installed skill records its own version. `bay create` checks every bundled
+skill in the default store (`~/.agents`) after creating a bay, and warns once for
+each skill that differs. Per skill:
 
 - No installed skill: no warning. The bay's `AGENTS.md` still loads the skill
   with `bay skills get`, so nothing is broken.
@@ -128,9 +154,9 @@ An installed skill records its own version. `bay create` checks the default stor
 - Installed file with no readable frontmatter or a different name: a warning
   asks for `bay skills install --force`.
 
-The warning goes to stderr, so `bay create --json` still writes only JSON to
-stdout. It is a warning rather than a prompt because `bay create` is expected to
-run from a coordinator or another command with no terminal to answer a prompt.
+The warnings go to stderr, so `bay create --json` still writes only JSON to
+stdout. They are warnings rather than prompts because `bay create` is expected
+to run from a coordinator or another command with no terminal to answer a prompt.
 
 ## Deferred
 
@@ -140,8 +166,8 @@ run from a coordinator or another command with no terminal to answer a prompt.
   nothing adds them.
 - Installing into agent-specific directories beyond `~/.agents`, and detecting
   which agents are present.
-- Skills with reference files or scripts. The single `include_str!` asset is
-  enough for one Markdown file; a larger bundle needs a build step or a
+- Skills with reference files or scripts. The single `include_str!` asset per
+  skill is enough for one Markdown file; a larger bundle needs a build step or a
   directory-embedding crate, and scripts need their permissions handled.
 - Automatic refresh of installed skills when the binary is upgraded. `bay skills
   update` is explicit.

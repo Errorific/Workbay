@@ -191,7 +191,7 @@ impl Cli {
                     println!("{}", created.describe(home.clone()));
                 }
 
-                if let Some(warning) = agent::stale_skill_warning(home) {
+                for warning in agent::stale_skill_warnings(home) {
                     eprintln!("warning: {warning}");
                 }
             }

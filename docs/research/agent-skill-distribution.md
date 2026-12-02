@@ -73,12 +73,13 @@ Two consequences matter for Workbay:
 
 ## Implications for Workbay
 
-Workbay follows the embedded bundle model: the skill lives in `skills/`, is
+Workbay follows the embedded bundle model: each skill lives in `skills/`, is
 compiled into `bay`, and is installed into `~/.agents` on request. The seeded
-`AGENTS.md` points every agent at `bay skills get workbay`, so a bay works
-without a prior install. The skill records its own version, independent of the
-package version, so a point release that does not change the skill does not
-force an update; `bay create` warns when an installed copy differs.
+`AGENTS.md` points every agent at `bay skills get working-in-a-bay` for the
+in-bay playbook and `bay skills get workbay` for the command reference, so a bay
+works without a prior install. Each skill records its own version, independent
+of the package version, so a point release that does not change a skill does not
+force an update; `bay create` warns once for each installed copy that differs.
 
 The multi-agent directory layout is left as a follow-up. `--dir` already covers
 the common cases, and the `AGENTS.md` pointer covers harnesses that do not read
