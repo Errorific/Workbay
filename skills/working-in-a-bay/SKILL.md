@@ -27,6 +27,9 @@ with them.
   libraries.
 - The bay's `AGENTS.md` applies everywhere in the bay. A project's own
   `AGENTS.md` applies inside that project; read it when you start work there.
+- The coordinator is whoever manages this bay with the `workbay` skill. It
+  creates, closes, restores, and configures bays; while you are working here it
+  is not you.
 
 ## Decide what the bay needs
 
@@ -80,7 +83,7 @@ bay add git@github.com:owner/repo.git
 - Leave the work committed. Push branches that are ready.
 - Say clearly what is committed and pushed, and what is not.
 - Do not run `bay close`. The coordinator archives the bay after checking it,
-  and it refuses rather than archive work that exists only here.
+  and it refuses to archive work that exists only here.
 - Scratch files at the bay root are fine to leave. They are archived with the
   bay.
 

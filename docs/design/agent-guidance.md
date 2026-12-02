@@ -19,7 +19,7 @@ that starts there:
 - Load the `working-in-a-bay` skill with `bay skills get working-in-a-bay`, which
   is the playbook for working here; the `workbay` skill documents every command.
 - Do not close the bay. Creating, closing, restoring, and configuring this bay
-  are the coordinator's decisions, made after work is pushed.
+  are decisions for whoever manages bays, made after work is pushed.
 
 The text is one asset, `assets/agent-instructions.md`, embedded into the binary.
 It does not name the bay, so it is the same in every bay. A configuration setting
@@ -126,6 +126,12 @@ that. It also refuses to replace an installed skill whose version is newer than
 the bundled one unless `--force` is given. A missing or non-numeric installed
 version is not treated as newer.
 
+Both commands work through the bundled skills in bundle order and stop at the
+first failure. A refusal for one skill leaves the skills after it untouched, and
+a skill written before the failure stays written, so a partial run is visible
+only from the error: nothing is printed for the skills that were reached.
+`--force` applies to every skill, so it is also the way past one refusal.
+
 The output is one line per skill for a person, and an array of records for
 `--json`. `get` prints the raw file without decoration so it can be redirected
 or read directly.
@@ -157,6 +163,12 @@ each skill that differs. Per skill:
 The warnings go to stderr, so `bay create --json` still writes only JSON to
 stdout. They are warnings rather than prompts because `bay create` is expected
 to run from a coordinator or another command with no terminal to answer a prompt.
+
+Because `bay skills update` stops at the first refusal, an installed copy that
+it refuses blocks the skills after it. A newer copy of one skill can therefore
+leave another stale while `bay create` keeps advising `bay skills update`, which
+keeps failing. `bay skills update --force` passes the refusal, downgrades the
+newer copy, and refreshes the rest.
 
 ## Deferred
 

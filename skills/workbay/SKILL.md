@@ -41,7 +41,8 @@ recognise: fields may be added and existing ones are not renamed or removed.
 - A slug is validated exactly as `bay create` validates one, so `../elsewhere`
   cannot name a directory outside the root.
 - The root itself is not a bay, nothing outside the root is a bay, and an
-  archived bay is not a target: a command run inside one reports an error.
+  archived bay is not a target: a command that targets a bay reports an error
+  when it runs inside one.
 - A directory is a bay only when it holds a real `workbay.json`. A symlink is
   not a bay, and `bay` never adopts or writes into a directory without a
   manifest.
@@ -91,19 +92,23 @@ the name of a project in a configured library.
 - An existing directory or file at the project's path is an error.
 - No project setup runs. Initialise submodules and install dependencies as the
   project's own instructions say.
-- A copied project whose source had no remote keeps none, and the command warns
-  that nothing is stored on a server.
+- A copied project whose source had no remote keeps no `origin` of its own,
+  and the command warns that nothing is stored on a server.
 
 ### `bay list [--archived]`
 
 Reads directory entries and manifests and runs no git command.
 
-- The `@` marks the bay the working directory is in, and the date is when the
-  bay was created.
+- The `@` marks the bay the working directory is in. In a live listing the
+  date is when the bay was created; in an archived listing it is when the bay
+  was archived, or `-` when the manifest records none.
 - A directory that is not a bay is reported on stderr rather than listed. A
   missing root is an empty listing, not an error.
-- `--archived` lists the archive instead. Each name includes the archive date
-  and is the argument `bay restore` takes.
+- `--archived` lists the archive instead. In the table each name carries the
+  archive date and is the argument `bay restore` takes.
+- `--json` reports a `bays` array of bay records. An archived record's `slug` is
+  the name without the archive date, so take the restore argument from the last
+  component of `path`.
 
 ### `bay status [slug]`
 
@@ -111,7 +116,8 @@ Reports, per project, what exists nowhere else:
 
 - uncommitted and untracked files, naming up to ten of them;
 - every entry in the reflog of `refs/stash`;
-- branches whose commits no remote holds;
+- branches whose commits no remote holds, other than `local` when the project
+  has another remote;
 - a detached `HEAD` at a commit no remote holds;
 - a project with no remote to push to, or one git cannot read.
 
@@ -119,13 +125,15 @@ A branch also counts as stored when merging it into the remote's default branch
 would change nothing, which is what a squash merge leaves behind. The check reads
 only what the bay has fetched: no network, no merge-request lookup.
 
-It changes nothing, so it is safe to run at any time. Files in the bay root and
-directories that hold no checkout of their own are not reported. A project copied
-from a checkout with no remote of its own is judged against that checkout, so it
-can report clean while nothing is on a server; the warning says so.
+It changes no reference, tracked file, or manifest, so it is safe to run at any
+time. Files in the bay root and directories that hold no checkout of their own
+are not reported. A project copied from a checkout with no remote of its own is
+judged against that checkout, so it can report clean while nothing is on a
+server; the warning says so.
 
-`bay status` reports through its output, not its exit status: use `--json` to
-decide anything. The JSON carries the bay's `path`, `version`, `slug`,
+A dirty report is still a success and exits 0; a non-zero status means the
+command itself failed. Read the output, or use `--json`, to decide anything. The
+JSON carries the bay's `path`, `version`, `slug`,
 `created_at`, a `status` of `clean` or `dirty`, and a `projects` array whose
 entries carry `name`, `path`, `url`, `remotes`, `status`, `changes`, `stashes`,
 `branches`, `detached`, and `unreadable`.
@@ -141,7 +149,10 @@ manifest. It archives, it never deletes, so a mistake costs a restore.
 - `--force` archives anyway and names what it discarded. Use it only for a
   finding you have already judged genuinely disposable; it is not a way past an
   error message.
-- An archived bay is not a target: commands run inside one report an error.
+- `--json` reports the bay record with `discarded`, what a forced close archived
+  without it being stored anywhere else, and `warnings`.
+- An archived bay is not a target: a command that targets a bay reports an
+  error when it runs inside one.
 
 ### `bay restore <name>`
 

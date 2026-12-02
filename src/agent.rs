@@ -790,6 +790,26 @@ mod tests {
     }
 
     #[test]
+    fn instructions_point_only_at_bundled_skills() {
+        let text = instructions();
+        let prefix = "bay skills get ";
+        let mut names = Vec::new();
+        for (index, _) in text.match_indices(prefix) {
+            let rest = &text[index + prefix.len()..];
+            let end = rest
+                .find(|character: char| !(character.is_ascii_alphanumeric() || character == '-'))
+                .unwrap_or(rest.len());
+            names.push(&rest[..end]);
+        }
+
+        assert!(names.contains(&"working-in-a-bay"), "{names:?}");
+        assert!(names.contains(&"workbay"), "{names:?}");
+        for name in names {
+            assert!(Skill::find(name).is_some(), "{name} is not bundled");
+        }
+    }
+
+    #[test]
     fn bundled_skills_have_matching_frontmatter() {
         for skill in Skill::all() {
             let frontmatter = skill.frontmatter();

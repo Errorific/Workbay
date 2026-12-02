@@ -22,12 +22,12 @@ this directory.
 - Work inside this bay only. Do not modify a project library, another bay, or
   anything under `.archive`.
 - If this directory is under `.archive`, the bay has been archived. Do not work
-  there; ask the coordinator to restore it.
+  there; ask whoever manages bays to restore it.
 - A project's own `AGENTS.md` applies inside that project. Where it disagrees
   with this file about that project, follow the project.
 - Do not edit `workbay.json` or this file; they belong to `bay`.
 - Do not run `bay close`. Creating, closing, restoring, and configuring this
-  bay are the coordinator's decisions, made after work is pushed. Leave
+  bay are decisions for whoever manages bays, made after work is pushed. Leave
   committed work pushed, or say clearly what is still only in this bay, which
   `bay status` reports.
 
