@@ -15,5 +15,5 @@ Add every design document to this index in the same change that creates it.
 | Document | Description |
 |---|---|
 | [Agent guidance](agent-guidance.md) | The `AGENTS.md` seeded into a bay and the skills bundled with `bay`, including installation, updates, and version checks |
-| [Bays](bays.md) | Where bays live, the manifest that identifies one, how a command targets a bay, and how `bay create`, `bay add`, `bay status` and `bay close` work |
+| [Bays](bays.md) | Where bays live, the manifest that identifies one, how a command targets a bay, and how `bay create`, `bay add`, `bay list`, `bay status`, `bay close` and `bay restore` work |
 | [Configuration](configuration.md) | Where the user configuration lives, its format, and how it is loaded |

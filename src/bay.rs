@@ -105,7 +105,9 @@ impl ArchiveName {
 ///
 /// All of them describe a bay the same way, so they share one definition and a
 /// change reaches every output together. `slug` is the bay's name, which is
-/// the name of its directory.
+/// the name of its directory. An archived bay listed by `bay list` reports the
+/// name it had before it was moved instead, because its directory name carries
+/// the archive date.
 #[derive(Serialize)]
 struct BayView {
     path: String,
@@ -343,6 +345,148 @@ impl Restored {
     /// Renders the restored bay as JSON.
     pub fn to_json(&self) -> Result<String, Error> {
         to_json(&self.path, &self.name, &self.manifest)
+    }
+}
+
+/// Which bays a listing covers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Location {
+    /// Bays directly in the workbays root.
+    Root,
+    /// Bays in the archive.
+    Archive,
+}
+
+/// The directory whose bays a listing covers.
+fn bays_directory(root: &Path, location: Location) -> PathBuf {
+    match location {
+        Location::Root => root.to_path_buf(),
+        Location::Archive => root.join(ARCHIVE_DIRECTORY),
+    }
+}
+
+/// A bay found by `bay list`.
+#[derive(Debug)]
+pub struct Listed {
+    /// The bay's directory.
+    pub path: PathBuf,
+    /// The manifest read from it.
+    pub manifest: Manifest,
+}
+
+/// The bays `bay list` found, and what it could not report as a bay.
+#[derive(Debug)]
+pub struct Listing {
+    /// Which bays were listed.
+    pub location: Location,
+    /// The workbays root the listing came from.
+    pub root: PathBuf,
+    /// The bays found, in directory-name order.
+    pub bays: Vec<Listed>,
+    /// What could not be listed as a bay, as a clause each.
+    pub warnings: Vec<String>,
+    /// The directory the command ran from, which marks the bay holding it.
+    current: Option<PathBuf>,
+}
+
+impl Listing {
+    /// The directory the bays were found in.
+    fn directory(&self) -> PathBuf {
+        bays_directory(&self.root, self.location)
+    }
+
+    /// The name the bay's live directory has or had.
+    ///
+    /// An archived bay reports the name it had before it was moved, which is
+    /// its archive directory name without the date. A name without a date is
+    /// used whole, as an entry moved into the archive by hand is.
+    fn live_name(&self, bay: &Listed) -> OsString {
+        let entry = bay_name(&bay.path);
+        match self.location {
+            Location::Root => entry,
+            Location::Archive => without_archive_stamp_os(&entry),
+        }
+    }
+
+    /// Whether `bay` holds the directory the command ran from.
+    fn is_current(&self, bay: &Listed) -> bool {
+        self.current
+            .as_deref()
+            .is_some_and(|from| contains(&bay.path, from))
+    }
+
+    /// The date a bay's row reports: when it was created, or archived.
+    fn date(&self, bay: &Listed) -> String {
+        match self.location {
+            Location::Root => date_of(bay.manifest.created_at),
+            Location::Archive => bay
+                .manifest
+                .archived_at
+                .map(date_of)
+                .unwrap_or_else(|| "-".to_owned()),
+        }
+    }
+
+    /// Renders the listing for a person, abbreviating a path below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        let directory = abbreviate_home(&self.directory(), home);
+
+        if self.bays.is_empty() {
+            return match self.location {
+                Location::Root => format!("No bays in {directory}"),
+                Location::Archive => format!("No archived bays in {directory}"),
+            };
+        }
+
+        let heading = match self.location {
+            Location::Root => "Created",
+            Location::Archive => "Archived",
+        };
+        let names: Vec<String> = self
+            .bays
+            .iter()
+            .map(|bay| bay_name(&bay.path).to_string_lossy().into_owned())
+            .collect();
+        let width = names
+            .iter()
+            .map(|name| name.chars().count())
+            .chain(std::iter::once("Name".len()))
+            .max()
+            .unwrap_or("Name".len());
+
+        let mut out = format!("  {:<width$}  {heading}\n", "Name");
+        for (bay, name) in self.bays.iter().zip(&names) {
+            let marker = if self.is_current(bay) { "@" } else { " " };
+            out.push_str(&format!("{marker} {name:<width$}  {}\n", self.date(bay)));
+        }
+        out.push('\n');
+
+        let count = self.bays.len();
+        let noun = match (self.location, count) {
+            (Location::Root, 1) => "bay",
+            (Location::Root, _) => "bays",
+            (Location::Archive, 1) => "archived bay",
+            (Location::Archive, _) => "archived bays",
+        };
+        out.push_str(&format!("{count} {noun} in {directory}"));
+
+        out
+    }
+
+    /// Renders the listing as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        #[derive(Serialize)]
+        struct View {
+            bays: Vec<BayView>,
+        }
+
+        let bays = self
+            .bays
+            .iter()
+            .map(|bay| bay_view(&bay.path, &self.live_name(bay), &bay.manifest))
+            .collect();
+
+        Ok(serde_json::to_string_pretty(&View { bays })?)
     }
 }
 
@@ -647,6 +791,125 @@ pub fn contains(bay: &Path, directory: &Path) -> bool {
     directory.starts_with(&bay)
 }
 
+/// Lists the bays in the workbays root or in its archive.
+///
+/// A bay is found the way every other command finds one: a real directory
+/// holding a real manifest. An entry that does not qualify is reported as a
+/// warning rather than failing the listing, so one stray directory cannot hide
+/// the bays beside it.
+///
+/// `from` is the directory the command ran from, which marks the bay holding
+/// it. Nothing is created or repaired: a missing root and a missing archive are
+/// both empty listings.
+pub fn list(root: &Path, location: Location, from: Option<&Path>) -> Result<Listing, Error> {
+    let directory = bays_directory(root, location);
+
+    let mut bays = Vec::new();
+    let mut warnings = Vec::new();
+
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        // No bays have been created yet, or none has been archived, so there
+        // is nothing to list. Listing never creates the directory.
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            return Ok(Listing {
+                location,
+                root: root.to_path_buf(),
+                bays,
+                warnings,
+                current: from.map(Path::to_path_buf),
+            });
+        }
+        Err(source) => {
+            return Err(Error::ReadBay {
+                path: directory,
+                source,
+            });
+        }
+    };
+
+    for entry in entries {
+        let entry = entry.map_err(|source| Error::ReadBay {
+            path: directory.clone(),
+            source,
+        })?;
+        let path = entry.path();
+        let name = entry.file_name();
+
+        // Live discovery skips the archive by name. It is a deliberate
+        // exception to what a bay is rather than an entry that failed to be one,
+        // so it is skipped before anything reports on it. Other dot-directories
+        // are discovered like any other, because a bay renamed by hand keeps its
+        // name and a restored entry can carry a dot name.
+        if location == Location::Root && name == ARCHIVE_DIRECTORY {
+            continue;
+        }
+
+        // A failure to read one entry's type is reported rather than failing the
+        // listing, because an entry can disappear between being listed and being
+        // inspected, and the bays beside it are still worth reporting.
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(source) => {
+                warnings.push(
+                    Error::ReadBay {
+                        path: path.clone(),
+                        source,
+                    }
+                    .to_string(),
+                );
+                continue;
+            }
+        };
+        if !(file_type.is_dir() || file_type.is_symlink()) {
+            continue;
+        }
+
+        // The same rules every command targets a bay by, so a listing can only
+        // contain something another command would act on.
+        let path = match require_bay(path) {
+            Ok(path) => path,
+            Err(error) => {
+                warnings.push(error.to_string());
+                continue;
+            }
+        };
+
+        let manifest = match manifest::read(&path) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                warnings.push(error.to_string());
+                continue;
+            }
+        };
+
+        match (location, manifest.archived_at) {
+            (Location::Root, Some(_)) => warnings.push(format!(
+                "{} is live, but its manifest records it as archived; close it again to repair it",
+                path.display()
+            )),
+            (Location::Archive, None) => warnings.push(format!(
+                "{} is archived, but its manifest records no archive date",
+                path.display()
+            )),
+            _ => {}
+        }
+
+        bays.push(Listed { path, manifest });
+    }
+
+    bays.sort_by_key(|bay| bay_name(&bay.path));
+    warnings.sort();
+
+    Ok(Listing {
+        location,
+        root: root.to_path_buf(),
+        bays,
+        warnings,
+        current: from.map(Path::to_path_buf),
+    })
+}
+
 /// Confirms that a directory is a bay and returns its path.
 ///
 /// A bay is a real directory in the root holding a manifest that is a real
@@ -721,6 +984,17 @@ fn without_archive_stamp(name: &str) -> &str {
     }
 }
 
+/// The name of an archived directory with its archive date removed.
+///
+/// A name that is not valid UTF-8 cannot carry a stamp this binary wrote, so it
+/// is used whole, as a name without a stamp is.
+fn without_archive_stamp_os(name: &OsStr) -> OsString {
+    name.to_str().map_or_else(
+        || name.to_os_string(),
+        |name| without_archive_stamp(name).into(),
+    )
+}
+
 /// Whether a value has the shape [`archive_stamp`] writes.
 fn is_archive_stamp(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -730,6 +1004,14 @@ fn is_archive_stamp(value: &str) -> bool {
         && bytes[8] == b'T'
         && bytes[9..15].iter().all(u8::is_ascii_digit)
         && bytes[15] == b'Z'
+}
+
+/// The UTC date of a timestamp, as `YYYY-MM-DD`.
+fn date_of(at: Timestamp) -> String {
+    at.to_zoned_datetime(TimeZone::UTC)
+        .datetime()
+        .date()
+        .to_string()
 }
 
 /// The current time, truncated to the second.
@@ -2012,5 +2294,445 @@ mod tests {
                 "/home/woba/workbays"
             );
         }
+    }
+
+    /// The directory names of the bays in a listing, in the order it reports
+    /// them.
+    fn names(listing: &Listing) -> Vec<String> {
+        listing
+            .bays
+            .iter()
+            .map(|bay| bay_name(&bay.path).to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn lists_live_bays_in_name_order() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_bay(&root.join("zebra"));
+        write_bay(&root.join("alpha"));
+        write_archived(&root, "20261117T221412Z-archived");
+        fs::write(root.join("notes.md"), "notes\n").expect("writes a file");
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), ["alpha", "zebra"]);
+        assert!(listing.warnings.is_empty());
+    }
+
+    #[test]
+    fn lists_archived_bays_in_name_order() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_archived(&root, "20261130T090500Z-later");
+        write_archived(&root, "20261117T221412Z-earlier");
+        write_bay(&root.join("live"));
+
+        let listing = list(&root, Location::Archive, None).expect("lists");
+
+        assert_eq!(
+            names(&listing),
+            ["20261117T221412Z-earlier", "20261130T090500Z-later"]
+        );
+        assert!(listing.warnings.is_empty());
+    }
+
+    #[test]
+    fn describes_a_live_listing_as_a_table() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_bay(&root.join("zebra"));
+        write_bay(&root.join("alpha"));
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(
+            listing.describe(None),
+            format!(
+                "  Name   Created\n  alpha  2026-11-16\n  zebra  2026-11-16\n\n2 bays in {}",
+                root.display()
+            )
+        );
+    }
+
+    #[test]
+    fn describes_an_archived_listing_with_the_restore_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = write_archived(&root, "20261117T221412Z-fix-retry");
+
+        let listing = list(&root, Location::Archive, None).expect("lists");
+
+        assert_eq!(
+            listing.describe(None),
+            format!(
+                "  Name                        Archived\n  20261117T221412Z-fix-retry  2026-11-20\n\n1 archived bay in {}",
+                root.join(ARCHIVE_DIRECTORY).display()
+            )
+        );
+        assert_eq!(listing.bays[0].path, archived);
+    }
+
+    #[test]
+    fn describes_an_empty_listing() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        assert_eq!(
+            list(&root, Location::Root, None)
+                .expect("lists")
+                .describe(None),
+            format!("No bays in {}", root.display())
+        );
+        assert_eq!(
+            list(&root, Location::Archive, None)
+                .expect("lists")
+                .describe(None),
+            format!(
+                "No archived bays in {}",
+                root.join(ARCHIVE_DIRECTORY).display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_missing_root_is_an_empty_listing_that_creates_nothing() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert!(listing.bays.is_empty());
+        assert!(listing.warnings.is_empty());
+        assert!(!root.exists(), "listing created the root");
+    }
+
+    #[test]
+    fn a_missing_archive_is_an_empty_listing_that_creates_nothing() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+
+        let listing = list(&root, Location::Archive, None).expect("lists");
+
+        assert!(listing.bays.is_empty());
+        assert!(listing.warnings.is_empty());
+        assert!(!root.join(ARCHIVE_DIRECTORY).exists());
+    }
+
+    #[test]
+    fn a_root_that_is_not_a_directory_is_an_error() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::write(&root, "not a directory").expect("writes a file");
+
+        let error = list(&root, Location::Root, None).expect_err("fails");
+
+        assert!(matches!(error, Error::ReadBay { path, .. } if path == root));
+    }
+
+    #[test]
+    fn lists_a_live_bay_with_a_dot_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_bay(&root.join(".hidden"));
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), [".hidden"]);
+        assert!(listing.warnings.is_empty());
+    }
+
+    #[test]
+    fn an_archive_that_is_not_a_directory_is_an_error() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(&root).expect("creates the root");
+        let archive = root.join(ARCHIVE_DIRECTORY);
+        fs::write(&archive, "not a directory").expect("writes a file");
+
+        let error = list(&root, Location::Archive, None).expect_err("fails");
+
+        assert!(matches!(error, Error::ReadBay { path, .. } if path == archive));
+    }
+
+    #[test]
+    fn warns_about_a_directory_that_is_not_a_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let stray = root.join("stray");
+        fs::create_dir_all(&stray).expect("creates the directory");
+        write_bay(&root.join("fix-retry"));
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), ["fix-retry"]);
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains("the directory has no workbay.json manifest"),
+            "{}",
+            listing.warnings[0]
+        );
+    }
+
+    #[test]
+    fn warns_about_a_dot_directory_that_is_not_a_bay() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(root.join(".git")).expect("creates the directory");
+        write_bay(&root.join("fix-retry"));
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), ["fix-retry"]);
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains(".git")
+                && listing.warnings[0].contains("the directory has no workbay.json manifest"),
+            "{}",
+            listing.warnings[0]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warns_about_a_symbolic_link_in_the_root() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let real = root.join("fix-retry");
+        write_bay(&real);
+        symlink(&real, root.join("linked")).expect("links the bay");
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), ["fix-retry"]);
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains("symbolic link"),
+            "{}",
+            listing.warnings[0]
+        );
+    }
+
+    #[test]
+    fn warns_about_a_manifest_it_cannot_parse() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let broken = root.join("broken");
+        write_bay(&broken);
+        fs::write(broken.join(manifest::FILE_NAME), "not json").expect("writes the manifest");
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert!(listing.bays.is_empty());
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains("parsing manifest"),
+            "{}",
+            listing.warnings[0]
+        );
+    }
+
+    #[test]
+    fn warns_about_a_live_bay_that_records_an_archive_date() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let stale = root.join("fix-retry");
+        fs::create_dir_all(&stale).expect("creates the bay");
+        manifest::write(&stale, &archived_manifest()).expect("writes the manifest");
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(names(&listing), ["fix-retry"]);
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains("close it again to repair it"),
+            "{}",
+            listing.warnings[0]
+        );
+    }
+
+    #[test]
+    fn warns_about_an_archived_bay_that_records_no_archive_date() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = root
+            .join(ARCHIVE_DIRECTORY)
+            .join("20261117T221412Z-fix-retry");
+        fs::create_dir_all(&archived).expect("creates the archive entry");
+        manifest::write(&archived, &manifest()).expect("writes the manifest");
+
+        let listing = list(&root, Location::Archive, None).expect("lists");
+
+        assert_eq!(names(&listing), ["20261117T221412Z-fix-retry"]);
+        assert_eq!(listing.warnings.len(), 1);
+        assert!(
+            listing.warnings[0].contains("records no archive date"),
+            "{}",
+            listing.warnings[0]
+        );
+        assert!(
+            listing
+                .describe(None)
+                .contains("20261117T221412Z-fix-retry  -\n"),
+            "{}",
+            listing.describe(None)
+        );
+    }
+
+    #[test]
+    fn marks_the_bay_that_holds_the_working_directory() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+        let project = bay.join("project-x").join("src");
+        fs::create_dir_all(&project).expect("creates the nested directory");
+
+        let listing = list(&root, Location::Root, Some(&project)).expect("lists");
+
+        assert!(listing.describe(None).contains("@ fix-retry"));
+    }
+
+    #[test]
+    fn does_not_mark_a_bay_that_does_not_hold_the_working_directory() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+        let sibling = root.join("other-bay");
+        write_bay(&sibling);
+
+        let listing = list(&root, Location::Root, Some(&sibling)).expect("lists");
+
+        assert!(!listing.describe(None).contains("@ fix-retry"));
+    }
+
+    #[test]
+    fn marks_the_archived_bay_that_holds_the_working_directory() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = write_archived(&root, "20261117T221412Z-fix-retry");
+
+        let listing = list(&root, Location::Archive, Some(&archived)).expect("lists");
+
+        assert!(
+            listing
+                .describe(None)
+                .contains("@ 20261117T221412Z-fix-retry")
+        );
+    }
+
+    #[test]
+    fn sorts_the_warnings_it_reports() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(root.join("zebra")).expect("creates the directory");
+        fs::create_dir_all(root.join("alpha")).expect("creates the directory");
+
+        let listing = list(&root, Location::Root, None).expect("lists");
+
+        assert_eq!(listing.warnings.len(), 2);
+        assert!(
+            listing.warnings[0].contains("alpha"),
+            "{}",
+            listing.warnings[0]
+        );
+        assert!(
+            listing.warnings[1].contains("zebra"),
+            "{}",
+            listing.warnings[1]
+        );
+    }
+
+    #[test]
+    fn json_lists_the_bays_as_an_array() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_bay(&root.join("fix-retry"));
+
+        let value: serde_json::Value = serde_json::from_str(
+            &list(&root, Location::Root, None)
+                .expect("lists")
+                .to_json()
+                .expect("renders"),
+        )
+        .expect("parses");
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "bays": [{
+                    "path": root.join("fix-retry"),
+                    "version": manifest::VERSION,
+                    "slug": "fix-retry",
+                    "created_at": "2026-11-16T05:12:34Z",
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn json_names_an_archived_bay_without_its_archive_date() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archived = write_archived(&root, "20261117T221412Z-fix-retry");
+
+        let value: serde_json::Value = serde_json::from_str(
+            &list(&root, Location::Archive, None)
+                .expect("lists")
+                .to_json()
+                .expect("renders"),
+        )
+        .expect("parses");
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "bays": [{
+                    "path": archived,
+                    "version": manifest::VERSION,
+                    "slug": "fix-retry",
+                    "created_at": "2026-11-16T05:12:34Z",
+                    "archived_at": "2026-11-20T01:02:03Z",
+                }],
+            })
+        );
+    }
+
+    #[test]
+    fn json_uses_an_archive_name_without_a_stamp_whole() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        write_archived(&root, "manual-entry");
+
+        let value: serde_json::Value = serde_json::from_str(
+            &list(&root, Location::Archive, None)
+                .expect("lists")
+                .to_json()
+                .expect("renders"),
+        )
+        .expect("parses");
+
+        assert_eq!(value["bays"][0]["slug"], serde_json::json!("manual-entry"));
+    }
+
+    #[test]
+    fn json_lists_no_bays_as_an_empty_array() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        let value: serde_json::Value = serde_json::from_str(
+            &list(&root, Location::Root, None)
+                .expect("lists")
+                .to_json()
+                .expect("renders"),
+        )
+        .expect("parses");
+
+        assert_eq!(value, serde_json::json!({"bays": []}));
     }
 }

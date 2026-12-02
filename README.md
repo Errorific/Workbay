@@ -57,6 +57,7 @@ The initial command set:
 |---|---|
 | `bay create <slug>` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
+| `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name>` | Put an archived bay back in the workbays root |
@@ -65,14 +66,15 @@ The initial command set:
 | `bay skills install` | Install bundled agent skills into `~/.agents` |
 | `bay skills update` | Refresh installed agent skills |
 
-The command set is landing one command at a time. `bay add` either clones from
-the URL it is given or copies a checkout from a project library; keeping a
-library pristine and running a project's setup are not implemented yet. `bay
-status` reports the bay it targets, its manifest, and what each of its projects
-holds that exists nowhere else: uncommitted and untracked files, stashes,
-branches with commits on no remote, a detached `HEAD`, and a project with no
-remote to push to or one git cannot inspect. Files in the bay root and
-directories that hold no git checkout are not reported yet.
+The command set is landing one command at a time. `bay list` reports the bays
+that exist, so a bay can be found without already knowing its name. `bay add`
+either clones from the URL it is given or copies a checkout from a project
+library; keeping a library pristine and running a project's setup are not
+implemented yet. `bay status` reports the bay it targets, its manifest, and what
+each of its projects holds that exists nowhere else: uncommitted and untracked
+files, stashes, branches with commits on no remote, a detached `HEAD`, and a
+project with no remote to push to or one git cannot inspect. Files in the bay
+root and directories that hold no git checkout are not reported yet.
 
 Creating a bay:
 
@@ -114,6 +116,34 @@ The copy shares its file data with that checkout, starts on the project's
 default branch with nothing uncommitted, and keeps the checkout's `origin` while
 adding a `local` remote that points back at it. Only the immediate children of
 each configured library are searched.
+
+Listing the bays takes no name. The `@` marks the bay the working directory is
+in, and the date is when the bay was created:
+
+```console
+$ bay list
+  Name            Created
+@ fix-retry       2026-12-01
+  invoice-import  2026-12-01
+
+2 bays in ~/workbays
+```
+
+`bay list --archived` reports the archive instead, where each row's name is the
+argument `bay restore` takes:
+
+```console
+$ bay list --archived
+  Name                       Archived
+  20261201T094822Z-old-task  2026-12-01
+
+1 archived bay in ~/workbays/.archive
+```
+
+`bay list` reads directory entries and manifests and nothing else. It runs no
+git command and reports no project status. A directory that is not a bay is
+reported on stderr rather than listed, and a missing root is an empty listing
+rather than an error.
 
 Closing it moves it out of the way rather than deleting it, so a mistake costs
 a restore rather than the work. It refuses while a project still holds work that
