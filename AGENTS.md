@@ -44,7 +44,8 @@ subdirectory.
   with it: update `skills/workbay/SKILL.md` always, and
   `skills/working-in-a-bay/SKILL.md` when the change affects how an agent works
   in a bay. Bump a skill's `metadata.version` when that skill changes, since
-  installed copies are compared against it.
+  installed copies are compared against it, and leave it alone for revisions
+  made while the change is under review.
 - Use `--` rather than Unicode em dashes, language identifiers on fenced code
   blocks, pipe tables, and relative links between documents.
 

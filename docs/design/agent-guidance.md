@@ -75,9 +75,16 @@ metadata:
 
 A version changes only when its skill changes, so a point release of `bay` that
 does not touch a skill does not require an update. Versions are numeric and
-dot-separated so `bay` can order them; a date is the convention. A test fails
-when a bundled skill's version is not numeric. The version is what `bay create`,
-`bay skills list`, and `bay skills update` compare against an installed copy.
+dot-separated so `bay` can order them, and a UTC date is the convention:
+`YYYY.MM.DD`, extended to `YYYY.MM.DD.hhmm` when two releases carry the same
+date. Components compare numerically, so a version with a time sorts after the
+same date without one. A test fails when a bundled skill's version is not
+numeric. The version is what `bay create`, `bay skills list`, and
+`bay skills update` compare against an installed copy.
+
+Versions are stamped when a release is cut, and Workbay has no release process
+yet. Until then a change sets the version it expects the release to carry, and
+revisions made while that change is under review do not move it.
 
 Frontmatter values are one-line scalars. Values containing a colon or other
 punctuation that YAML would reinterpret are JSON-quoted, and the reader unescapes
@@ -130,7 +137,9 @@ Both commands work through the bundled skills in bundle order and stop at the
 first failure. A refusal for one skill leaves the skills after it untouched, and
 a skill written before the failure stays written, so a partial run is visible
 only from the error: nothing is printed for the skills that were reached.
-`--force` applies to every skill, so it is also the way past one refusal.
+`--force` applies to every skill, so it also gets past a version-downgrade
+refusal. It does not replace a file with no readable frontmatter or one with
+another name; `bay skills install --force` does that.
 
 The output is one line per skill for a person, and an array of records for
 `--json`. `get` prints the raw file without decoration so it can be redirected

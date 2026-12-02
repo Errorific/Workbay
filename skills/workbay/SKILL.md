@@ -116,14 +116,16 @@ Reports, per project, what exists nowhere else:
 
 - uncommitted and untracked files, naming up to ten of them;
 - every entry in the reflog of `refs/stash`;
-- branches whose commits no remote holds, other than `local` when the project
-  has another remote;
+- branches whose commits no remote holds;
 - a detached `HEAD` at a commit no remote holds;
 - a project with no remote to push to, or one git cannot read.
 
-A branch also counts as stored when merging it into the remote's default branch
-would change nothing, which is what a squash merge leaves behind. The check reads
-only what the bay has fetched: no network, no merge-request lookup.
+A branch or a detached `HEAD` also counts as stored when merging it into the
+remote's default branch would change nothing, which is what a squash merge leaves
+behind. The `local` remote does not count as one holding work when the project
+has another remote, because it names the checkout the project was copied from.
+The check reads only what the bay has fetched: no network, no merge-request
+lookup.
 
 It changes no reference, tracked file, or manifest, so it is safe to run at any
 time. Files in the bay root and directories that hold no checkout of their own
@@ -141,8 +143,9 @@ entries carry `name`, `path`, `url`, `remotes`, `status`, `changes`, `stashes`,
 ### `bay close [slug] [--force]`
 
 Archives a bay by moving its directory to
-`<root>/.archive/<UTC timestamp>-<slug>`, and records the archive date in the
-manifest. It archives, it never deletes, so a mistake costs a restore.
+`<root>/.archive/<UTC timestamp>-<name>`, where the name is the bay's directory
+name, and records the archive date in the manifest. It archives, it never
+deletes, so a mistake costs a restore.
 
 - Without `--force` it refuses while `status` finds anything, naming what it
   found. Push the work, or deal with it, rather than forcing.
@@ -156,9 +159,10 @@ manifest. It archives, it never deletes, so a mistake costs a restore.
 
 ### `bay restore <name>`
 
-Takes an archive entry's name, including the archive date, and moves the bay back
-to `<root>/<slug>` under the name it had before. It refuses when something
-already holds that name.
+Takes an archive entry's name, which is the archive date and the name the bay
+had, or just the name for an entry moved into the archive by hand. It moves the
+bay back to `<root>/<slug>` under the name it had before, and refuses when
+something already holds that name.
 
 ### `bay config init|show`
 

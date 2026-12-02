@@ -80,8 +80,10 @@ cargo build --release                        # Size-tuned release binary
 
 - Every change ships with tests covering its behavior.
 - Each bundled skill's frontmatter records that skill's own version,
-  independent of `Cargo.toml`. A test fails when a version is not numeric. Bump
-  a skill's version only when that skill changes.
+  independent of `Cargo.toml`. A version is a UTC date, `YYYY.MM.DD`, or
+  `YYYY.MM.DD.hhmm` when two releases carry the same date. A test fails when a
+  version is not numeric. Bump a skill's version only when that skill changes,
+  and not for revisions made while the change is under review.
 - Tests exercise real `git` against repositories created in temporary
   directories. They never read or write a real project library, bay, or archive.
 - The safety check guards against data loss, so every condition it reports

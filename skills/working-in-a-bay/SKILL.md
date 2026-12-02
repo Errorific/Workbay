@@ -68,8 +68,12 @@ bay add git@github.com:owner/repo.git
   and exists so branches the copy dropped can be recovered.
 - `bay status` reports what the projects in this bay hold that exists nowhere
   else: uncommitted and untracked files, stashes, branches no remote holds, a
-  detached `HEAD`, and a project that cannot be read. It changes nothing, so run
-  it as often as you like, from anywhere in the bay.
+  detached `HEAD`, and a project that cannot be read. It changes no reference,
+  tracked file, or manifest, so run it as often as you like, from anywhere in
+  the bay.
+- A branch's commits are also stored when merging it into the remote's default
+  branch would change nothing, which is what a squash merge leaves behind. The
+  `local` remote does not count as a remote when the project has another one.
 - A project copied from a checkout that had no remote of its own is judged
   against that checkout, so `bay status` can call it clean while nothing is on a
   server. It warns when that is the case.
@@ -83,7 +87,7 @@ bay add git@github.com:owner/repo.git
 - Leave the work committed. Push branches that are ready.
 - Say clearly what is committed and pushed, and what is not.
 - Do not run `bay close`. The coordinator archives the bay after checking it,
-  and it refuses to archive work that exists only here.
+  and it refuses while `status` finds anything.
 - Scratch files at the bay root are fine to leave. They are archived with the
   bay.
 

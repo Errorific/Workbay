@@ -839,6 +839,11 @@ mod tests {
         assert!(version("2026.11.30") < version("2026.11.30.1"));
         assert!(version("2026.09.30") < version("2026.10.01"));
         assert_eq!(version("2026.11.30"), version("2026.11.30"));
+
+        // A date with a release time sorts after the same date without one.
+        assert!(version("2026.12.02") < version("2026.12.02.0905"));
+        assert!(version("2026.12.02.0905") < version("2026.12.02.1435"));
+        assert!(version("2026.12.02.1435") < version("2026.12.03"));
     }
 
     #[test]
