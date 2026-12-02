@@ -44,10 +44,37 @@ projects a task needs is left to the agent.
 
 ## Installation
 
-Workbay is in early development and has no release yet. It is written in Rust
-and will install as a single small binary with no runtime dependencies beyond
-`git` 2.38 or newer, which is what the status check needs to merge a branch in
-memory.
+Each release publishes `bay` for x86_64 and aarch64 Linux, linked statically
+against musl so the binary does not depend on the distribution's glibc, and for
+Apple silicon macOS. Download the archive for your platform from the
+[latest release](https://github.com/Errorific/Workbay/releases/latest) and put
+`bay` on your `PATH`:
+
+```console
+$ tar -xzf bay-0.1.0-aarch64-apple-darwin.tar.gz
+$ install -m 755 bay-0.1.0-aarch64-apple-darwin/bay ~/.local/bin/bay
+```
+
+Every archive is listed in `SHA256SUMS` in the same release, so it can be
+checked before use:
+
+```console
+$ shasum -a 256 --check SHA256SUMS
+```
+
+The archives are not signed or notarised, so macOS refuses a copy that a
+browser downloaded: `xattr -d com.apple.quarantine bay` clears the attribute,
+and a `curl` download never sets it.
+
+`bay` has no runtime dependencies beyond `git` 2.38 or newer, which is what the
+status check needs to merge a branch in memory. Both bundled agent skills are
+compiled into the binary, so the archive is the whole install.
+
+Intel macOS is not built. Build from source on any platform instead:
+
+```console
+$ cargo install --git https://github.com/Errorific/Workbay.git
+```
 
 ## Usage
 
@@ -226,6 +253,7 @@ rules.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) -- how the system fits together
 - [CONTRIBUTING.md](CONTRIBUTING.md) -- how to work on Workbay
+- [CHANGELOG.md](CHANGELOG.md) -- notable changes in each release
 - [docs/](docs/) -- user guides, design specifications, decisions, and research
 
 ## License

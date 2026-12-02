@@ -1,0 +1,36 @@
+#!/bin/sh
+# Refuses to push a version tag that the changelog does not describe, so a tag
+# cannot reach GitHub without a release section to publish it with.
+#
+# Enable once per clone with `git config core.hooksPath .githooks`. The release
+# workflow runs the same checks again, because a hook only protects the clone
+# that enabled it and `git push --no-verify` skips it.
+
+set -eu
+
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+	case "$local_ref" in
+	refs/tags/v*) ;;
+	*) continue ;;
+	esac
+
+	# A deleted tag has no commit to read a changelog from.
+	case "$local_sha" in
+	*[!0]*) ;;
+	*) continue ;;
+	esac
+
+	version="${local_ref#refs/tags/v}"
+
+	if git show "${local_ref}:CHANGELOG.md" 2>/dev/null |
+		grep -Eq "^## \[${version}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$"; then
+		continue
+	fi
+
+	printf 'refusing to push %s: CHANGELOG.md has no "## [%s] - YYYY-MM-DD" section\n' \
+		"$local_ref" "$version" >&2
+	printf 'Move the Unreleased entries into a section for %s before tagging.\n' \
+		"$version" >&2
+	printf 'See docs/development/releasing.md.\n' >&2
+	exit 1
+done

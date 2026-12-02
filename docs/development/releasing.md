@@ -1,0 +1,107 @@
+# Releasing Workbay
+
+How a version of `bay` becomes a GitHub release. The changelog rules are in
+[CONTRIBUTING.md](../../CONTRIBUTING.md); this is the mechanics.
+
+## What a release has to agree on
+
+| Where | Holds |
+|---|---|
+| `Cargo.toml` | The version `bay --version` reports |
+| `CHANGELOG.md` | A `## [<version>] - <date>` section describing it |
+| The tag | `v<version>` |
+
+All three are checked before anything is built, so a mismatch fails the release
+rather than publishing something mislabelled.
+
+## Cutting a release
+
+1. Bump `version` in `Cargo.toml`, then run `cargo build` so `Cargo.lock`
+   follows. (`--locked` fails here, because the lock still names the old
+   version.) This is the only place a release version is written; the binary
+   reports it through `clap`.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [<version>] - <date>`,
+   add a new empty `## [Unreleased]` above it, and add the `[unreleased]` and
+   `[<version>]` comparison links at the bottom.
+3. Commit both, open a pull request, and merge it. `cargo test` fails while the
+   version and the changelog section disagree, so the pull request cannot merge
+   without them.
+4. Tag the merged commit on `main` and push the tag:
+
+   ```console
+   $ git switch main && git pull
+   $ git tag --annotate v0.1.0 --message "Workbay 0.1.0"
+   $ git push origin v0.1.0
+   ```
+
+5. The [release workflow](../.github/workflows/release.yml) verifies the tag,
+   tests and builds each target, and creates a **draft** release with the
+   archives, `SHA256SUMS`, and release notes taken from the changelog section.
+6. Check the draft, then publish it:
+
+   ```console
+   $ gh release edit v0.1.0 --draft=false
+   ```
+
+Publishing is a separate step on purpose while the release process is new: the
+artifacts and notes can be inspected before anyone can download them.
+
+## Gates
+
+GitHub cannot validate a tag as it is created. Tag protection rules can restrict
+who creates `v*` tags, but not what the tag contains, so every content check has
+to run after the tag exists. There are three, in the order they run:
+
+| Gate | Runs | Catches |
+|---|---|---|
+| [`tests/changelog.rs`](../../tests/changelog.rs) | Every `cargo test`, including CI on each pull request | A `Cargo.toml` version with no dated changelog section |
+| `verify` job in `release.yml` | Tag push, before any build | Tag not matching `Cargo.toml`, no changelog section for the tag, tag not on `main` |
+| [`.githooks/pre-push`](../../.githooks/pre-push) | Commit or tag push, locally | A `v*` tag without a changelog section, before it leaves the machine |
+
+The first gate is the one that matters: it fails on the release pull request,
+before a tag exists at all. The `verify` job is the backstop for a tag pushed
+from a clone with the hook disabled, or with `git push --no-verify`.
+
+The hook is the only check that can run before the tag reaches GitHub. It is
+not installed automatically, because git does not version hook installation:
+
+```console
+$ git config core.hooksPath .githooks
+```
+
+## Targets
+
+| Archive | Built on | Notes |
+|---|---|---|
+| `bay-<version>-x86_64-unknown-linux-musl.tar.gz` | `ubuntu-latest` | Static, so it does not depend on the distribution's glibc |
+| `bay-<version>-aarch64-unknown-linux-musl.tar.gz` | `ubuntu-24.04-arm` | Static |
+| `bay-<version>-aarch64-apple-darwin.tar.gz` | `macos-latest` | Apple silicon only; Intel macOS is not built |
+
+Each archive holds the `bay` binary and `LICENSE`. `SHA256SUMS` covers all
+three. The binary bundles both agent skills, so the archive is the whole
+install.
+
+Targets are built natively: no cross-compilation is involved, which is why each
+target can run its own tests before it is packaged. The musl targets need no
+external toolchain beyond `rustup target add`.
+
+## Recovering from a bad tag
+
+- Nothing published yet, because the release is still a draft:
+  `gh release delete v0.1.0 --cleanup-tag` removes the draft and the tag. Fix
+  `main`, then tag again.
+- Published: do not rewrite the tag. Release the fix as the next patch version,
+  and mark the broken section `[YANKED]` in the changelog the way Keep a
+  Changelog describes.
+
+Re-running the workflow for a tag that already has a draft refreshes that draft
+and replaces its assets, so a failed job can be retried without cleanup.
+
+## Known limits
+
+- The archives are not signed or notarised. macOS quarantines a file downloaded
+  by a browser and then refuses to run an unsigned `bay`; `xattr -d
+  com.apple.quarantine bay` clears it, and a `curl` download never sets it.
+  Signing needs an Apple Developer account and is not set up.
+- Nothing is published to crates.io, so there is no `cargo install workbay`.
+  Installing from source uses `cargo install --git`.

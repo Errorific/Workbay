@@ -49,6 +49,10 @@ subdirectory.
   under review.
 - Use `--` rather than Unicode em dashes, language identifiers on fenced code
   blocks, pipe tables, and relative links between documents.
+- Record notable user-facing changes under `## [Unreleased]` in `CHANGELOG.md`
+  in the same change. The gates that refuse a release without a matching
+  changelog section are in
+  [docs/development/releasing.md](docs/development/releasing.md).
 
 ## Code Conventions
 
