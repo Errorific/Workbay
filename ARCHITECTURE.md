@@ -103,17 +103,17 @@ The major responsibilities are:
 - **The CLI's `--json` output and the manifest are the integration contract.**
   Other tools learn about bays by calling `bay`, not by linking against it.
 - **Agent guidance comes from the binary.** A bay's `AGENTS.md` points at
-  `bay skills get`, and an installed skill records the skill's own version, so a
-  `bay` release that does not change the skill does not require an update. A bay
-  never carries its own copy of the skill, so there is one source of truth and a
-  stale installed copy is detectable.
+  `bay skills get`, and each installed skill records its own version, so a `bay`
+  release that does not change a skill does not require an update. A bay never
+  carries its own copy of a skill, so there is one source of truth and a stale
+  installed copy is detectable.
 
 ## Cross-Cutting Concerns
 
 - **Distribution.** `bay` ships as a single small Rust binary with fast startup,
   since agents call commands such as `bay status` repeatedly. The binary also
   carries the agent guidance: `bay create` seeds `AGENTS.md`, and `bay skills`
-  prints or installs the bundled skill. See
+  prints or installs the bundled skills. See
   [Implement bay in Rust](docs/decisions/2026-11-02-implement-bay-in-rust.md).
 - **Squash merges.** Branches merged by squash, with the source branch deleted,
   look unpushed to git. The safety check also treats a branch as stored when

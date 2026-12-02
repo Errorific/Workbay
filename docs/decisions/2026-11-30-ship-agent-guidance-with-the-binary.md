@@ -5,6 +5,7 @@ status: accepted
 references:
   - ../design/agent-guidance.md
   - ../research/agent-skill-distribution.md
+  - 2026-12-02-separate-the-tool-reference-from-bay-conduct.md
 superseded_by: null
 ---
 

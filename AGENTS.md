@@ -39,6 +39,14 @@ subdirectory.
   ADR that supersedes the old one.
 - Keep `ARCHITECTURE.md` short and stable. Put volatile details in
   `docs/design/` or `docs/development/`.
+- The skills in `skills/` are agent-facing: `workbay` documents the command
+  surface, and `working-in-a-bay` documents conduct inside a bay. Change a
+  command, flag, or behavior and the matching skill changes with it: update
+  `skills/workbay/SKILL.md` always, and `skills/working-in-a-bay/SKILL.md` when
+  the change affects how an agent works in a bay. Bump a skill's
+  `metadata.version` when that skill changes, since installed copies are
+  compared against it, and leave it alone for revisions made while the change is
+  under review.
 - Use `--` rather than Unicode em dashes, language identifiers on fenced code
   blocks, pipe tables, and relative links between documents.
 
