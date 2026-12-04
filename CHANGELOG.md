@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A Homebrew tap, `Errorific/workbay`, installs `bay` on Apple silicon macOS and
+  on Homebrew for Linux with `brew install Errorific/workbay/bay`, and upgrades
+  it with `brew upgrade`. The formula installs the published archives rather
+  than building them.
+
+### Changed
+
+- The README installs with `curl` rather than a browser download, and the
+  `xattr` step now appears only for a copy that a browser downloaded. A copy
+  fetched by a browser is quarantined, which macOS responds to by killing the
+  unsigned binary rather than by prompting.
+
 ## [0.1.0] - 2026-12-02
 
 The first release.

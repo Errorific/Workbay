@@ -5,6 +5,7 @@ status: accepted
 references:
   - 2026-11-02-implement-bay-in-rust.md
   - 2026-11-30-ship-agent-guidance-with-the-binary.md
+  - 2026-12-04-add-a-homebrew-tap.md
   - ../development/releasing.md
 superseded_by: null
 ---

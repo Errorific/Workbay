@@ -46,6 +46,24 @@ rather than publishing something mislabelled.
 Publishing is a separate step on purpose while the release process is new: the
 artifacts and notes can be inspected before anyone can download them.
 
+## Bumping the tap
+
+The [Homebrew tap](https://github.com/Errorific/homebrew-workbay) pins a `url`
+and `sha256` for each platform, so it serves the previous version until those
+are bumped. The tap's `brew bump` workflow runs daily and opens a pull request
+with the change. To start it immediately rather than wait for the schedule,
+dispatch it:
+
+```console
+$ gh workflow run autobump.yml --repo Errorific/homebrew-workbay
+```
+
+Dispatching needs a token with the `workflow` scope, which is not part of the
+`repo` scope used for everything else here. Merge the pull request once its
+checks pass, then `brew update && brew upgrade bay` offers the new version. A
+release that nobody bumps stays out of the tap, which is the one thing about a
+release that is not finished when the draft is published.
+
 ## Gates
 
 GitHub cannot validate a tag as it is created. Tag protection rules can restrict
@@ -79,7 +97,9 @@ $ git config core.hooksPath .githooks
 
 Each archive holds the `bay` binary and `LICENSE`. `SHA256SUMS` covers all
 three. The binary bundles both agent skills, so the archive is the whole
-install.
+install. The Homebrew formula installs these same archives rather than building
+anything, so a target that is not published here is not available through the
+tap either.
 
 Each target is compiled and its tests are run on a runner of the same
 architecture, so no archive is packaged without its tests having passed on that
@@ -108,8 +128,10 @@ correction is a new version.
 ## Known limits
 
 - The archives are not signed or notarised. macOS quarantines a file downloaded
-  by a browser and then refuses to run an unsigned `bay`; `xattr -d
-  com.apple.quarantine bay` clears it, and a `curl` download never sets it.
+  by a browser and then refuses to run the unsigned `bay`; `xattr -d
+  com.apple.quarantine bay` clears it. A `curl` download never sets the
+  attribute, and neither does Homebrew, so the tap and the `curl` recipe in the
+  README avoid it entirely.
   Signing needs an Apple Developer account and is not set up.
 - Nothing is published to crates.io, so there is no `cargo install workbay`.
   Installing from source uses `cargo install --git`.
