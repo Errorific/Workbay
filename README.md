@@ -44,45 +44,68 @@ projects a task needs is left to the agent.
 
 ## Installation
 
-Each release publishes `bay` for x86_64 and aarch64 Linux, linked statically
-against musl so the binary does not depend on the distribution's glibc, and for
-Apple silicon macOS. Download the archive for your platform from the
-[latest release](https://github.com/Errorific/Workbay/releases/latest) and put
-`bay` on your `PATH`:
+Supported platforms are Apple silicon macOS, and Linux on x86_64 or aarch64.
+
+### Homebrew
+
+On macOS, and on Linux where Homebrew is installed:
 
 ```console
-$ tar -xzf "bay-<version>-aarch64-apple-darwin.tar.gz"
-$ mkdir -p ~/.local/bin
-$ install -m 755 "bay-<version>-aarch64-apple-darwin/bay" ~/.local/bin/bay
+$ brew install Errorific/workbay/bay
+$ bay skills install
 ```
 
-Replace `<version>` with the version you downloaded, which is part of both the
-archive name and the directory inside it.
+Homebrew asks once whether to trust a third-party tap, and accepting is what
+allows the formula to run. The
+[`Errorific/homebrew-workbay`](https://github.com/Errorific/homebrew-workbay) tap
+installs the same prebuilt archive that is described below, and Homebrew fetches
+it with `curl`, so the binary never carries the `com.apple.quarantine` attribute
+that stops macOS running a browser download.
 
-Every archive is listed in `SHA256SUMS` in the same release. Run the check in the
-directory holding the archive you downloaded: `--ignore-missing` skips the ones
-you did not download, and on GNU coreutils the equivalent is
-`sha256sum --check --ignore-missing SHA256SUMS`.
+### Archive
+
+Every release publishes `bay` for Apple silicon macOS, and for x86_64 and aarch64
+Linux linked statically against musl so the binary does not depend on the
+distribution's glibc. Download with `curl` rather than a browser, which records
+no quarantine attribute:
 
 ```console
+$ version=<version>
+$ target=aarch64-apple-darwin
+$ curl -fLO "https://github.com/Errorific/Workbay/releases/download/v${version}/bay-${version}-${target}.tar.gz"
+$ curl -fLO "https://github.com/Errorific/Workbay/releases/download/v${version}/SHA256SUMS"
 $ shasum -a 256 --check --ignore-missing SHA256SUMS
-bay-<version>-aarch64-apple-darwin.tar.gz: OK
+$ tar -xzf "bay-${version}-${target}.tar.gz"
+$ mkdir -p ~/.local/bin
+$ install -m 755 "bay-${version}-${target}/bay" ~/.local/bin/bay
 ```
 
-The archives are not signed or notarised, so macOS refuses a copy that a
-browser downloaded: `xattr -d com.apple.quarantine bay` clears the attribute,
-and a `curl` download never sets it.
+Set `target` to `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` for
+Linux. On GNU coreutils the checksum command is
+`sha256sum --check --ignore-missing SHA256SUMS`. The archives are not signed or
+notarised, so a copy a browser downloaded must have its attribute cleared before
+macOS will run it:
 
-`bay` has no runtime dependencies beyond `git` 2.38 or newer, which is what the
-status check needs to merge a branch in memory. Both bundled agent skills are
-compiled into the binary, so the archive is the whole install.
+```console
+$ xattr -d com.apple.quarantine ~/.local/bin/bay
+```
 
-Intel macOS is not built. Build from source on any platform instead, which
-needs a Rust toolchain:
+### From source
+
+Intel macOS and Windows are not built. Building from source works on any
+platform and needs a Rust toolchain:
 
 ```console
 $ cargo install --git https://github.com/Errorific/Workbay.git
 ```
+
+### Requirements
+
+`bay` has no runtime dependencies beyond `git` 2.38 or newer, which is what the
+status check needs to merge a branch in memory. The Homebrew formula declares
+that dependency, so Homebrew provides a git new enough for it. Both bundled agent
+skills are compiled into the binary, so the binary is the whole install, and
+`bay skills install` writes them into `~/.agents`.
 
 ## Usage
 

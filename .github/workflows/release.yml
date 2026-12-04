@@ -142,7 +142,16 @@ jobs:
 
           ## Installing
 
-          Download the archive for your platform, check it against `SHA256SUMS`, and put `bay` on your `PATH`. The [README](https://github.com/Errorific/Workbay#installation) covers the details.
+          On macOS, and on Linux where Homebrew is installed:
+
+          ```console
+          $ brew install Errorific/workbay/bay
+          ```
+
+          Or upgrade an existing install with `brew upgrade bay`. The tap takes a
+          release once its bump pull request is merged, which it opens within a day.
+
+          Otherwise download the archive for your platform, check it against `SHA256SUMS`, and put `bay` on your `PATH`. The [README](https://github.com/Errorific/Workbay#installation) covers the details.
           MARKDOWN
       - name: Create or refresh the draft release
         env:
