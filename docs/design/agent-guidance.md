@@ -89,9 +89,10 @@ same date without one. A test fails when a bundled skill's version is not
 numeric. The version is what `bay create`, `bay skills list`, and
 `bay skills update` compare against an installed copy.
 
-Versions are stamped when a release is cut, and Workbay has no release process
-yet. Until then a change sets the version it expects the release to carry, and
-revisions made while that change is under review do not move it.
+Versions are stamped by the change that modifies the skill: it sets the version
+it expects the release to carry, and revisions made while that change is under
+review do not move it. Cutting a release is described in
+[the release guide](../development/releasing.md).
 
 Frontmatter values are one-line scalars. Values containing a colon or other
 punctuation that YAML would reinterpret are JSON-quoted, and the reader unescapes

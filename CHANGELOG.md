@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-02
+
+The first release.
+
+### Added
+
+- `bay create` creates a bay, its manifest, and the `AGENTS.md` that primes an
+  agent starting there.
+- `bay add` populates a bay by cloning a repository URL, or by copying a
+  checkout from a directory configured as a project library.
+- `bay list` reports the bays in the workbays root, and the archived bays with
+  `--archived`.
+- `bay status` reports a bay and anything in its projects that exists nowhere
+  else: uncommitted and untracked files, stashes, branches with commits on no
+  remote, a detached `HEAD`, and a project with no remote that git can inspect.
+- `bay close` archives a bay, refusing while `bay status` finds work that exists
+  nowhere else.
+- `bay restore` puts an archived bay back in the workbays root.
+- `bay skills list`, `bay skills get`, `bay skills install`, and
+  `bay skills update` report, print, install, and refresh the two bundled agent
+  skills.
+- `bay config init` writes a starter configuration, and `bay config show`
+  reports the configuration in effect and the file it came from.
+- Commands that report a result accept `--json` for machine-readable output.
+- Prebuilt binaries for x86_64 and aarch64 Linux, linked statically against musl
+  so they do not depend on the distribution's glibc, and for Apple silicon
+  macOS.
+
+[unreleased]: https://github.com/Errorific/Workbay/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Errorific/Workbay/releases/tag/v0.1.0

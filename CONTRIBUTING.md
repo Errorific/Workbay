@@ -24,6 +24,7 @@ Start with these documents, each of which has a distinct responsibility:
 | `ARCHITECTURE.md`     | High-level architecture                  |
 | `CONTRIBUTING.md`     | Contributor guide                        |
 | `AGENTS.md`           | Coding agent instructions                |
+| `CHANGELOG.md`        | Notable changes, release by release      |
 | `LICENSE`             | MIT license                              |
 | `Cargo.toml`          | Package manifest and release profile     |
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
@@ -32,7 +33,8 @@ Start with these documents, each of which has a distinct responsibility:
 | `skills/`             | Agent skills bundled into the binary     |
 | `assets/`             | Agent instruction text seeded into a bay |
 | `tests/`              | Integration tests                        |
-| `.github/workflows/`  | GitHub Actions CI                        |
+| `.github/workflows/`  | GitHub Actions CI and releases           |
+| `.githooks/`          | Optional local git hooks                 |
 | `renovate.json`       | Renovate dependency update configuration |
 | `docs/`               | Extended documentation                   |
 | `docs/decisions/`     | Architectural decision records           |
@@ -70,10 +72,14 @@ cargo build --release                        # Size-tuned release binary
 4. Update affected documentation in the same change as the code. When adding,
    renaming, moving, or removing a document under `docs/`, update the
    applicable subdirectory README index in the same change.
-5. Record significant decisions as ADRs in `docs/decisions/`. ADRs may be
+5. Record notable user-facing changes under `## [Unreleased]` in
+   `CHANGELOG.md` in the same change. Refactors, tests, and documentation need
+   no entry. Releasing is described in
+   [docs/development/releasing.md](docs/development/releasing.md).
+6. Record significant decisions as ADRs in `docs/decisions/`. ADRs may be
    revised during review but are substantively immutable after merge; see the
    [decisions README](docs/decisions/README.md).
-6. Pull requests are squash-merged into `main`, so the pull request title and
+7. Pull requests are squash-merged into `main`, so the pull request title and
    description become the commit message.
 
 ## Testing
