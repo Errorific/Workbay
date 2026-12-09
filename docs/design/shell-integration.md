@@ -91,7 +91,7 @@ bay() {
 | Situation | What the wrapper does |
 |---|---|
 | The shell is completing a word | Runs the binary directly, with no directive file |
-| `COMPLETE` is `0`, which turns completion off | Same as any other run: a directive file is made |
+| `COMPLETE` is `0`, which turns completion off | A normal run, which makes a directive file when it can |
 | The temporary file cannot be created | Runs the binary directly, with no directive file, and reports nothing |
 | The command writes a directive | Changes into that directory once the command has finished |
 | The command writes no directive | Leaves the shell where it is |
@@ -169,24 +169,25 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
 - **Archive names** come from the same listing with `--archived`, so the name
   offered is the name `bay restore` accepts.
 - **Project names** come from the immediate children of each configured
-  library that hold a `.git` entry, which is what a checkout has whether it is
-  an ordinary clone or a worktree. A library is a directory of projects, so no
-  directory below it is searched. A name that appears in more than one library
-  is offered once, with the path of the first library holding something that
-  looks like a checkout beside it. That is the library `bay add` reads unless
-  the entry's `.git` is damaged and a later library holds a real checkout, in
-  which case the help text names the earlier library and the command uses the
-  later one.
+  library whose directory and `.git` are both real directories. That is what
+  `bay add` copies, so a symbolic link, a linked worktree, and a submodule are
+  not offered: a suggestion the command then refuses is worse than no
+  suggestion. A library is a directory of projects, so no directory below it is
+  searched. A name that appears in more than one library is offered once, with
+  the path of the first library holding something that looks like a checkout
+  beside it. That is the library `bay add` reads unless the entry's `.git` is
+  damaged and a later library holds a real checkout, in which case the help text
+  names the earlier library and the command uses the later one.
 
 ### What a candidate may do
 
 Every TAB press runs the binary in a process the user is waiting on, so the
 candidate functions keep to two rules:
 
-- **No process per candidate.** A library checkout is recognised by the
-  presence of a `.git` entry, not by asking git whether the directory is one.
-  Asking git runs two processes per candidate, which is exactly the cost that
-  makes completion feel slow. The command validates the name it is given.
+- **No process per candidate.** A library checkout is recognised by a real
+  `.git` directory, not by asking git whether the directory is one. Asking git
+  runs two processes per candidate, which is exactly the cost that makes
+  completion feel slow. The command validates the name it is given.
 - **No reporting, and nothing written.** A configuration that cannot be loaded,
   a root that does not exist yet, and a library that is not there all produce no
   candidates rather than an error, and nothing is created. A failure printed

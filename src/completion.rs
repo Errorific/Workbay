@@ -22,6 +22,7 @@ use clap_complete::env::{EnvCompleter, Zsh};
 
 use crate::bay::{self, Location};
 use crate::config;
+use crate::git;
 use crate::library;
 use crate::repo;
 
@@ -158,10 +159,11 @@ fn names_in(location: Location) -> Vec<CompletionCandidate> {
 
 /// The names in a library that could be added as a project.
 ///
-/// A library is a directory of projects rather than a tree, and a project is a
-/// checkout, so a `.git` entry is what selects a name. The test is deliberately
-/// not the one `bay add` makes: that one runs git, and a process per candidate
-/// is felt on every TAB press. The command validates the name it is given.
+/// A library is a directory of projects rather than a tree, so only its
+/// immediate children are names, and a project is a checkout, so a real `.git`
+/// directory is what selects one. The test is deliberately not the one `bay add`
+/// makes: that one runs git, and a process per candidate is felt on every TAB
+/// press. The command validates the name it is given.
 fn checkouts(library: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(library) else {
         return Vec::new();
@@ -169,12 +171,23 @@ fn checkouts(library: &Path) -> Vec<String> {
 
     let mut names: Vec<String> = entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().join(".git").exists())
+        .filter(|entry| looks_like_a_checkout(&entry.path()))
         .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
         .filter(|name| library::is_usable_directory_name(name))
         .collect();
     names.sort();
     names
+}
+
+/// Whether a library entry is worth offering for `bay add`.
+///
+/// The command copies a project whose directory and `.git` are both real
+/// directories, so a symbolic link, a linked worktree, and a submodule are left
+/// out: a suggestion that the command then refuses is worse than no suggestion.
+/// A `.git` that exists but is damaged passes this test, which is left to the
+/// command to reject.
+fn looks_like_a_checkout(path: &Path) -> bool {
+    git::is_real_directory(path) && git::is_real_directory(&path.join(".git"))
 }
 
 /// The integration for zsh.
@@ -252,7 +265,7 @@ if command -v BIN_NAME >/dev/null 2>&1; then
         # Completion mode: call the binary directly, without a directive file,
         # because this runs on every TAB press. `COMPLETE=0` turns completion
         # off, which is the rule the binary itself applies.
-        if [[ -n "${COMPLETE_VAR:-}" && "${COMPLETE_VAR}" != 0 ]]; then
+        if [[ -n "${COMPLETE_VAR:-}" && "${COMPLETE_VAR:-}" != 0 ]]; then
             command BIN_NAME "$@"
             return
         fi
@@ -328,7 +341,7 @@ mod tests {
         let script = init(Shell::Zsh);
 
         assert!(script.contains(&format!("${{{COMPLETE_VAR}:-}}")));
-        assert!(script.contains(&format!("\"${{{COMPLETE_VAR}}}\" != 0")));
+        assert!(script.contains(&format!("\"${{{COMPLETE_VAR}:-}}\" != 0")));
         assert!(script.contains(&format!("{DIRECTIVE_FILE_VAR}=\"$directive\"")));
     }
 

@@ -85,23 +85,36 @@ fn create_bay(directory: &Path, name: &str) {
 }
 
 /// Creates a repository in `path`, for a library to hold.
-fn create_repo(path: &Path) {
-    fs::create_dir_all(path).expect("creates the repository directory");
-
+/// Runs `git` in `directory` with a configuration and identity the test owns.
+fn git_in(directory: &Path, arguments: &[&str]) {
     let output = Command::new("git")
-        .args(["init", "--initial-branch=main"])
-        .current_dir(path)
+        .args(arguments)
+        .current_dir(directory)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", path.join(".gitconfig-unused"))
+        .env("GIT_CONFIG_GLOBAL", directory.join(".gitconfig-unused"))
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
         .env("LC_ALL", "C")
         .output()
         .expect("failed to run git");
 
     assert!(
         output.status.success(),
-        "git init failed: {}",
+        "git {arguments:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Creates a repository in `path`, with one commit so a worktree can be added
+/// to it, for a library to hold.
+fn create_repo(path: &Path) {
+    fs::create_dir_all(path).expect("creates the repository directory");
+    git_in(path, &["init", "--initial-branch=main"]);
+    fs::write(path.join("README.md"), "readme\n").expect("writes a file");
+    git_in(path, &["add", "README.md"]);
+    git_in(path, &["commit", "-m", "initial"]);
 }
 
 /// Runs a completion request the way zsh's registration does: the words of the
@@ -149,17 +162,17 @@ fn status_completes_bay_names() {
     );
 
     // The raw lines, in the order clap writes them: the values, then one line
-    // per option. A value that is lost or that arrives as an option would show
-    // up here, where [`complete`] would hide it.
-    assert_eq!(
-        complete_lines(directory.path(), &["bay", "status", ""]),
-        [
-            "alpha",
-            "beta",
-            "--json:Render the bay as JSON",
-            "--help:Print help",
-        ]
-    );
+    // per option. Only the values are compared, so clap's own wording for an
+    // option is not pinned here, but a value that is lost, reordered, or turned
+    // into an option still shows up.
+    let values: Vec<String> = complete_lines(directory.path(), &["bay", "status", ""])
+        .into_iter()
+        .map(|line| match line.split_once(':') {
+            Some((value, _)) => value.to_owned(),
+            None => line,
+        })
+        .collect();
+    assert_eq!(values, ["alpha", "beta", "--json", "--help"]);
 }
 
 #[test]
@@ -277,6 +290,29 @@ fn add_names_the_library_a_project_comes_from() {
         output.lines().collect::<Vec<_>>(),
         ["rocket:~/first", "engine:~/second"]
     );
+}
+
+#[test]
+fn add_leaves_out_what_the_command_refuses() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let library = directory.path().join("src");
+    create_repo(&library.join("rocket"));
+
+    // A linked checkout and a linked worktree look like one through `.git`, and
+    // `bay add` copies neither, so completion must not suggest them.
+    std::os::unix::fs::symlink(library.join("rocket"), library.join("linked"))
+        .expect("links a checkout");
+    git_in(
+        &library.join("rocket"),
+        &[
+            "worktree",
+            "add",
+            library.join("tree").to_str().expect("the path is UTF-8"),
+        ],
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    assert_eq!(complete(directory.path(), &["bay", "add", ""]), ["rocket"]);
 }
 
 #[test]
@@ -399,6 +435,32 @@ fn run_in_zsh(directory: &Path, script: &str) -> Output {
         .expect("failed to run zsh")
 }
 
+/// A `bay` that records the directive file it was given, writes `target` into
+/// it, and exits with `status`.
+///
+/// It stands in for the commands that will write a directive, so the wrapper can
+/// be tested before one of them exists.
+fn directive_stub(directory: &Path, target: &Path, status: u8) -> (PathBuf, PathBuf) {
+    let stub = directory.join("stub");
+    let recorded = directory.join("recorded");
+    fs::create_dir_all(&stub).expect("creates a directory");
+
+    let command = stub.join("bay");
+    fs::write(
+        &command,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$BAY_DIRECTIVE_FILE\" > '{}'\nprintf '%s' '{}' > \"$BAY_DIRECTIVE_FILE\"\nexit {status}\n",
+            recorded.display(),
+            target.display()
+        ),
+    )
+    .expect("writes the command");
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755))
+        .expect("makes the command executable");
+
+    (stub, recorded)
+}
+
 /// Whether a shell that can run the integration is installed.
 ///
 /// The integration is zsh script, so its tests need zsh. A machine without one
@@ -411,8 +473,10 @@ fn have_zsh() -> bool {
         .is_ok_and(|output| output.status.success());
 
     if !present {
+        let on_ci = std::env::var_os("CI")
+            .is_some_and(|value| !matches!(value.to_str(), Some("0" | "false")));
         assert!(
-            std::env::var_os("CI").is_none(),
+            !on_ci,
             "zsh is not installed, and CI is supposed to provide it"
         );
         eprintln!("skipping: zsh is not installed");
@@ -597,13 +661,13 @@ fn the_wrapper_runs_without_a_temporary_file() {
         .expect("makes the shim executable");
 
     // The command records whether the wrapper exported a directive path at all,
-    // and prints so the test can see it ran.
+    // and fails, so the test can see that it ran and that its status survives.
     let recorded = directory.path().join("recorded");
     let command = stub.join("bay");
     fs::write(
         &command,
         format!(
-            "#!/bin/sh\nprintf '%s' \"${{BAY_DIRECTIVE_FILE+exported}}\" > '{}'\necho ok\nexit 0\n",
+            "#!/bin/sh\nprintf '%s' \"${{BAY_DIRECTIVE_FILE+exported}}\" > '{}'\nexit 3\n",
             recorded.display()
         ),
     )
@@ -635,7 +699,7 @@ print -r -- "status: $?"
         "the wrapper exported an empty directive path"
     );
     assert!(
-        reported.contains("status: 0"),
+        reported.contains("status: 3"),
         "the command's status was lost: {reported}"
     );
 }
@@ -647,27 +711,13 @@ fn the_wrapper_changes_directory_when_a_command_asks_it_to() {
     }
 
     let directory = TempDir::new().expect("creates a temporary directory");
-    let stub = directory.path().join("stub");
     let target = directory.path().join("target");
-    fs::create_dir_all(&stub).expect("creates a directory");
     fs::create_dir_all(&target).expect("creates a directory");
 
-    // A command that records the directive file it was given, writes a directory
-    // into it, and fails: the test covers the shell moving, the status surviving,
-    // and the temporary file being cleaned up whatever the status.
-    let recorded = directory.path().join("recorded");
-    let command = stub.join("bay");
-    fs::write(
-        &command,
-        format!(
-            "#!/bin/sh\nprintf '%s' \"$BAY_DIRECTIVE_FILE\" > '{}'\nprintf '%s' '{}' > \"$BAY_DIRECTIVE_FILE\"\nexit 3\n",
-            recorded.display(),
-            target.display()
-        ),
-    )
-    .expect("writes the command");
-    fs::set_permissions(&command, fs::Permissions::from_mode(0o755))
-        .expect("makes the command executable");
+    // A command that writes a directory and fails, so the test covers the shell
+    // moving, the status surviving, and the temporary file being cleaned up
+    // whatever the status.
+    let (stub, recorded) = directive_stub(directory.path(), &target, 3);
 
     let output = run_in_zsh(
         directory.path(),
@@ -698,6 +748,50 @@ print -r -- "directory: $PWD"
     assert!(
         !Path::new(&directive).exists(),
         "the wrapper left the temporary file behind: {directive}"
+    );
+}
+
+#[test]
+fn turning_completion_off_runs_a_normal_command() {
+    if !have_zsh() {
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let target = directory.path().join("target");
+    fs::create_dir_all(&target).expect("creates a directory");
+    let (stub, recorded) = directive_stub(directory.path(), &target, 0);
+
+    // `COMPLETE=0` turns completion off for the binary, so the wrapper has to
+    // treat it as an ordinary run: a directive file is made, and the shell moves.
+    let output = run_in_zsh(
+        directory.path(),
+        &format!(
+            r#"
+eval "$(bay shell init zsh)"
+path=('{}' $path)
+COMPLETE=0 bay
+print -r -- "status: $?"
+print -r -- "directory: $PWD"
+"#,
+            stub.display()
+        ),
+    );
+
+    let reported = success(&output);
+    assert!(
+        reported.contains("status: 0"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("directory: {}", target.display())),
+        "a completion request was not treated as an ordinary run: {reported}"
+    );
+    assert!(
+        !fs::read_to_string(&recorded)
+            .expect("reads the record")
+            .is_empty(),
+        "the wrapper exported no directive path"
     );
 }
 
