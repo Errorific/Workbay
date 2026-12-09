@@ -99,6 +99,24 @@ platform and needs a Rust toolchain:
 $ cargo install --git https://github.com/Errorific/Workbay.git
 ```
 
+### Shell integration
+
+`bay` completes bay names, archived bay names, and the project names in your
+configured libraries. Add one line to `~/.zshrc`, after zsh's completion setup,
+then start a new shell:
+
+```zsh
+if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
+```
+
+The line also defines the function a command needs to change your shell's
+working directory, which is how `bay cd`, and `bay close` and `bay create`
+taking the shell with them, will work. A command that does that has not landed
+yet, so the line is worth adding for completion alone. Only zsh is supported for
+now; `bay shell init --help` lists what it accepts.
+[Shell integration](docs/user/shell-integration.md) covers what it changes and
+how to check it works.
+
 ### Requirements
 
 `bay` has no runtime dependencies beyond `git` 2.38 or newer, which is what the
@@ -123,6 +141,7 @@ The initial command set:
 | `bay skills get <name>` | Print a bundled agent skill |
 | `bay skills install` | Install bundled agent skills into `~/.agents` |
 | `bay skills update` | Refresh installed agent skills |
+| `bay shell init <shell>` | Print the shell integration that completes bay names and enables directory changes |
 
 The command set is landing one command at a time. `bay list` reports the bays
 that exist, so a bay can be found without already knowing its name. `bay add`
