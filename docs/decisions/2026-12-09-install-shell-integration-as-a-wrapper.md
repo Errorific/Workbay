@@ -102,9 +102,12 @@ Completion uses clap's dynamic engine. `main` hands the command line to
 `COMPLETE`, and the arguments that take a bay name, an archive name, or a
 library project name carry candidate functions. Bay and archive names come from
 the same discovery `bay list` uses. Project names come from the immediate
-children of each configured library that hold a `.git` entry: a candidate never
-runs a process, because a TAB press is a process the user is waiting on. A value
-that cannot be listed is omitted rather than reported.
+children of each configured library whose directory and `.git` are both real
+directories, which is the shape
+[a project added by name](2026-11-25-add-projects-by-name-from-project-libraries.md)
+has: a candidate never runs a process, because a TAB press is a process the user
+is waiting on, so the filter mirrors the exclusions that decision records rather
+than asking git. A value that cannot be listed is omitted rather than reported.
 
 The integration is a wrapper function, and it is printed by `bay shell init
 <shell>`. The wrapper runs the binary with `BAY_DIRECTIVE_FILE` naming a

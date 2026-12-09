@@ -140,9 +140,17 @@ fn complete_lines(directory: &Path, words: &[&str]) -> Vec<String> {
 /// about the values. A value starting with `-` would be hidden here, so a test
 /// that has to see everything uses [`complete_lines`] instead.
 fn complete(directory: &Path, words: &[&str]) -> Vec<String> {
-    complete_lines(directory, words)
+    let values: Vec<String> = complete_lines(directory, words)
         .into_iter()
         .filter(|line| !line.starts_with('-'))
+        .collect();
+    candidate_values(values)
+}
+
+/// The value of each candidate line, with the help text after `:` removed.
+fn candidate_values(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
         .map(|line| match line.split_once(':') {
             Some((value, _)) => value.to_owned(),
             None => line,
@@ -165,13 +173,7 @@ fn status_completes_bay_names() {
     // per option. Only the values are compared, so clap's own wording for an
     // option is not pinned here, but a value that is lost, reordered, or turned
     // into an option still shows up.
-    let values: Vec<String> = complete_lines(directory.path(), &["bay", "status", ""])
-        .into_iter()
-        .map(|line| match line.split_once(':') {
-            Some((value, _)) => value.to_owned(),
-            None => line,
-        })
-        .collect();
+    let values = candidate_values(complete_lines(directory.path(), &["bay", "status", ""]));
     assert_eq!(values, ["alpha", "beta", "--json", "--help"]);
 }
 
@@ -760,7 +762,7 @@ fn turning_completion_off_runs_a_normal_command() {
     let directory = TempDir::new().expect("creates a temporary directory");
     let target = directory.path().join("target");
     fs::create_dir_all(&target).expect("creates a directory");
-    let (stub, recorded) = directive_stub(directory.path(), &target, 0);
+    let (stub, recorded) = directive_stub(directory.path(), &target, 3);
 
     // `COMPLETE=0` turns completion off for the binary, so the wrapper has to
     // treat it as an ordinary run: a directive file is made, and the shell moves.
@@ -780,7 +782,7 @@ print -r -- "directory: $PWD"
 
     let reported = success(&output);
     assert!(
-        reported.contains("status: 0"),
+        reported.contains("status: 3"),
         "the command's status was not kept: {reported}"
     );
     assert!(

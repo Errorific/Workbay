@@ -175,9 +175,10 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
   suggestion. A library is a directory of projects, so no directory below it is
   searched. A name that appears in more than one library is offered once, with
   the path of the first library holding something that looks like a checkout
-  beside it. That is the library `bay add` reads unless the entry's `.git` is
-  damaged and a later library holds a real checkout, in which case the help text
-  names the earlier library and the command uses the later one.
+  beside it. That is the library `bay add` reads unless git disagrees with the
+  entry, for example because its `.git` is damaged, and a later library holds a
+  real checkout, in which case the help text names the earlier library and the
+  command uses the later one.
 
 ### What a candidate may do
 
