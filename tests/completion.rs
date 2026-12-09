@@ -1,0 +1,539 @@
+//! Tests for shell completion and the shell integration `bay shell init` prints.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use tempfile::TempDir;
+
+/// The binary under test, whose directory is what a shell integration finds on
+/// `PATH`.
+fn bay_binary() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_bay"))
+}
+
+/// A `bay` command with its configuration, home, and locale isolated.
+fn bay_command(directory: &Path) -> Command {
+    let mut command = Command::new(bay_binary());
+    command
+        .env("XDG_CONFIG_HOME", directory)
+        .env("HOME", directory)
+        .env("LC_ALL", "C");
+    command
+}
+
+/// Runs `bay` with its configuration and home directory pointed at
+/// `directory`, so no test can read or write the real user configuration, home
+/// directory, or workbays.
+fn run_in(directory: &Path, arguments: &[&str]) -> Output {
+    bay_command(directory)
+        .args(arguments)
+        .output()
+        .expect("failed to run bay")
+}
+
+/// Asserts the command succeeded and returns its standard output.
+fn success(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "bay failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout.clone()).expect("stdout is not UTF-8")
+}
+
+fn config_path(directory: &Path) -> PathBuf {
+    directory.join("workbay").join("config.toml")
+}
+
+fn workbays_root(directory: &Path) -> PathBuf {
+    directory.join("workbays")
+}
+
+fn write_config(directory: &Path, text: &str) {
+    let path = config_path(directory);
+    fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
+    fs::write(&path, text).expect("writes file");
+}
+
+/// Writes a configuration that puts bays under `directory` and searches
+/// `libraries` for projects, in the order given.
+fn write_library_config(directory: &Path, libraries: &[&Path]) {
+    let mut text = format!(
+        "workbays_root = \"{}\"\n",
+        workbays_root(directory).display()
+    );
+    for library in libraries {
+        text.push_str(&format!(
+            "\n[[project_library]]\npath = \"{}\"\n",
+            library.display()
+        ));
+    }
+    write_config(directory, &text);
+}
+
+/// Creates a bay through the command, so completion reads a bay the same way
+/// every other command would.
+fn create_bay(directory: &Path, name: &str) {
+    success(&run_in(directory, &["create", name]));
+}
+
+/// Creates a repository in `path`, for a library to hold.
+fn create_repo(path: &Path) {
+    fs::create_dir_all(path).expect("creates the repository directory");
+
+    let output = Command::new("git")
+        .args(["init", "--initial-branch=main"])
+        .current_dir(path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", path.join(".gitconfig-unused"))
+        .env("LC_ALL", "C")
+        .output()
+        .expect("failed to run git");
+
+    assert!(
+        output.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Runs a completion request the way zsh's registration does: the words of the
+/// command line, including the command name, and the index of the word being
+/// completed.
+fn complete(directory: &Path, words: &[&str]) -> Vec<String> {
+    let index = words.len() - 1;
+    let output = bay_command(directory)
+        .env("COMPLETE", "zsh")
+        .env("_CLAP_COMPLETE_INDEX", index.to_string())
+        .arg("--")
+        .args(words)
+        .output()
+        .expect("failed to run bay");
+
+    values(&success(&output))
+}
+
+/// The candidate values in completion output, which writes `value:help` lines.
+///
+/// Options are left out: an argument with an empty word also offers every flag
+/// the command takes, and these tests are about the values it offers.
+fn values(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter(|line| !line.starts_with('-'))
+        .map(|line| match line.split_once(':') {
+            Some((value, _)) => value,
+            None => line,
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn status_completes_bay_names() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    create_bay(directory.path(), "beta");
+
+    assert_eq!(
+        complete(directory.path(), &["bay", "status", "a"]),
+        ["alpha"]
+    );
+    assert_eq!(
+        complete(directory.path(), &["bay", "status", ""]),
+        ["alpha", "beta"]
+    );
+}
+
+#[test]
+fn close_completes_bay_names() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    assert_eq!(
+        complete(directory.path(), &["bay", "close", "a"]),
+        ["alpha"]
+    );
+}
+
+#[test]
+fn a_directory_that_is_not_a_bay_is_not_offered() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    fs::create_dir_all(workbays_root(directory.path()).join("stray")).expect("creates a directory");
+
+    assert_eq!(
+        complete(directory.path(), &["bay", "status", ""]),
+        ["alpha"]
+    );
+}
+
+#[test]
+fn add_completes_bay_names_for_the_bay_to_add_to() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    assert_eq!(
+        complete(directory.path(), &["bay", "add", "rocket", "a"]),
+        ["alpha"]
+    );
+}
+
+#[test]
+fn add_completes_projects_in_the_libraries() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let library = directory.path().join("src");
+    create_repo(&library.join("rocket"));
+    create_repo(&library.join("rocket-lab"));
+    fs::create_dir_all(library.join("not-a-checkout")).expect("creates a directory");
+    write_library_config(directory.path(), &[&library]);
+
+    assert_eq!(
+        complete(directory.path(), &["bay", "add", "rocket"]),
+        ["rocket", "rocket-lab"]
+    );
+}
+
+#[test]
+fn add_names_the_library_a_project_comes_from() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    create_repo(&first.join("rocket"));
+    create_repo(&second.join("rocket"));
+    create_repo(&second.join("engine"));
+    write_library_config(directory.path(), &[&first, &second]);
+
+    // A name in two libraries is offered once, from the library `bay add`
+    // reads first, which is the one whose path is shown beside it.
+    let output = success(
+        &bay_command(directory.path())
+            .env("COMPLETE", "zsh")
+            .env("_CLAP_COMPLETE_INDEX", "2")
+            .args(["--", "bay", "add", "rocket"])
+            .output()
+            .expect("failed to run bay"),
+    );
+    assert_eq!(
+        output.lines().collect::<Vec<_>>(),
+        ["rocket:~/first", "engine:~/second"]
+    );
+}
+
+#[test]
+fn add_offers_no_projects_when_the_word_is_already_a_url() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let library = directory.path().join("src");
+    create_repo(&library.join("rocket"));
+    write_library_config(directory.path(), &[&library]);
+
+    assert!(
+        complete(
+            directory.path(),
+            &["bay", "add", "https://github.com/Errorific/Workbay"]
+        )
+        .is_empty()
+    );
+    assert!(
+        complete(
+            directory.path(),
+            &["bay", "add", "git@github.com:Errorific/Workbay.git"]
+        )
+        .is_empty()
+    );
+    assert!(complete(directory.path(), &["bay", "add", "../rocket"]).is_empty());
+}
+
+#[test]
+fn restore_completes_archived_names() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    success(&run_in(directory.path(), &["close", "alpha"]));
+
+    let names = complete(directory.path(), &["bay", "restore", ""]);
+    assert_eq!(names.len(), 1, "expected one archived bay: {names:?}");
+    assert!(
+        names[0].ends_with("-alpha"),
+        "expected the archive name to end with the bay name: {}",
+        names[0]
+    );
+}
+
+#[test]
+fn shell_init_prints_the_integration() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let script = success(&run_in(directory.path(), &["shell", "init", "zsh"]));
+
+    // The wrapper, which is what lets a command change directory.
+    assert!(script.contains("bay() {"));
+    assert!(script.contains("BAY_DIRECTIVE_FILE=\"$directive\""));
+    assert!(script.contains("builtin cd -- \"$(<\"$directive\")\""));
+
+    // clap's registration, bound to the wrapper's name.
+    assert!(script.contains("function _clap_dynamic_completer_bay()"));
+    assert!(script.contains("compdef _clap_dynamic_completer_bay bay"));
+
+    // The line to put in the startup file, and the completion system it needs.
+    assert!(script.contains(
+        "if command -v bay >/dev/null 2>&1; then eval \"$(command bay shell init zsh)\"; fi"
+    ));
+    assert!(script.contains("autoload -Uz compinit && compinit"));
+}
+
+#[test]
+fn shell_init_help_names_the_line_the_startup_file_holds() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let help = success(&run_in(directory.path(), &["shell", "init", "--help"]));
+
+    assert!(help.contains(
+        "if command -v bay >/dev/null 2>&1; then eval \"$(command bay shell init zsh)\"; fi"
+    ));
+}
+
+#[test]
+fn shell_init_rejects_a_shell_it_does_not_support() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let output = run_in(directory.path(), &["shell", "init", "bash"]);
+
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert!(
+        reported.contains("[possible values: zsh]"),
+        "expected the supported shells to be reported: {reported}"
+    );
+}
+
+/// The `PATH` a test shell runs with, so the integration finds the binary under
+/// test rather than one installed on the machine.
+fn test_path() -> String {
+    let binary = bay_binary();
+    let directory = binary.parent().expect("the binary has a directory");
+    let existing = std::env::var("PATH").unwrap_or_default();
+    format!("{}:{existing}", directory.display())
+}
+
+/// Runs a script in a shell started without the user's startup files, pointed
+/// at a bay configuration the test owns.
+fn run_in_zsh(directory: &Path, script: &str) -> Output {
+    Command::new("zsh")
+        .arg("-f")
+        .arg("-c")
+        .arg(script)
+        .current_dir(directory)
+        .env("HOME", directory)
+        .env("XDG_CONFIG_HOME", directory)
+        .env("PATH", test_path())
+        .env("LC_ALL", "C")
+        .output()
+        .expect("failed to run zsh")
+}
+
+/// Whether a shell that can run the integration is installed.
+///
+/// The integration is zsh script, so its tests need zsh. CI provides it on both
+/// platforms, and a machine without it reports what it skipped rather than
+/// failing for a reason unrelated to the change.
+fn have_zsh() -> bool {
+    Command::new("zsh")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[test]
+fn the_integration_registers_a_completer_with_the_completion_system() {
+    if !have_zsh() {
+        eprintln!("skipping: zsh is not installed");
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+
+    let output = run_in_zsh(
+        directory.path(),
+        r#"
+autoload -Uz compinit
+compinit -u -d "$HOME/.zcompdump"
+eval "$(bay shell init zsh)"
+print -r -- "completer: ${+functions[_clap_dynamic_completer_bay]}"
+print -r -- "wrapper: ${+functions[bay]}"
+print -r -- "bound: ${_comps[bay]-none}"
+"#,
+    );
+
+    let reported = success(&output);
+    assert!(
+        reported.contains("completer: 1"),
+        "the integration registered no completer: {reported}"
+    );
+    assert!(
+        reported.contains("wrapper: 1"),
+        "the integration defined no wrapper: {reported}"
+    );
+    assert!(
+        reported.contains("bound: _clap_dynamic_completer_bay"),
+        "the completer is not bound to the command: {reported}"
+    );
+}
+
+#[test]
+fn the_wrapper_runs_the_binary_and_reports_its_status() {
+    if !have_zsh() {
+        eprintln!("skipping: zsh is not installed");
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    let output = run_in_zsh(
+        directory.path(),
+        r#"
+eval "$(bay shell init zsh)"
+print -r -- "$(type -w bay)"
+bay --version
+bay status alpha >/dev/null
+print -r -- "found: $?"
+bay status missing >/dev/null 2>&1
+print -r -- "missing: $?"
+"#,
+    );
+
+    let reported = success(&output);
+    assert!(
+        reported.starts_with("bay: function\n"),
+        "the integration does not define a wrapper: {reported}"
+    );
+    assert!(
+        reported.contains("bay 0.1.0"),
+        "unexpected version: {reported}"
+    );
+    assert!(
+        reported.contains("found: 0"),
+        "unexpected status: {reported}"
+    );
+    assert!(
+        reported.contains("missing: 1"),
+        "a failure was not reported as one: {reported}"
+    );
+}
+
+#[test]
+fn completion_through_the_wrapper_answers_the_shell() {
+    if !have_zsh() {
+        eprintln!("skipping: zsh is not installed");
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    let scratch = directory.path().join("scratch");
+    fs::create_dir_all(&scratch).expect("creates a directory");
+
+    // A directive file per completion would leave one behind in `TMPDIR`, so an
+    // empty temporary directory proves completion does not make one.
+    let output = run_in_zsh(
+        directory.path(),
+        &format!(
+            r#"
+export TMPDIR="{}"
+eval "$(bay shell init zsh)"
+COMPLETE=zsh _CLAP_COMPLETE_INDEX=2 bay -- bay status a
+"#,
+            scratch.display()
+        ),
+    );
+
+    assert_eq!(success(&output), "alpha");
+    assert_eq!(
+        fs::read_dir(&scratch).expect("reads the directory").count(),
+        0,
+        "completion left a temporary file behind"
+    );
+}
+
+#[test]
+fn the_wrapper_changes_directory_when_a_command_asks_it_to() {
+    if !have_zsh() {
+        eprintln!("skipping: zsh is not installed");
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let stub = directory.path().join("stub");
+    let target = directory.path().join("target");
+    fs::create_dir_all(&stub).expect("creates a directory");
+    fs::create_dir_all(&target).expect("creates a directory");
+
+    // A command that writes a directory and then fails, so the test covers both
+    // directions of the directive: the shell moves and the status still shows.
+    let command = stub.join("bay");
+    fs::write(
+        &command,
+        format!(
+            "#!/bin/sh\nprintf '%s' '{}' > \"$BAY_DIRECTIVE_FILE\"\nexit 3\n",
+            target.display()
+        ),
+    )
+    .expect("writes the command");
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755))
+        .expect("makes the command executable");
+
+    let output = run_in_zsh(
+        directory.path(),
+        &format!(
+            r#"
+eval "$(bay shell init zsh)"
+path=('{}' $path)
+bay
+print -r -- "status: $?"
+print -r -- "directory: $PWD"
+"#,
+            stub.display()
+        ),
+    );
+
+    let reported = success(&output);
+    assert!(
+        reported.contains("status: 3"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("directory: {}", target.display())),
+        "the shell did not change directory: {reported}"
+    );
+}
+
+#[test]
+fn the_wrapper_leaves_the_shell_where_it_was_without_a_directive() {
+    if !have_zsh() {
+        eprintln!("skipping: zsh is not installed");
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    let output = run_in_zsh(
+        directory.path(),
+        r#"
+eval "$(bay shell init zsh)"
+bay status alpha >/dev/null
+print -r -- "directory: $PWD"
+"#,
+    );
+
+    let reported = success(&output);
+    let expected = directory.path().canonicalize().expect("resolves the path");
+    assert!(
+        reported.contains(&format!("directory: {}", expected.display())),
+        "the shell moved without a directive: {reported}"
+    );
+}
