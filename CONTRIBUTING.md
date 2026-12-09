@@ -93,8 +93,8 @@ cargo build --release                        # Size-tuned release binary
 - Tests exercise real `git` against repositories created in temporary
   directories. They never read or write a real project library, bay, or archive.
 - The shell integration's tests run the integration `bay shell init` prints in a
-  real `zsh`, so they skip on a machine without one and report the skip. CI
-  installs `zsh` on Linux for that reason.
+  real `zsh`. A machine without one skips them and says so; CI installs `zsh` on
+  Linux, and the absence of `zsh` there fails the test rather than skipping it.
 - The safety check guards against data loss, so every condition it reports
   needs a test showing it is detected, and a test showing the safe case passes.
 - Test output must be clean: no unexpected warnings or errors.

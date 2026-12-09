@@ -106,6 +106,10 @@ The major responsibilities are:
   scanning for `.git` directories.
 - **The CLI's `--json` output and the manifest are the integration contract.**
   Other tools learn about bays by calling `bay`, not by linking against it.
+- **A command moves the shell only through the directive file.** stdout carries
+  results, so a command never prints a directory for a shell to read. The shell
+  wrapper reads one path from `BAY_DIRECTIVE_FILE` and nothing else, which keeps
+  the channel narrow enough to stay predictable as commands are added.
 - **Agent guidance comes from the binary.** A bay's `AGENTS.md` points at
   `bay skills get`, and each installed skill records its own version, so a `bay`
   release that does not change a skill does not require an update. A bay never

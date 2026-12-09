@@ -22,8 +22,8 @@ configurations do, add only the second line. Then start a new shell.
 `bay shell init zsh` prints the code the line evaluates, so you can read it
 first, and it names the line to add in its own header.
 
-Only zsh is supported. `bay shell init bash`, `fish`, `elvish`, or `powershell`
-report that the shell is not supported yet.
+Only zsh is supported. `bay shell init bash` fails and names the shell it
+accepts.
 
 ## What you get
 

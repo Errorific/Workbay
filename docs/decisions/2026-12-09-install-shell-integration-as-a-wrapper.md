@@ -110,12 +110,15 @@ The integration is a wrapper function, and it is printed by `bay shell init
 <shell>`. The wrapper runs the binary with `BAY_DIRECTIVE_FILE` naming a
 temporary file, and changes into the directory the command wrote there, if any.
 Completion mode is passed straight through to the binary with no directive file,
-because that path runs on every TAB press. No command writes a directive yet;
-the wrapper reads one so the contract between the two exists before the commands
-that need it.
+because that path runs on every TAB press, and `COMPLETE=0` is treated as off so
+that the wrapper and the binary agree on what a completion request is. A
+temporary file that cannot be created is not reported: the command runs without
+one, because a shell that cannot be moved still runs `bay`. No command writes a
+directive yet; the wrapper reads one so the contract between the two exists
+before the commands that need it.
 
 Installation is a single line the user pastes into a startup file, printed by
-`bay shell init <shell>` in its own header and in `bay shell --help`:
+`bay shell init <shell>` in its own header and in `bay shell init --help`:
 
 ```zsh
 if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
@@ -145,10 +148,12 @@ it needs are added beside zsh's.
   line, with no further install step. That is the intended shape of `bay cd`,
   and of `bay close` and `bay create` moving the shell, and it also means the
   directive contract has to stay as narrow as it is now.
-- bash and powershell are unsupported, in part because those shells do not
-  prefix-filter the candidates a dynamic completion returns. That gap is
-  recorded in the [design](../design/shell-integration.md) rather than papered
-  over by offering every shell and completing badly in some of them.
+- bash and powershell are unsupported. Each needs its own wrapper and
+  registration, tested, and neither shell filters the values a value completer
+  returns, which is what `bay add` offers, so a partial word there would be
+  offered every project name. That gap is recorded in the
+  [design](../design/shell-integration.md) rather than papered over by offering
+  every shell and completing badly in some of them.
 - A Homebrew install could carry a completion file instead of the startup line.
   It does not, because clap's registration assumes it is evaluated rather than
   autoloaded from `fpath`. Installing one later means rewriting the registration

@@ -250,14 +250,24 @@ if command -v BIN_NAME >/dev/null 2>&1; then
     # named by DIRECTIVE_FILE_VAR, and this wrapper changes into it afterwards.
     BIN_NAME() {
         # Completion mode: call the binary directly, without a directive file,
-        # because this runs on every TAB press.
-        if [[ -n "${COMPLETE_VAR:-}" ]]; then
+        # because this runs on every TAB press. `COMPLETE=0` turns completion
+        # off, which is the rule the binary itself applies.
+        if [[ -n "${COMPLETE_VAR:-}" && "${COMPLETE_VAR}" != 0 ]]; then
             command BIN_NAME "$@"
             return
         fi
 
+        # Without a temporary file there is nowhere for a command to ask for a
+        # directory, so the command runs anyway rather than failing, and
+        # nothing is reported: an unusable temporary directory still leaves a
+        # working bay, and the noise would land above every command's output.
         local directive exit_code=0
-        directive="$(mktemp)"
+        directive="$(mktemp 2>/dev/null)"
+        if [[ -z "$directive" ]]; then
+            command BIN_NAME "$@"
+            return
+        fi
+
         {
             DIRECTIVE_FILE_VAR="$directive" command BIN_NAME "$@"
         } always {
@@ -318,6 +328,7 @@ mod tests {
         let script = init(Shell::Zsh);
 
         assert!(script.contains(&format!("${{{COMPLETE_VAR}:-}}")));
+        assert!(script.contains(&format!("\"${{{COMPLETE_VAR}}}\" != 0")));
         assert!(script.contains(&format!("{DIRECTIVE_FILE_VAR}=\"$directive\"")));
     }
 

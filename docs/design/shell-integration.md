@@ -63,13 +63,18 @@ binary asked for:
 
 ```zsh
 bay() {
-    if [[ -n "${COMPLETE:-}" ]]; then
+    if [[ -n "${COMPLETE:-}" && "${COMPLETE}" != 0 ]]; then
         command bay "$@"
         return
     fi
 
     local directive exit_code=0
-    directive="$(mktemp)"
+    directive="$(mktemp 2>/dev/null)"
+    if [[ -z "$directive" ]]; then
+        command bay "$@"
+        return
+    fi
+
     {
         BAY_DIRECTIVE_FILE="$directive" command bay "$@"
     } always {
@@ -86,14 +91,23 @@ bay() {
 | Situation | What the wrapper does |
 |---|---|
 | The shell is completing a word | Runs the binary directly, with no directive file |
+| `COMPLETE` is `0`, which turns completion off | Same as any other run: a directive file is made |
+| The temporary file cannot be created | Runs the binary directly, with no directive file, and reports nothing |
 | The command writes a directive | Changes into that directory once the command has finished |
 | The command writes no directive | Leaves the shell where it is |
 | The command fails | Keeps its exit status, and still acts on a directive it wrote |
 
-Three details are deliberate:
+Five details are deliberate:
 
 - Completion mode skips the directive file. Completion runs on every TAB press,
   and two extra processes per press is a cost the user feels.
+- `COMPLETE` is treated as on only when it is neither empty nor `0`, which is
+  the rule the binary applies. A shell that exports `COMPLETE=0` to turn
+  completion off gets a normal run, directive file included, rather than a run
+  that can never move it.
+- A temporary file that cannot be created is not reported, and the command runs
+  without one. A broken `TMPDIR` is not something to raise above every command's
+  output, and a shell that cannot be moved is still a shell where `bay` works.
 - The directory change uses `builtin cd`, so a `cd` alias or function of the
   user's is not substituted into the wrapper.
 - The directive file is removed in an `always` block, so an interrupted command
@@ -116,6 +130,7 @@ writes into a file that exists for its own run only.
 |---|---|
 | The contents are one absolute path | The wrapper reads it with `$(<"$file")` and passes it to `cd` unchanged |
 | An empty or absent file means no movement | A command that has nothing to say says nothing |
+| An unset or empty variable means no movement | The binary runs without a wrapper, and a wrapper that could not make a file exports no variable rather than an empty one |
 | One directive per run, last write wins | The wrapper acts once, after the command finishes |
 | A command must not fail because the variable is unset | The binary runs without a wrapper too, and then has no shell to move |
 
@@ -157,8 +172,11 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
   library that hold a `.git` entry, which is what a checkout has whether it is
   an ordinary clone or a worktree. A library is a directory of projects, so no
   directory below it is searched. A name that appears in more than one library
-  is offered once, with the path of the library `bay add` reads first beside
-  it, which is the library the project will come from.
+  is offered once, with the path of the first library holding something that
+  looks like a checkout beside it. That is the library `bay add` reads unless
+  the entry's `.git` is damaged and a later library holds a real checkout, in
+  which case the help text names the earlier library and the command uses the
+  later one.
 
 ### What a candidate may do
 
@@ -169,21 +187,24 @@ candidate functions keep to two rules:
   presence of a `.git` entry, not by asking git whether the directory is one.
   Asking git runs two processes per candidate, which is exactly the cost that
   makes completion feel slow. The command validates the name it is given.
-- **No reporting, and nothing written.** A configuration that cannot be read, a
-  root that does not exist yet, and a library that is not there all produce no
-  candidates rather than an error. A failure printed above the prompt is worse
-  than a suggestion that does not appear, and completion never creates a
-  directory, a file, or a manifest.
+- **No reporting, and nothing written.** A configuration that cannot be loaded,
+  a root that does not exist yet, and a library that is not there all produce no
+  candidates rather than an error, and nothing is created. A failure printed
+  above the prompt is worse than a suggestion that does not appear, and
+  completion never creates a directory, a file, or a manifest.
 
 ## Deferred
 
 - **Other shells.** bash, fish, elvish, and powershell need their own wrapper
-  syntax and registration. The argument to `bay shell init` exists so that
-  adding one is a new value rather than a change to the command.
-- **Prefix filtering for bash and powershell.** Those shells do not filter the
-  candidates a dynamic completion returns, so a partial word would be offered
-  every bay. zsh and fish filter, which is what makes zsh the supported shell
-  now.
+  syntax and registration, each with tests, and none has been written. The
+  argument to `bay shell init` exists so that adding one is a new value rather
+  than a change to the command.
+- **Filtering in bash and powershell.** The binary filters the candidates it
+  builds itself against the word being completed, but a value completer's
+  results are returned as they are, and those are what `bay add` offers. bash
+  and PowerShell do not filter candidates themselves, so a partial word there
+  would be offered every project name. zsh and fish match on what they are given,
+  which is part of why zsh is the supported shell now.
 - **Homebrew-provided completions.** The tap could install a completion file
   into `fpath` instead of the startup line, but clap's registration assumes it
   is evaluated rather than autoloaded, so the file would need rewriting to
