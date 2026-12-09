@@ -6,4 +6,6 @@ updated in place as product behavior changes.
 
 Add every user guide to this index in the same change that creates it.
 
-No user guides have been added yet.
+| Guide | Covers |
+|---|---|
+| [Shell integration](shell-integration.md) | Installing the completion and directory-moving integration for zsh, what it changes, and how to check it works |

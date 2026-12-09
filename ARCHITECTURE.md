@@ -82,6 +82,10 @@ The major responsibilities are:
   inspect. It decides whether the bay can be closed. See
   [Bays](docs/design/bays.md#when-a-branch-counts-as-stored).
 - **`Cli`** -- the `bay` command and its human and `--json` output.
+- **Shell integration** -- the wrapper and completion registration `bay shell
+  init` prints, the directive file a command uses to ask the wrapper to change
+  directory, and the candidate values completion offers. See [Shell
+  integration](docs/design/shell-integration.md).
 
 ## Architectural Invariants
 

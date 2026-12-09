@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on Homebrew for Linux with `brew install Errorific/workbay/bay`, and upgrades
   it with `brew upgrade`. The formula installs the published archives rather
   than building them.
+- `bay shell init zsh` prints the shell integration to evaluate from a startup
+  file. It completes live bay names, archived bay names, and the project names
+  in the configured libraries, and it defines the wrapper a command needs to
+  change the working directory of the shell that ran it. The README and
+  `bay shell init --help` name the line to add.
 
 ### Changed
 

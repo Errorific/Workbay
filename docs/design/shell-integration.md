@@ -1,0 +1,202 @@
+# Shell integration
+
+`bay shell init` prints the code that registers completions and lets a command
+change the working directory of the shell that ran it. A shell startup file
+evaluates that code, so `bay` completes bay names and project names, and a
+command that means to move the shell can ask for it.
+
+For why the integration is dynamic completions behind a wrapper function rather
+than a generated completion script, see [Install shell integration as a wrapper
+with dynamic
+completions](../decisions/2026-12-09-install-shell-integration-as-a-wrapper.md).
+
+## Installing it
+
+One line in the shell's startup file:
+
+```zsh
+if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
+```
+
+The line has three parts, each of which earns its place:
+
+- The guard keeps the startup file working on a machine where `bay` is not
+  installed, so a shared dotfiles repository does not fail to start a shell.
+- `command` reaches the binary even though the integration defines a function
+  named `bay`, so re-evaluating the line in a live shell regenerates the
+  integration instead of calling the function.
+- Evaluating it on every shell start is what keeps the printed code current
+  across an upgrade. A copy saved to a file would drift from the binary that
+  answers it, and a mismatch between the two is a completion that offers the
+  wrong values or nothing at all.
+
+Completions need zsh's completion system, which the startup file should load
+before this line:
+
+```zsh
+autoload -Uz compinit && compinit
+```
+
+When `compdef` does not exist yet, the printed code still defines the wrapper
+and registers nothing, and reports nothing: a startup file can load the
+integration first, and this runs on every shell start. The shell then has a
+working `bay` and no completions, which the troubleshooting section of the
+[user guide](../user/shell-integration.md) covers.
+
+## Supported shells
+
+`bay shell init <shell>` takes the shell as an argument, and only `zsh` is
+supported today. The argument stays because each shell needs its own wrapper
+syntax and registration, and a new shell is a new value rather than a new
+command or flag.
+
+| Shell | Supported |
+|---|---|
+| zsh | Yes |
+| bash, fish, elvish, powershell | No; deferred |
+
+## The wrapper
+
+A command cannot change the working directory of the process that ran it, so the
+integration defines a function that runs the binary and then acts on what the
+binary asked for:
+
+```zsh
+bay() {
+    if [[ -n "${COMPLETE:-}" ]]; then
+        command bay "$@"
+        return
+    fi
+
+    local directive exit_code=0
+    directive="$(mktemp)"
+    {
+        BAY_DIRECTIVE_FILE="$directive" command bay "$@"
+    } always {
+        exit_code=$?
+        if [[ -s "$directive" ]]; then
+            builtin cd -- "$(<"$directive")"
+        fi
+        command rm -f "$directive"
+    }
+    return "$exit_code"
+}
+```
+
+| Situation | What the wrapper does |
+|---|---|
+| The shell is completing a word | Runs the binary directly, with no directive file |
+| The command writes a directive | Changes into that directory once the command has finished |
+| The command writes no directive | Leaves the shell where it is |
+| The command fails | Keeps its exit status, and still acts on a directive it wrote |
+
+Three details are deliberate:
+
+- Completion mode skips the directive file. Completion runs on every TAB press,
+  and two extra processes per press is a cost the user feels.
+- The directory change uses `builtin cd`, so a `cd` alias or function of the
+  user's is not substituted into the wrapper.
+- The directive file is removed in an `always` block, so an interrupted command
+  still cleans up and still honours a directive the binary wrote before it was
+  interrupted.
+
+The cost of the wrapper is that `bay` is a shell function in an interactive
+shell. `type bay` reports the function and `command bay` reaches the binary, so
+a script or an agent running `bay` outside an interactive shell sees the binary
+and nothing changes for it.
+
+## The directive
+
+A command asks the shell to move by writing an absolute directory path into the
+file named by the `BAY_DIRECTIVE_FILE` environment variable. The wrapper creates
+that file with `mktemp` for every run and removes it afterwards, so a command
+writes into a file that exists for its own run only.
+
+| Rule | Why |
+|---|---|
+| The contents are one absolute path | The wrapper reads it with `$(<"$file")` and passes it to `cd` unchanged |
+| An empty or absent file means no movement | A command that has nothing to say says nothing |
+| One directive per run, last write wins | The wrapper acts once, after the command finishes |
+| A command must not fail because the variable is unset | The binary runs without a wrapper too, and then has no shell to move |
+
+A file is used rather than the command's output so that `bay`'s human output and
+its `--json` records stay exactly what they are. stdout is a contract; a side
+channel for the shell is not part of it.
+
+No command writes a directive today. The wrapper reads one so that the contract
+has one implementation, and the commands that will use it -- `bay cd`, and
+`bay close` and `bay create` moving the shell instead of warning about it --
+land into a defined shape. Until then the wrapper is a pass-through that
+completes correctly.
+
+## Completion
+
+Completion is [clap](https://docs.rs/clap)'s dynamic engine: on a TAB press the
+shell runs `bay` with the words of the command line, and the binary answers with
+the values that fit the word being completed. The values come from the machine
+rather than from a fixed list, which is the reason the engine is dynamic at all.
+
+| Command line | Values offered |
+|---|---|
+| `bay status [slug]`, `bay close [slug]` | Live bay names |
+| `bay add <target> [slug]` | Live bay names, once the target is settled |
+| `bay add <target>` | Project names from the configured libraries, unless the word is written as a URL or a path |
+| `bay restore <name>` | Archive entry names, including their archive date |
+| `bay create <slug>` | Nothing, because the name is new by definition |
+| `bay shell init <shell>` | Supported shell names |
+
+### Where the values come from
+
+- **Bay names** come from the same discovery every other command uses: a
+  directory directly below the workbays root that a manifest makes a bay. A
+  stray directory in the root, and the archive directory itself, are not
+  offered, and neither is an entry whose manifest cannot be read.
+- **Archive names** come from the same listing with `--archived`, so the name
+  offered is the name `bay restore` accepts.
+- **Project names** come from the immediate children of each configured
+  library that hold a `.git` entry, which is what a checkout has whether it is
+  an ordinary clone or a worktree. A library is a directory of projects, so no
+  directory below it is searched. A name that appears in more than one library
+  is offered once, with the path of the library `bay add` reads first beside
+  it, which is the library the project will come from.
+
+### What a candidate may do
+
+Every TAB press runs the binary in a process the user is waiting on, so the
+candidate functions keep to two rules:
+
+- **No process per candidate.** A library checkout is recognised by the
+  presence of a `.git` entry, not by asking git whether the directory is one.
+  Asking git runs two processes per candidate, which is exactly the cost that
+  makes completion feel slow. The command validates the name it is given.
+- **No reporting, and nothing written.** A configuration that cannot be read, a
+  root that does not exist yet, and a library that is not there all produce no
+  candidates rather than an error. A failure printed above the prompt is worse
+  than a suggestion that does not appear, and completion never creates a
+  directory, a file, or a manifest.
+
+## Deferred
+
+- **Other shells.** bash, fish, elvish, and powershell need their own wrapper
+  syntax and registration. The argument to `bay shell init` exists so that
+  adding one is a new value rather than a change to the command.
+- **Prefix filtering for bash and powershell.** Those shells do not filter the
+  candidates a dynamic completion returns, so a partial word would be offered
+  every bay. zsh and fish filter, which is what makes zsh the supported shell
+  now.
+- **Homebrew-provided completions.** The tap could install a completion file
+  into `fpath` instead of the startup line, but clap's registration assumes it
+  is evaluated rather than autoloaded, so the file would need rewriting to
+  perform the completion itself. The startup line covers a Homebrew install
+  today.
+- **`bay shell install` and `bay shell uninstall`.** Editing and unediting a
+  user's startup file is a destructive operation with its own error surface, and
+  the line is one paste. The user guide shows the line instead.
+
+## Related
+
+- [Install shell integration as a wrapper with dynamic
+  completions](../decisions/2026-12-09-install-shell-integration-as-a-wrapper.md)
+- [Bays](bays.md)
+- [Configuration](configuration.md)
+- [Shell integration](../user/shell-integration.md)
