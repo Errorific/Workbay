@@ -5,6 +5,7 @@ status: accepted
 references:
   - 2026-11-13-store-user-configuration-in-xdg-toml.md
   - 2026-11-30-treat-a-branch-as-stored.md
+  - 2026-12-09-install-shell-integration-as-a-wrapper.md
   - ../design/bays.md
   - ../design/configuration.md
 superseded_by: null

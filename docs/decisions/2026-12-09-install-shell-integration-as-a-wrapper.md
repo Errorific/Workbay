@@ -5,6 +5,7 @@ status: accepted
 references:
   - ../design/shell-integration.md
   - ../design/bays.md
+  - 2026-11-25-add-projects-by-name-from-project-libraries.md
 superseded_by: null
 ---
 
