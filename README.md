@@ -110,9 +110,10 @@ if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 ```
 
 The line also defines the function `bay cd` needs to move your shell into a
-bay, and `bay create --cd` uses the same function to move it into the bay it
-just created. `bay close` moving the shell is still to come. Only zsh is
-supported for now; `bay shell init --help` lists what it accepts.
+bay. `bay create --cd` and `bay restore --cd` use the same function to move it
+into the bay they just put in place. `bay close` moving the shell is still to
+come. Only zsh is supported for now; `bay shell init --help` lists what it
+accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
 how to check it works.
 
@@ -136,7 +137,7 @@ The initial command set:
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
-| `bay restore <name>` | Put an archived bay back in the workbays root |
+| `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back in the workbays root |
 | `bay skills list` | Report bundled agent skills and whether they are installed |
 | `bay skills get <name>` | Print a bundled agent skill |
 | `bay skills install` | Install bundled agent skills into `~/.agents` |
@@ -271,6 +272,12 @@ $ bay restore 20261117T221412Z-fix-retry
 The bay returns under the name it had before the archive date, and the command
 refuses if something already holds that name.
 
+`bay restore --cd` also moves the shell into the restored bay, which needs the
+[shell integration](#shell-integration). Setting `cd_after_restore = true` in
+the configuration makes that the default, and `--no-cd` overrides it for one
+run. Without the integration the bay is still restored and the command warns
+that the shell did not move.
+
 `bay cd` and `bay shell init` are the only commands without `--json`, because
 neither reports a result a tool would read: one moves the shell, the other prints
 integration for a person to evaluate.
@@ -311,7 +318,8 @@ User settings live in `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 `~/.config/workbay/config.toml` when it is unset or not an absolute path.
 `workbays_root` sets the directory that holds bays and defaults to
 `~/workbays`. `cd_after_create` makes `bay create` move the shell into the new
-bay and defaults to `false`.
+bay and `cd_after_restore` makes `bay restore` do the same for the restored
+bay; both default to `false`.
 
 | Command | Purpose |
 |---|---|

@@ -85,6 +85,19 @@ created either way, so the command succeeds and warns that the shell did not
 move. That warning is worth reading in a script or an agent, which have no shell
 to move and can pass `--no-cd` to say so.
 
+`bay restore` treats the shell the same way, with `--cd`, `--no-cd`, and the
+`cd_after_restore` setting:
+
+```console
+$ bay restore 20261117T221412Z-fix-retry --cd
+✓ Restored bay fix-retry to ~/workbays/fix-retry
+$ pwd
+/Users/woba/workbays/fix-retry
+```
+
+It stays put by default, and a restore that cannot move the shell succeeds and
+warns.
+
 ## Check it works
 
 ```console

@@ -14,7 +14,6 @@ pub mod repo;
 mod git;
 
 use std::env;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
@@ -107,6 +106,16 @@ pub enum Command {
         /// Name of the archived bay's directory, including its archive date
         #[arg(add = ArgValueCandidates::new(completion::archived_names))]
         name: String,
+        /// Move the shell into the restored bay after restoring it
+        ///
+        /// This needs the shell integration, which is the line `bay shell init
+        /// zsh` prints. Without it the bay is still restored and the command
+        /// warns that the shell did not move.
+        #[arg(long, conflicts_with = "no_cd")]
+        cd: bool,
+        /// Leave the shell where it is, even when the configuration moves it
+        #[arg(long)]
+        no_cd: bool,
         /// Render the restored bay as JSON
         #[arg(long)]
         json: bool,
@@ -250,7 +259,10 @@ impl Cli {
                 }
 
                 if cd {
-                    move_shell_into(&created, home.clone());
+                    move_shell_into(
+                        &created.path,
+                        &format!("created {}", created.clause(home.clone())),
+                    );
                 }
 
                 for warning in agent::stale_skill_warnings(home) {
@@ -378,7 +390,12 @@ impl Cli {
                 }
                 warn_manifest_version(&archived.path, &archived.manifest);
             }
-            Command::Restore { name, json } => {
+            Command::Restore {
+                name,
+                cd,
+                no_cd,
+                json,
+            } => {
                 // The name is validated before the configuration is read, so a
                 // value that cannot name an archive entry is reported before
                 // an environment problem, as the other commands report their
@@ -386,12 +403,23 @@ impl Cli {
                 let name = bay::ArchiveName::parse(&name)?;
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;
+                let home = env::var_os("HOME");
+                // Both flags together are refused, so a run either asked for the
+                // move, declined it, or left the decision to the configuration.
+                let cd = !no_cd && (cd || resolved.config.cd_after_restore());
                 let restored = bay::restore(root, &name)?;
 
                 if json {
                     println!("{}", restored.to_json()?);
                 } else {
-                    println!("{}", restored.describe(env::var_os("HOME")));
+                    println!("{}", restored.describe(home.clone()));
+                }
+
+                if cd {
+                    move_shell_into(
+                        &restored.path,
+                        &format!("restored {}", restored.clause(home)),
+                    );
                 }
 
                 warn_manifest_version(&restored.path, &restored.manifest);
@@ -475,28 +503,27 @@ impl Cli {
     }
 }
 
-/// Moves the shell that ran `bay create` into the bay it created.
+/// Moves the shell into the bay a command has just put in place.
 ///
-/// The bay exists by the time this runs, so nothing here fails the command. The
-/// warning names the bay as well as the problem, because someone reading only
-/// stderr cannot otherwise tell whether the bay was created.
-fn move_shell_into(created: &bay::Created, home: Option<OsString>) {
+/// `action` is what the command did, as a clause, such as `restored bay
+/// fix-retry to ~/workbays/fix-retry`. The bay exists by the time this runs, so
+/// nothing here fails the command. The warning names the bay as well as the
+/// problem, because someone reading only stderr cannot otherwise tell whether
+/// the bay was put in place.
+fn move_shell_into(directory: &Path, action: &str) {
     let reason = match completion::directive_file() {
-        Ok(directive) => match completion::write_directive(&directive, &created.path) {
+        Ok(directive) => match completion::write_directive(&directive, directory) {
             Ok(()) => return,
             Err(error) => error.to_string(),
         },
         // The error prefixes the shared reason with "no shell to move", which
-        // would read as the create having failed, so its own framing is dropped
+        // would read as the command having failed, so its own framing is dropped
         // and the reason it shares with `bay cd` is used on its own.
         Err(Error::NoShellToMove) => completion::NO_SHELL_REASON.to_owned(),
         Err(error) => error.to_string(),
     };
 
-    eprintln!(
-        "warning: created {}, but the shell did not change directory: {reason}",
-        created.clause(home)
-    );
+    eprintln!("warning: {action}, but the shell did not change directory: {reason}");
 }
 
 /// Warns when a manifest records a version this binary does not write.

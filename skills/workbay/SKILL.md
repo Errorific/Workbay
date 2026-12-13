@@ -63,7 +63,7 @@ renamed or removed.
 | `bay cd <slug>` | Move the shell into a bay |
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
 | `bay close [slug] [--force]` | Archive a bay |
-| `bay restore <name>` | Put an archived bay back |
+| `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back |
 | `bay config init\|show` | Write or report the user configuration |
 | `bay skills list\|get\|install\|update` | Manage the bundled agent skills |
 | `bay shell init <shell>` | Print the shell integration for a person to install |
@@ -181,6 +181,15 @@ had, or just the name for an entry moved into the archive by hand. It moves the
 bay back to `<root>/<slug>` under the name it had before, and refuses when
 something already holds that name.
 
+- `--cd` moves the shell into the restored bay and `--no-cd` leaves the shell
+  where it is. The configuration setting `cd_after_restore` decides when neither
+  flag is given, and defaults to leaving the shell alone.
+- Without the shell integration there is no shell to move, so a restore that
+  asked for the move still succeeds and warns that the shell did not move,
+  naming the bay. An agent passes `--no-cd`, because nothing of its own reads a
+  directive, and a configured move would otherwise warn on every restore.
+- `--cd` and `--no-cd` together are refused as a malformed command.
+
 ### `bay cd <slug>`
 
 Moves the shell into a live bay. This is for a person at an interactive shell
@@ -202,6 +211,7 @@ The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 ```toml
 workbays_root = "~/workbays"
 cd_after_create = false
+cd_after_restore = false
 
 [[project_library]]
 path = "~/src"
@@ -211,6 +221,8 @@ path = "~/src"
 - `cd_after_create` defaults to `false`, and makes `bay create` move the shell
   into the new bay. `--cd` asks for the move for one run and `--no-cd` declines
   it, whatever the setting says.
+- `cd_after_restore` defaults to `false`, and does the same for `bay restore`
+  with the bay it restored.
 - Each `project_library` is a directory of project checkouts. A library is a
   read-only source: `bay` never writes to one, and only its immediate children
   are searched.
@@ -247,8 +259,8 @@ to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init 
   `bay add`), archive entry names (`bay restore`), and project names in the
   libraries (`bay add`). Nothing completes for `bay create`, whose name is new.
 - The function changes the shell's directory when a command writes a directory
-  into the file `BAY_DIRECTIVE_FILE` names. `bay cd` and `bay create` do this;
-  `bay close` moving the shell is still to come.
+  into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create` and
+  `bay restore` do this; `bay close` moving the shell is still to come.
 - Only `zsh` is accepted; another shell is refused and the supported ones are
   listed.
 

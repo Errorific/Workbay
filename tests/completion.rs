@@ -87,6 +87,26 @@ fn create_bay(directory: &Path, name: &str) {
     success(&run_in(directory, &["create", name]));
 }
 
+/// Creates a bay and closes it again, returning the archive entry's name.
+fn archived_bay(directory: &Path, name: &str) -> String {
+    create_bay(directory, name);
+    success(&run_in(directory, &["close", name]));
+
+    let archive = workbays_root(directory).join(".archive");
+    let suffix = format!("-{name}");
+    fs::read_dir(&archive)
+        .expect("reads the archive")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .find(|entry| entry == name || entry.ends_with(&suffix))
+        .unwrap_or_else(|| panic!("no archive entry for {name}"))
+}
+
 /// Creates a repository in `path`, for a library to hold.
 /// Runs `git` in `directory` with a configuration and identity the test owns.
 fn git_in(directory: &Path, arguments: &[&str]) {
@@ -1057,6 +1077,68 @@ print -r -- "configured: $PWD"
         String::from_utf8_lossy(&output.stderr),
         "",
         "a create that moved the shell warned anyway"
+    );
+}
+
+#[test]
+fn the_wrapper_moves_the_shell_into_a_restored_bay() {
+    if !have_zsh() {
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    // The configuration asks for the move, so the run that stays put proves
+    // `--no-cd` overrides it, and the other two prove the flag and the
+    // configuration ask for the same thing by different means.
+    write_config(directory.path(), "cd_after_restore = true\n");
+    let alpha = archived_bay(directory.path(), "alpha");
+    let beta = archived_bay(directory.path(), "beta");
+    let gamma = archived_bay(directory.path(), "gamma");
+
+    let output = run_in_zsh(
+        directory.path(),
+        &format!(
+            r#"
+eval "$(bay shell init zsh)"
+bay restore {alpha} --cd
+print -r -- "restored status: $?"
+print -r -- "moved: $PWD"
+bay restore {beta} --no-cd
+print -r -- "stayed: $PWD"
+bay restore {gamma}
+print -r -- "configured: $PWD"
+"#
+        ),
+    );
+
+    assert!(
+        output.status.success(),
+        "the shell script failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reported = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let root = workbays_root(directory.path());
+    let moved = root.join("alpha");
+    assert!(
+        reported.contains("restored status: 0"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("moved: {}", moved.display())),
+        "the shell did not move into the restored bay: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("stayed: {}", moved.display())),
+        "a restore that declined the move moved the shell anyway: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("configured: {}", root.join("gamma").display())),
+        "the configured move did not happen: {reported}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "",
+        "a restore that moved the shell warned anyway"
     );
 }
 

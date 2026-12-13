@@ -234,6 +234,10 @@ const CLOSE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was insi
 /// shell did not move, for the bay these tests create.
 const CREATE_NOT_MOVED_WARNING: &str = "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: ";
 
+/// The start of the warning `bay restore` prints when it restored the bay but
+/// the shell did not move, for the bay these tests restore.
+const RESTORE_NOT_MOVED_WARNING: &str = "warning: restored bay fix-retry to ~/workbays/fix-retry, but the shell did not change directory: ";
+
 /// A JSON record with its creation time replaced.
 ///
 /// Two creates of the same bay are a second apart or less, so their records are
@@ -384,7 +388,7 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
             path.display(),
             workbays_root(directory.path()).display()
         )
@@ -408,6 +412,7 @@ fn config_show_reports_the_resolved_file_as_json() {
                 "workbays_root": workbays_root(directory.path()),
                 "project_library": [],
                 "cd_after_create": false,
+                "cd_after_restore": false,
             },
         })
     );
@@ -423,7 +428,7 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\n",
+            "config file: {}\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
             path.display(),
             workbays_root(directory.path()).display()
         )
@@ -440,6 +445,7 @@ fn config_show_reports_a_present_file() {
                 "workbays_root": workbays_root(directory.path()),
                 "project_library": [],
                 "cd_after_create": false,
+                "cd_after_restore": false,
             },
         })
     );
@@ -454,7 +460,7 @@ fn config_show_reports_a_configured_root() {
 
     assert!(
         stdout.ends_with(
-            "workbays_root: /mnt/workbays\nproject_library: (none)\ncd_after_create: false\n"
+            "workbays_root: /mnt/workbays\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n"
         ),
         "unexpected stdout: {stdout}"
     );
@@ -470,7 +476,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library: (none)\ncd_after_create: false\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
             path.display()
         )
     );
@@ -489,6 +495,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
                 "workbays_root": "~/workbays",
                 "project_library": [],
                 "cd_after_create": false,
+                "cd_after_restore": false,
             },
         })
     );
@@ -508,7 +515,7 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
             directory
                 .path()
                 .join(".config")
@@ -4497,6 +4504,15 @@ fn only_archived(directory: &Path) -> PathBuf {
     entries.pop().expect("an entry")
 }
 
+/// Creates a bay and closes it again, returning the archive entry's name.
+fn archived_bay(directory: &Path) -> String {
+    success(&run_in(directory, &["create", "fix-retry"]));
+    success_reporting(&run_from(directory, directory, &["close", "fix-retry"]));
+    let archived_at = manifest_field(&only_archived(directory), "archived_at");
+
+    format!("{}-fix-retry", archive_stamp(&archived_at))
+}
+
 #[test]
 fn close_archives_the_bay_named_on_the_command_line() {
     let directory = TempDir::new().expect("temp dir");
@@ -4955,6 +4971,264 @@ fn restore_warns_about_a_manifest_version_it_does_not_know() {
     assert!(
         manifest.get("archived_at").is_none(),
         "the restored bay still records an archive date"
+    );
+}
+
+#[test]
+fn restore_with_cd_moves_the_shell_into_the_restored_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["restore", &name, "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        directive_target(&directive),
+        workbays_root(directory.path()).join("fix-retry")
+    );
+}
+
+#[test]
+fn restore_moves_the_shell_when_the_configuration_asks_for_it() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_restore = true\n");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["restore", &name])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        directive_target(&directive),
+        workbays_root(directory.path()).join("fix-retry")
+    );
+}
+
+#[test]
+fn restore_with_no_cd_leaves_the_shell_where_the_configuration_would_move_it() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_restore = true\n");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["restore", &name, "--no-cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a run that declined the move asked the shell to change directory"
+    );
+}
+
+#[test]
+fn restore_leaves_the_shell_where_it_is_by_default() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["restore", &name])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "an unconfigured restore asked the shell to change directory"
+    );
+}
+
+#[test]
+fn restore_warns_that_the_shell_did_not_move_and_which_bay_it_restored() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+
+    // No directive file is in the environment, which is what a run without the
+    // shell integration gets. The bay is still restored, so the command succeeds
+    // and the warning has to name the bay for a reader who sees only stderr.
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["restore", &name, "--cd"]));
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "{RESTORE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+    assert!(
+        workbays_root(directory.path())
+            .join("fix-retry")
+            .join("workbay.json")
+            .is_file(),
+        "the bay was not restored"
+    );
+}
+
+#[test]
+fn restore_warns_when_the_configuration_asked_for_a_move_it_could_not_make() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_restore = true\n");
+    let name = archived_bay(directory.path());
+
+    // The warning is about a move that could not happen, not about who asked for
+    // it, so a configured move reports exactly what an explicit one does.
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["restore", &name]));
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "{RESTORE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+}
+
+#[test]
+fn restore_reports_a_directive_variable_that_names_no_usable_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let missing = directory.path().join("missing");
+
+    // The wrapper creates the file before it runs the command, so a variable that
+    // names nothing means no shell is listening for this run, whatever set it.
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &missing)
+            .args(["restore", &name, "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "{RESTORE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+    assert!(!missing.exists(), "restore created the directive file");
+}
+
+#[cfg(unix)]
+#[test]
+fn restore_warns_when_it_cannot_write_the_directive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+    fs::set_permissions(&directive, fs::Permissions::from_mode(0o444))
+        .expect("makes the file read-only");
+
+    // A process that bypasses the permission, which includes root, would see the
+    // write succeed, so the test would fail for a reason unrelated to bay.
+    if fs::OpenOptions::new().write(true).open(&directive).is_ok() {
+        eprintln!("skipping: this process can write a read-only file");
+        return;
+    }
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["restore", &name, "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(
+        stderr.starts_with(&format!(
+            "{RESTORE_NOT_MOVED_WARNING}writing the shell directive "
+        )),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains(&directive.display().to_string()),
+        "the warning did not name the directive file: {stderr}"
+    );
+}
+
+#[test]
+fn restore_with_cd_leaves_the_json_record_unchanged() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+
+    let plain = success(&run_in(directory.path(), &["restore", &name, "--json"]));
+
+    // The same bay is restored twice rather than two bays being compared, so the
+    // record is compared against itself and a second field cannot hide a
+    // difference in the first. Writing the record is not a reason to leave the
+    // bay restored, so the bay is closed again to restore it a second time.
+    success_reporting(&run_from(
+        directory.path(),
+        directory.path(),
+        &["close", "fix-retry"],
+    ));
+    let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
+    let name = format!("{}-fix-retry", archive_stamp(&archived_at));
+    let (moved, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["restore", &name, "--cd", "--json"],
+    ));
+
+    assert_eq!(without_created_at(&plain), without_created_at(&moved));
+    assert!(
+        stderr.starts_with(RESTORE_NOT_MOVED_WARNING),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn restore_refuses_cd_and_no_cd_together() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["restore", &name, "--cd", "--no-cd"],
+    ));
+
+    assert!(
+        stderr.contains("the argument '--cd' cannot be used with '--no-cd'"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        only_archived(directory.path())
+            .join("workbay.json")
+            .is_file(),
+        "a refused command restored the bay"
     );
 }
 

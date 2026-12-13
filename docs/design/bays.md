@@ -194,11 +194,11 @@ asks for the move, declines it, or leaves the decision to the configuration.
 The default is to stay put, so an unconfigured `bay create` changes nothing
 about the shell.
 
-The move is the directive `bay cd` uses. It is decided after the bay exists, so
-a run that cannot move the shell still creates the bay and still prints its
-success line: without the shell integration there is no shell to move, so the
-command warns and succeeds rather than failing and leaving the caller unsure
-whether the bay was created:
+The move is the directive `bay cd` uses. The directive is written after the
+bay exists, so a run that cannot move the shell still creates the bay and
+still prints its success line: without the shell integration there is no shell
+to move, so the command warns and succeeds rather than failing and leaving the
+caller unsure whether the bay was created:
 
 ```console
 $ bay create fix-retry --cd
@@ -863,10 +863,10 @@ behind, and the caller has to leave by hand.
 
 [Shell integration](shell-integration.md) gives a command a way to move the
 shell that ran it, so that a command can take the shell with it. `bay cd` uses
-it, and so does `bay create` when the configuration or `--cd` asks it to.
-`bay close` writes no such directive yet, so it warns as described here, and a
-shell pointed into the archive is left to leave it with `bay cd <slug>` or by
-hand.
+it, and so do `bay create` and `bay restore` when the configuration or `--cd`
+asks them to. `bay close` writes no such directive yet, so it warns as described
+here, and a shell pointed into the archive is left to leave it with `bay cd
+<slug>` or by hand.
 
 ## `bay restore <name>`
 
@@ -922,6 +922,28 @@ manifest still reads as archived, with nothing to repair it.
 `path` is the bay's live directory. `archived_at` is absent because the bay is
 live. Fields may be added, so consumers must ignore keys they do not recognise.
 
+### Moving the shell
+
+`bay restore` moves the shell into the restored bay when the `cd_after_restore`
+setting is true, or when `--cd` is given, and not otherwise. `--no-cd` keeps the
+shell where it is even when the setting is true. Giving both flags is a
+malformed command and is refused before the bay is restored. The default is to
+stay put.
+
+The move works as it does for `bay create`: it is the directive `bay cd` uses,
+it is written after the bay is in place, and a run without the shell integration
+restores the bay, prints its success line, and warns that the shell did not
+move:
+
+```console
+$ bay restore 20261117T221412Z-fix-retry --cd
+✓ Restored bay fix-retry to ~/workbays/fix-retry
+warning: restored bay fix-retry to ~/workbays/fix-retry, but the shell did not change directory: BAY_DIRECTIVE_FILE is unset or names no usable file; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+```
+
+The warning names the bay so that a reader who sees only stderr still knows the
+bay is back in the root. `--json` output is unchanged by any of this.
+
 ## Deferred
 
 These are deliberately absent until something needs them:
@@ -948,9 +970,9 @@ These are deliberately absent until something needs them:
   command that reports one will decode the bay's name from the archive
   directory name.
 - **Commands that move the caller.** The shell integration reads a directive
-  and changes the shell's directory, and `bay cd` and `bay create` write one.
-  `bay close` moving the shell instead of warning is still to come. See [Shell
-  integration](shell-integration.md).
+  and changes the shell's directory, and `bay cd`, `bay create` and
+  `bay restore` write one. `bay close` moving the shell instead of warning is
+  still to come. See [Shell integration](shell-integration.md).
 - **Per-bay files beyond the manifest and instructions.** `bay create` writes
   `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
   features that read them.

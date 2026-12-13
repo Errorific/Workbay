@@ -26,8 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   setting makes the move the default and defaults to off. A create that cannot
   move the shell still succeeds, and warns that it did not move, naming the bay
   it created.
-- `bay config show` reports the new `cd_after_create` setting, in both the human
-  and `--json` forms, and the seeded configuration file documents it.
+- `bay restore --cd` moves the shell into the bay it just restored, and
+  `bay restore --no-cd` leaves the shell where it is. The `cd_after_restore`
+  setting makes the move the default and defaults to off. A restore that cannot
+  move the shell still succeeds, and warns that it did not move, naming the bay
+  it restored.
+- `bay config show` reports the new `cd_after_create` and `cd_after_restore`
+  settings, in both the human and `--json` forms, and the seeded configuration
+  file documents them.
 
 ### Changed
 
