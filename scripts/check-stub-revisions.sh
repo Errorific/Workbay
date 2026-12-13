@@ -11,10 +11,10 @@
 #
 # Rules, per stub:
 #
-# - A ref whose stub text is identical to the working one is not compared: the
+# - A ref whose stub text is identical to the stub at HEAD is not compared: the
 #   stub did not change relative to that ref.
 # - A ref that has no stub at that path is not compared: it predates the stub.
-# - Otherwise the working revision must be greater than the revision at that
+# - Otherwise the revision at HEAD must be greater than the revision at that
 #   ref. A revision that is absent or is not an integer counts as 0, because the
 #   stub scheme arrived after the first release, which recorded a date there.
 
