@@ -781,8 +781,12 @@ the case `--force` exists for. See `bay status` above and
 A bay is archived by renaming its directory, so a shell or agent whose working
 directory is inside it keeps that directory, now below the archive, and
 everything it writes lands there. `bay close` warns when it leaves the caller
-behind, and the caller has to leave by hand. Moving the caller's shell would
-need a wrapper installed in the shell, which is deferred.
+behind, and the caller has to leave by hand.
+
+[Shell integration](shell-integration.md) gives a command a way to move the
+shell that ran it, so that a command can take the shell with it. `bay close`
+writes no such directive yet, so it warns as described here, and a shell
+pointed into the archive is left to leave it by hand.
 
 ## `bay restore <name>`
 
@@ -863,9 +867,10 @@ These are deliberately absent until something needs them:
   command targets, including from a path that is not the configured root. A
   command that reports one will decode the bay's name from the archive
   directory name.
-- **Moving the caller.** `bay close` cannot change the working directory of the
-  process that ran it. Doing so needs a shell function installed in the user's
-  shell that reads the target directory from the binary, as worktrunk does.
+- **Commands that move the caller.** The shell integration reads a directive
+  and changes the shell's directory, but no command writes one yet. `bay cd`,
+  and `bay close` and `bay create` taking the shell with them instead of
+  warning, are to come. See [Shell integration](shell-integration.md).
 - **Per-bay files beyond the manifest and instructions.** `bay create` writes
   `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
   features that read them.

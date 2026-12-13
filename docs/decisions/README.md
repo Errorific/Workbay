@@ -84,3 +84,4 @@ record.
 | 2026-12-02 | [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) | Accepted |
 | 2026-12-02 | [Publish release binaries on GitHub](2026-12-02-publish-release-binaries-on-github.md) | Accepted, extended by [Add a Homebrew tap](2026-12-04-add-a-homebrew-tap.md) |
 | 2026-12-04 | [Add a Homebrew tap](2026-12-04-add-a-homebrew-tap.md) | Accepted |
+| 2026-12-09 | [Install shell integration as a wrapper with dynamic completions](2026-12-09-install-shell-integration-as-a-wrapper.md) | Accepted |

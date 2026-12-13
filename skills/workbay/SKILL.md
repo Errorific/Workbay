@@ -2,7 +2,7 @@
 name: "workbay"
 description: "The reference for the `bay` command: every command with its flags, what it changes, and the rules that keep work safe, from creating a bay to closing one. Use when running any `bay` command, or when looking up what one does. If you are working inside a bay, load `working-in-a-bay` as well: it is the conduct skill for the bay you are in, and it assumes this one."
 metadata:
-  version: "2026.12.02"
+  version: "2026.12.09"
 ---
 
 # The bay command
@@ -63,6 +63,7 @@ recognise: fields may be added and existing ones are not renamed or removed.
 | `bay restore <name>` | Put an archived bay back |
 | `bay config init\|show` | Write or report the user configuration |
 | `bay skills list\|get\|install\|update` | Manage the bundled agent skills |
+| `bay shell init <shell>` | Print the shell integration for a person to install |
 
 ### `bay create <slug>`
 
@@ -205,6 +206,22 @@ path = "~/src"
   absolute or start with `~`.
 - Each skill records its own version, independent of `bay`'s, and that version
   changes only when the skill changes.
+
+### `bay shell init <shell>`
+
+Prints the shell integration for the shell named, which is `zsh`. It is for a
+person setting up their own completion, not for an agent: it defines a shell
+function, so it changes nothing about how a script or an agent runs `bay`.
+
+- The output is the code a startup file evaluates, and its header names the line
+to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi`
+- Completion covers live bay names (`bay status`, `bay close`, `bay add`),
+  archive entry names (`bay restore`), and project names in the libraries
+  (`bay add`). Nothing completes for `bay create`, whose name is new.
+- The function changes the shell's directory when a command writes a directory
+  into the file `BAY_DIRECTIVE_FILE` names. No command writes one yet.
+- Only `zsh` is accepted; another shell is refused and the supported ones are
+  listed.
 
 ## Rules that keep work safe
 

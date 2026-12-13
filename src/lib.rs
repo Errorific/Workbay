@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod bay;
 pub mod check;
+pub mod completion;
 pub mod config;
 pub mod error;
 pub mod library;
@@ -16,6 +17,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 
 pub use error::Error;
 
@@ -40,8 +42,10 @@ pub enum Command {
     /// Add a project to a bay, from a URL or from a project library
     Add {
         /// Repository URL, or the name of a project in a project library
+        #[arg(add = ArgValueCompleter::new(completion::project_target))]
         target: String,
         /// Bay to add it to, defaulting to the bay holding the working directory
+        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
         slug: Option<String>,
         /// Render the added project as JSON
         #[arg(long)]
@@ -59,6 +63,7 @@ pub enum Command {
     /// Report a bay and what its projects hold that exists nowhere else
     Status {
         /// Bay to report, defaulting to the bay holding the working directory
+        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
         slug: Option<String>,
         /// Render the bay as JSON
         #[arg(long)]
@@ -67,6 +72,7 @@ pub enum Command {
     /// Archive a bay, refusing if status finds work that is not safely stored
     Close {
         /// Bay to close, defaulting to the bay holding the working directory
+        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
         slug: Option<String>,
         /// Archive the bay even if status finds work that is not safely stored
         #[arg(long)]
@@ -78,6 +84,7 @@ pub enum Command {
     /// Restore an archived bay to the workbays root
     Restore {
         /// Name of the archived bay's directory, including its archive date
+        #[arg(add = ArgValueCandidates::new(completion::archived_names))]
         name: String,
         /// Render the restored bay as JSON
         #[arg(long)]
@@ -87,6 +94,12 @@ pub enum Command {
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
+    },
+    /// Print the shell integration that completes bay names and lets a command
+    /// change directory
+    Shell {
+        #[command(subcommand)]
+        command: ShellCommand,
     },
     /// Read or write the user configuration
     Config {
@@ -108,6 +121,21 @@ pub enum ConfigCommand {
         /// Render the configuration as JSON
         #[arg(long)]
         json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ShellCommand {
+    /// Print the integration to evaluate from a shell's startup file
+    ///
+    /// Add the line it names to the startup file, then start a new shell. For
+    /// zsh that is:
+    ///
+    ///   if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
+    Init {
+        /// Shell to print the integration for
+        #[arg(value_enum)]
+        shell: completion::Shell,
     },
 }
 
@@ -322,6 +350,9 @@ impl Cli {
 
                 warn_manifest_version(&restored.path, &restored.manifest);
             }
+            Command::Shell { command } => match command {
+                ShellCommand::Init { shell } => print!("{}", completion::init(shell)),
+            },
             Command::Skills { command } => match command {
                 SkillsCommand::List { dir, json } => {
                     let home = env::var_os("HOME");
