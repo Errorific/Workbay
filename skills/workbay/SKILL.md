@@ -32,10 +32,10 @@ That conduct skill still needs this one. An agent working in a bay runs `bay add
 and `bay status` there, and the reference is what answers those. What the conduct
 skill adds is which of the commands are yours to run against the bay you are in.
 
-`bay --help` and `bay <command> --help` print the flags. `--json` is available on
-commands that report a result and is the integration contract, so ignore keys
-you do not recognise: fields may be added and existing ones are not renamed or
-removed.
+`bay --help` and `bay <command> --help` print the flags. `--json` is on every
+command except `bay cd` and `bay shell init`, and is the integration contract, so
+ignore keys you do not recognise: fields may be added and existing ones are not
+renamed or removed.
 
 ## Finding the bay a command targets
 

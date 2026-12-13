@@ -480,6 +480,49 @@ includes an entry that is not a bay, the two reconciliation cases above, and a
 manifest whose version this binary does not write; the last is also reported by
 the other commands.
 
+## `bay cd <slug>`
+
+`bay cd` moves the shell that ran it into a live bay. It takes the bay's name
+and nothing else, and it says nothing on success: the shell being in the bay is
+the report.
+
+1. Validate the slug, as every command that takes one does.
+2. Confirm a shell is listening for this run, by checking that
+   `BAY_DIRECTIVE_FILE` names a regular file. The wrapper creates that file with
+   `mktemp` before it runs the command, so an unset or empty variable, or one
+   naming no file, means no shell would move.
+3. Resolve the bay the name targets, by the rules above.
+4. Write the bay's absolute path into the directive file.
+
+The integration creates the file for every ordinary run and changes into the
+directory written there once the command has finished, which is the only way a
+child process can move the shell that ran it. See
+[Shell integration](shell-integration.md).
+
+No shell integration, which includes a script, an agent, `command bay`, a
+variable set by something other than this run's wrapper, and a wrapper that
+could not create a temporary file, is an error:
+
+```console
+$ bay cd fix-retry
+bay: no shell to move: BAY_DIRECTIVE_FILE is unset or names no file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+```
+
+The order matters: a shell that cannot be moved has no use for a configuration
+problem or a bay that does not exist, so the missing integration is reported
+before either is looked at. The name is still validated first, because a value
+that could not name a bay is a mistake in the command line rather than in the
+environment.
+
+`bay cd` writes no `--json` record. A record is for a tool, and a tool does not
+run inside the integration, where the command cannot work at all. stdout stays
+empty, which also keeps the rule that a command never prints a directory for a
+shell to read.
+
+`bay cd` is also one way out of the archive: a `bay close` from inside a bay
+leaves the shell below the archive, and the command moves it into a live bay
+instead of a hand-written `cd`.
+
 ## `bay status [slug]`
 
 `bay status` reports the bay a command targets, the manifest read from it, and
@@ -844,47 +887,6 @@ manifest still reads as archived, with nothing to repair it.
 
 `path` is the bay's live directory. `archived_at` is absent because the bay is
 live. Fields may be added, so consumers must ignore keys they do not recognise.
-
-## `bay cd <slug>`
-
-`bay cd` moves the shell that ran it into a live bay. It takes the bay's name
-and nothing else, and it says nothing on success: the shell being in the bay is
-the report.
-
-1. Validate the slug, as every command that takes one does.
-2. Confirm the shell integration gave this run a directive file. Without one
-   the command cannot do what it was asked, so it reports that instead of
-   succeeding without moving the shell.
-3. Resolve the bay the name targets, by the rules above.
-4. Write the bay's absolute path into the directive file.
-
-The integration creates the file named by `BAY_DIRECTIVE_FILE` for every
-ordinary run and changes into the directory written there once the command has
-finished, which is the only way a child process can move the shell that ran it.
-See [Shell integration](shell-integration.md).
-
-No shell integration, which includes a script, an agent, `command bay`, and a
-wrapper that could not create a temporary file, is an error:
-
-```console
-$ bay cd fix-retry
-bay: no shell to move: BAY_DIRECTIVE_FILE is not set, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh
-```
-
-The order matters: a shell that cannot be moved has no use for a configuration
-problem or a bay that does not exist, so the missing integration is reported
-before either is looked at. The name is still validated first, because a value
-that could not name a bay is a mistake in the command line rather than in the
-environment.
-
-`bay cd` writes no `--json` record. A record is for a tool, and a tool does not
-run inside the integration, where the command cannot work at all. stdout stays
-empty, which also keeps the rule that a command never prints a directory for a
-shell to read.
-
-`bay cd` is also one way out of the archive: a `bay close` from inside a bay
-leaves the shell below the archive, and the command moves it into a live bay
-instead of a hand-written `cd`.
 
 ## Deferred
 

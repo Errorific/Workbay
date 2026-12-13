@@ -111,7 +111,7 @@ if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 
 The line also defines the function `bay cd` needs to move your shell into a
 bay, which is how `bay close` and `bay create` will move the shell themselves
-once they land. Until then the line is worth adding for completion and
+once that behavior lands. Until then the line is worth adding for completion and
 `bay cd`. Only zsh is supported for now; `bay shell init --help` lists what it
 accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
@@ -266,8 +266,9 @@ $ bay restore 20261117T221412Z-fix-retry
 The bay returns under the name it had before the archive date, and the command
 refuses if something already holds that name.
 
-Commands that report a result accept `--json` for tools and agents. `bay cd`
-reports no result of its own, so it has no record.
+`bay cd` and `bay shell init` are the only commands without `--json`, because
+neither reports a result a tool would read: one moves the shell, the other prints
+integration for a person to evaluate.
 
 ### Agent guidance
 

@@ -130,7 +130,8 @@ writes into a file that exists for its own run only.
 |---|---|
 | The contents are one absolute path | The wrapper reads it with `$(<"$file")` and passes it to `cd` unchanged |
 | An empty or absent file means no movement | A command that has nothing to say says nothing |
-| An unset or empty variable means no movement | The binary runs without a wrapper, and a wrapper that could not make a file exports no variable rather than an empty one |
+| The wrapper moves the shell only when the variable is set | The binary runs without a wrapper too, and a wrapper that could not make a file exports no variable rather than an empty one |
+| A set variable names a file the wrapper created | The wrapper creates it with `mktemp` before running the command, so a path that is not there is no wrapper listening for this run |
 | One directive per run, last write wins | The wrapper acts once, after the command finishes |
 | A command whose only job is to move the shell fails when the variable is unset | `bay cd` can do nothing else, so it reports the missing integration rather than succeeding without moving |
 | A command with a result of its own must not fail because the variable is unset | It still has something to report, and the shell moving is a bonus; `bay close` and `bay create` taking the shell with them must keep working without one |
@@ -140,10 +141,13 @@ its `--json` records stay exactly what they are. stdout is a contract; a side
 channel for the shell is not part of it.
 
 `bay cd` writes a directive. It is the only command that does so, and the
-wrapper's read of it is what makes the command possible. A command that has a
-result of its own and also wants to move the shell, such as `bay close` or `bay
-create` after they take the shell with them, must keep working without the
-variable, because its output is still worth having.
+wrapper's read of it is what makes the command possible. Because it has nothing
+else to do, it checks that the file is there before it resolves the bay: a
+variable that a shell did not export for this run would otherwise leave it
+succeeding with nothing to move. A command that has a result of its own and also
+wants to move the shell, such as `bay close` or `bay create` after they take the
+shell with them, must keep working without the variable, because its output is
+still worth having.
 
 A directive names a directory the command has already confirmed is a bay, so the
 wrapper's `cd` enters a bay rather than an arbitrary path.

@@ -1,4 +1,5 @@
-//! Tests for shell completion and the shell integration `bay shell init` prints.
+//! Tests for shell completion, the shell integration `bay shell init` prints,
+//! and the commands that move the shell.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -13,13 +14,15 @@ fn bay_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_bay"))
 }
 
-/// A `bay` command with its configuration, home, and locale isolated.
+/// A `bay` command with its configuration, home, and locale isolated, and no
+/// directive file, so a run is never given one by the environment it inherits.
 fn bay_command(directory: &Path) -> Command {
     let mut command = Command::new(bay_binary());
     command
         .env("XDG_CONFIG_HOME", directory)
         .env("HOME", directory)
-        .env("LC_ALL", "C");
+        .env("LC_ALL", "C")
+        .env_remove("BAY_DIRECTIVE_FILE");
     command
 }
 
@@ -454,7 +457,6 @@ fn cd_without_the_shell_integration_reports_it() {
     // before the bay is resolved: a shell that cannot move has no use for a
     // configuration error or a bay that is not there.
     let output = bay_command(directory.path())
-        .env_remove("BAY_DIRECTIVE_FILE")
         .args(["cd", "alpha"])
         .output()
         .expect("failed to run bay");
@@ -466,7 +468,7 @@ fn cd_without_the_shell_integration_reports_it() {
     );
     let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
     assert!(
-        reported.contains("no shell to move: BAY_DIRECTIVE_FILE is not set"),
+        reported.contains("no shell to move: BAY_DIRECTIVE_FILE is unset or names no file"),
         "expected the missing integration to be reported: {reported}"
     );
     assert!(
@@ -476,11 +478,39 @@ fn cd_without_the_shell_integration_reports_it() {
 }
 
 #[test]
+fn cd_reports_a_variable_that_names_no_directive_file() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let missing = directory.path().join("missing");
+
+    // The wrapper creates the file before it runs the command, so a variable
+    // that names nothing means no wrapper is listening for this run, whatever
+    // set the variable.
+    for value in [String::new(), missing.display().to_string()] {
+        let output = bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &value)
+            .args(["cd", "alpha"])
+            .output()
+            .expect("failed to run bay");
+
+        assert!(
+            !output.status.success(),
+            "bay succeeded with {value:?} as the directive"
+        );
+        let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+        assert!(
+            reported.contains("no shell to move"),
+            "expected {value:?} to report no shell to move: {reported}"
+        );
+    }
+
+    assert!(!missing.exists(), "cd created the directive file");
+}
+
+#[test]
 fn cd_validates_the_slug_before_the_shell() {
     let directory = TempDir::new().expect("creates a temporary directory");
 
     let output = bay_command(directory.path())
-        .env_remove("BAY_DIRECTIVE_FILE")
         .args(["cd", "../elsewhere"])
         .output()
         .expect("failed to run bay");
@@ -515,6 +545,36 @@ fn cd_of_a_bay_that_is_not_there_writes_no_directive() {
         fs::read_to_string(&directive).expect("reads the directive"),
         "",
         "a failed cd asked the shell to move"
+    );
+}
+
+#[test]
+fn cd_reports_a_directive_file_it_cannot_write() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    let directive = directory.path().join("directive");
+    fs::write(&directive, "").expect("creates the file the wrapper makes");
+    fs::set_permissions(&directive, fs::Permissions::from_mode(0o444))
+        .expect("makes the file read-only");
+
+    let output = bay_command(directory.path())
+        .env("BAY_DIRECTIVE_FILE", &directive)
+        .args(["cd", "alpha"])
+        .output()
+        .expect("failed to run bay");
+
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    assert!(
+        output.stdout.is_empty(),
+        "cd printed to the command's output"
+    );
+    let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert!(
+        reported.contains(&format!(
+            "writing the shell directive {}",
+            directive.display()
+        )),
+        "expected the write failure to be reported: {reported}"
     );
 }
 
@@ -563,8 +623,9 @@ fn run_in_zsh(directory: &Path, script: &str) -> Output {
 /// A `bay` that records the directive file it was given, writes `target` into
 /// it, and exits with `status`.
 ///
-/// It stands in for the commands that will write a directive, so the wrapper can
-/// be tested before one of them exists.
+/// No real command writes a directive and then fails, so the wrapper's
+/// `always` block needs one that does: this stands in for a command that moved
+/// the shell and then reported a failure.
 fn directive_stub(directory: &Path, target: &Path, status: u8) -> (PathBuf, PathBuf) {
     let stub = directory.join("stub");
     let recorded = directory.join("recorded");
@@ -887,7 +948,8 @@ fn the_wrapper_changes_directory_into_a_bay() {
 
     // The command the shell moves for has to be the real one: the wrapper's
     // stub tests cover its failure paths, and this covers the two halves of the
-    // directive contract meeting.
+    // directive contract meeting. A bay that is not there is the failure a user
+    // hits by mistyping, so the shell has to stay where it was.
     let output = run_in_zsh(
         directory.path(),
         r#"
@@ -895,20 +957,39 @@ eval "$(bay shell init zsh)"
 bay cd alpha
 print -r -- "status: $?"
 print -r -- "directory: $PWD"
+bay cd missing
+print -r -- "failed status: $?"
+print -r -- "stayed: $PWD"
 "#,
     );
 
-    let reported = success(&output);
+    assert!(
+        output.status.success(),
+        "the shell script failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reported = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let bay = workbays_root(directory.path()).join("alpha");
     assert!(
         reported.contains("status: 0"),
         "the command's status was not kept: {reported}"
     );
     assert!(
-        reported.contains(&format!(
-            "directory: {}",
-            workbays_root(directory.path()).join("alpha").display()
-        )),
+        reported.contains(&format!("directory: {}", bay.display())),
         "the shell did not move into the bay: {reported}"
+    );
+    assert!(
+        reported.contains("failed status: 1"),
+        "a failed cd did not report a failure: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("stayed: {}", bay.display())),
+        "a failed cd moved the shell: {reported}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no bay at"),
+        "a failed cd did not report why: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

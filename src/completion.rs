@@ -74,14 +74,20 @@ pub fn init(shell: Shell) -> String {
 /// The file the shell integration gave this run, which is where a command
 /// writes the directory it wants the shell to change into.
 ///
-/// The wrapper creates the file for every ordinary run, so a missing or empty
-/// variable means the run has no shell to move: there is no integration, the
-/// wrapper was bypassed with `command bay`, or the wrapper could not create a
-/// file. A command that exists to move the shell reports that rather than
-/// succeeding without moving anything.
+/// The wrapper creates the file with `mktemp` before it runs the command, so a
+/// missing or empty variable, or one that names no regular file, means no shell
+/// is listening for this run: there is no integration, the wrapper was bypassed
+/// with `command bay`, or the wrapper could not create a file. A command that
+/// exists to move the shell reports that rather than succeeding without moving
+/// anything.
 pub fn directive_file() -> Result<PathBuf, Error> {
-    match env::var_os(DIRECTIVE_FILE_VAR) {
-        Some(value) if !value.is_empty() => Ok(PathBuf::from(value)),
+    let Some(value) = env::var_os(DIRECTIVE_FILE_VAR).filter(|value| !value.is_empty()) else {
+        return Err(Error::NoShellToMove);
+    };
+
+    let path = PathBuf::from(value);
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => Ok(path),
         _ => Err(Error::NoShellToMove),
     }
 }

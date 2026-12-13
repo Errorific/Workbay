@@ -119,7 +119,7 @@ pub enum Error {
     /// A command that moves the shell was run without the shell integration,
     /// so no directory it named would be entered.
     #[error(
-        "no shell to move: {DIRECTIVE_FILE_VAR} is not set, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh"
+        "no shell to move: {DIRECTIVE_FILE_VAR} is unset or names no file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create"
     )]
     NoShellToMove,
 
