@@ -521,3 +521,98 @@ fn a_stub_the_change_removes_is_not_checked() {
     assert_passes(&check(path, &["--since", "HEAD~1"]));
     assert_passes(&check(path, &[]));
 }
+
+#[test]
+fn an_unexpected_argument_is_refused() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+
+    let output = check(path, &["--nope"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "a malformed command should exit 2: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "unexpected stdout");
+    let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(stderr.contains("--nope"), "{stderr}");
+    assert!(
+        stderr.contains("usage: scripts/check-stub-revisions.sh"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_option_without_a_value_is_refused() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+
+    for option in ["--since", "--commit"] {
+        let output = check(path, &[option]);
+
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{option} without a value should exit 2: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stdout.is_empty(), "unexpected stdout");
+        let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+        assert!(stderr.contains(option), "{stderr}");
+        assert!(stderr.contains("needs a value"), "{stderr}");
+    }
+}
+
+#[test]
+fn a_commit_that_does_not_exist_is_reported() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+
+    let output = check(path, &["--commit", "not-a-commit"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a missing commit should exit 1: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "unexpected stdout");
+    let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(stderr.contains("not-a-commit"), "{stderr}");
+}
+
+#[test]
+fn a_since_and_a_commit_are_both_used() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+    write_stub(path, &stub("1", " Now with more words."));
+    commit(path, "edit the stub without bumping it");
+    write_stub(path, &stub("2", " Now with more words."));
+    commit(path, "bump the stub");
+    let base = rev_parse(path, "HEAD~2");
+    let unbumped = rev_parse(path, "HEAD~1");
+
+    assert_refuses(
+        &check(
+            path,
+            &["--since", base.as_str(), "--commit", unbumped.as_str()],
+        ),
+        "skills/demo/SKILL.md",
+        1,
+        2,
+    );
+    assert_passes(&check(
+        path,
+        &["--since", base.as_str(), "--commit", "HEAD"],
+    ));
+}

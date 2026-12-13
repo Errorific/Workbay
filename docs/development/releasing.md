@@ -114,8 +114,9 @@ commit, as `git describe --tags --abbrev=0 --match 'v*'` reports it, and the
 `--since` ref when one is given. A ref whose stub text is identical to the one at
 the commit is not compared at all, so a change that does not edit a stub passes
 whatever the revisions are, and a ref that has no stub at that path is not
-compared either, so a stub added after the last release, or removed by the
-change, passes.
+compared either, so a stub added after the last release passes. A stub the change
+removes is not checked at all: the stub list is read from the commit being
+checked, so a path that survives only in the ref is never reached.
 
 A revision that is missing, or that is not an integer, counts as `0`. The stub
 scheme arrived after the first release, which recorded a date such as

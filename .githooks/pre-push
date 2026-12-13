@@ -14,10 +14,10 @@ set -eu
 
 branches=''
 
-while read -r local_ref local_sha remote_ref _remote_sha; do
-	# The branch is decided by the ref being updated on the remote, because a
-	# push of `HEAD`, `@`, or a local name that differs from the remote one is a
-	# branch the local ref alone does not name.
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+	# The ref being updated on the remote decides what is checked, because a push
+	# of `HEAD`, `@`, or a local name that differs from the remote one names the
+	# branch or the tag only on the remote side.
 	case "$remote_ref" in
 	refs/tags/v*) ;;
 	refs/heads/*)
@@ -36,9 +36,9 @@ while read -r local_ref local_sha remote_ref _remote_sha; do
 	*) continue ;;
 	esac
 
-	version="${local_ref#refs/tags/v}"
+	version="${remote_ref#refs/tags/v}"
 
-	if git show "${local_ref}:CHANGELOG.md" 2>/dev/null |
+	if git show "${remote_ref}:CHANGELOG.md" 2>/dev/null |
 		awk -v heading="## [${version}] - " '
 			index($0, heading) == 1 && $0 ~ /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { found = 1 }
 			END { exit !found }
@@ -47,7 +47,7 @@ while read -r local_ref local_sha remote_ref _remote_sha; do
 	fi
 
 	printf 'refusing to push %s: CHANGELOG.md has no "## [%s] - YYYY-MM-DD" section\n' \
-		"$local_ref" "$version" >&2
+		"$remote_ref" "$version" >&2
 	printf 'Move the Unreleased entries into a section for %s before tagging.\n' \
 		"$version" >&2
 	printf 'See docs/development/releasing.md.\n' >&2

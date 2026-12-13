@@ -51,7 +51,8 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           set -eu
-          # Set explicitly rather than left to the checkout, so the ref the
-          # check compares against exists whatever the default refspec is.
-          git fetch --no-tags origin "$BASE:refs/remotes/origin/$BASE"
+          # Forced, and set explicitly rather than left to the checkout, so a
+          # base branch that was rewritten neither fails the fetch nor leaves
+          # the check comparing against a ref that is not there.
+          git fetch --no-tags origin "+$BASE:refs/remotes/origin/$BASE"
           sh scripts/check-stub-revisions.sh --since "origin/$BASE"
