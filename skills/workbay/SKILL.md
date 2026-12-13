@@ -2,7 +2,7 @@
 name: "workbay"
 description: "The reference for the `bay` command: every command with its flags, what it changes, and the rules that keep work safe, from creating a bay to closing one. Use when running any `bay` command, or when looking up what one does. If you are working inside a bay, load `working-in-a-bay` as well: it is the conduct skill for the bay you are in, and it assumes this one."
 metadata:
-  version: "2026.12.14"
+  version: "2026.12.15"
 ---
 
 # The bay command
@@ -200,10 +200,16 @@ something already holds that name.
 - `--cd` moves the shell into the restored bay and `--no-cd` leaves the shell
   where it is. The configuration setting `cd_after_restore` decides when neither
   flag is given, and defaults to leaving the shell alone.
-- Without the shell integration there is no shell to move, so a restore that
-  asked for the move still succeeds and warns that the shell did not move,
-  naming the bay. An agent passes `--no-cd`, because nothing of its own reads a
-  directive, and a configured move would otherwise warn on every restore.
+- A shell whose working directory is inside the archive entry follows the bay
+  when the restore renames that entry, whatever `cd_after_restore` says: the
+  directory it holds does not exist afterwards, and the bay's live path is where
+  it belongs. `--no-cd` is the only thing that declines this, and the command
+  then warns that the directory is gone and names the live path.
+- Without the shell integration there is no shell to move, so a restore still
+  succeeds and warns what the shell is holding: the reason it did not move, and,
+  for a shell that was inside the entry, that the directory no longer exists.
+  An agent passes `--no-cd`, because nothing of its own reads a directive, and
+  it should `cd` out of the archive first if it is standing there.
 - `--cd` and `--no-cd` together are refused as a malformed command.
 
 ### `bay cd <slug>`

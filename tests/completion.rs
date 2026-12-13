@@ -1187,6 +1187,55 @@ print -r -- "moved: $PWD"
 }
 
 #[test]
+fn the_wrapper_follows_a_restored_bay_out_of_the_archive() {
+    if !have_zsh() {
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let name = archived_bay(directory.path(), "alpha");
+
+    // Nothing in the configuration asks for the move. The shell is standing in
+    // the archive entry the restore renames, so following the bay is what keeps
+    // it somewhere that exists.
+    let output = run_in_zsh(
+        directory.path(),
+        &format!(
+            r#"
+eval "$(bay shell init zsh)"
+cd "$HOME/workbays/.archive/{name}"
+bay restore {name}
+print -r -- "restored status: $?"
+print -r -- "moved: $PWD"
+"#
+        ),
+    );
+
+    assert!(
+        output.status.success(),
+        "the shell script failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reported = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    assert!(
+        reported.contains("restored status: 0"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!(
+            "moved: {}",
+            workbays_root(directory.path()).join("alpha").display()
+        )),
+        "the shell stayed in the archive entry: {reported}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "",
+        "a restore that moved the shell warned anyway"
+    );
+}
+
+#[test]
 fn turning_completion_off_runs_a_normal_command() {
     if !have_zsh() {
         return;

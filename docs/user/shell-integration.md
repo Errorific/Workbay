@@ -94,8 +94,25 @@ $ pwd
 /Users/woba/workbays/fix-retry
 ```
 
-It stays put by default, and a restore that cannot move the shell succeeds and
-warns.
+A shell that is not inside the archive entry stays put by default, and a
+restore that cannot move the shell succeeds and warns.
+
+One case does not wait to be asked. If your shell is standing in the archive
+entry being restored, the restore renames that directory, so the shell follows
+the bay back to its live path:
+
+```console
+$ pwd
+/Users/woba/workbays/.archive/20261117T221412Z-fix-retry
+$ bay restore 20261117T221412Z-fix-retry
+✓ Restored bay fix-retry to ~/workbays/fix-retry
+$ pwd
+/Users/woba/workbays/fix-retry
+```
+
+`cd_after_restore` does not govern that move, because the alternative is a
+working directory that no longer exists. `bay restore --no-cd` declines it, and
+the command then warns that the directory is gone and names the bay's live path.
 
 `bay close` treats the shell differently, because closing a bay the shell is
 standing in leaves it holding a directory that no longer exists. When that

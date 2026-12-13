@@ -32,7 +32,7 @@ configuration.
 | `workbays_root` | `~/workbays` | The directory that holds bays |
 | `project_library` | empty | Project libraries searched when `bay add` is given a project name |
 | `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
-| `cd_after_restore` | `false` | Whether `bay restore` moves the shell into the bay it restored |
+| `cd_after_restore` | `false` | Whether `bay restore` moves a shell that is not inside the archive entry into the bay it restored |
 | `cd_after_close` | `true` | Whether `bay close` moves the shell out of a bay it archived from under it |
 | `cd_after_close_target` | `~` | The directory `bay close` moves the shell into |
 
@@ -106,8 +106,15 @@ and warns that the shell did not move, naming the bay it restored. `bay restore
 --cd` asks for the move for one run and `bay restore --no-cd` declines it. The
 two flags together are refused as a malformed command.
 
-The default is `false`, so a shell stays where it is after `bay restore` until
-the setting or the flag asks otherwise.
+This setting governs the move into a bay the shell was **not** standing in. A
+shell whose working directory is inside the archive entry follows the bay when
+the restore renames that entry, whatever this setting says, because the
+directory it holds no longer exists and the bay's live directory is exactly
+where it belongs. That repair is declined only by `--no-cd`, and the warning it
+prints when the shell cannot move names where the bay went.
+
+The default is `false`, so a shell somewhere else stays where it is after `bay
+restore` until the setting or the flag asks otherwise.
 
 ### `cd_after_close`
 

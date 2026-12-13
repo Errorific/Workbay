@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `xattr` step now appears only for a copy that a browser downloaded. A copy
   fetched by a browser is quarantined, which macOS responds to by killing the
   unsigned binary rather than by prompting.
+- `bay restore` now follows the bay when the shell is standing in the archive
+  entry it restores. That entry is renamed, so the shell would otherwise hold a
+  path that no longer exists. `cd_after_restore` still decides only the move
+  into a bay the shell was not inside, `--no-cd` declines either move, and a
+  restore that cannot move the shell warns that the working directory is gone
+  and names the bay's live path.
 - `bay config show` marks every setting with whether the configuration file set
   it or it came from the default, in both the human and `--json` forms, so the
   `cd_after_close` default and the same value written down can be told apart.

@@ -125,7 +125,8 @@ pub enum Command {
         /// warns that the shell did not move.
         #[arg(long, conflicts_with = "no_cd")]
         cd: bool,
-        /// Leave the shell where it is, even when the configuration moves it
+        /// Leave the shell where it is, even when the configuration asks or
+        /// the shell stands in the archived bay
         #[arg(long)]
         no_cd: bool,
         /// Render the restored bay as JSON
@@ -270,10 +271,10 @@ impl Cli {
                     println!("{}", created.describe(home.clone()));
                 }
 
-                if cd {
-                    move_shell_into(
-                        &created.path,
+                if cd && let Err(reason) = direct_shell(&created.path) {
+                    warn_not_moved(
                         &format!("created {}", created.clause(home.clone())),
+                        &reason,
                     );
                 }
 
@@ -430,9 +431,22 @@ impl Cli {
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;
                 let home = env::var_os("HOME");
-                // Both flags together are refused, so a run either asked for the
-                // move, declined it, or left the decision to the configuration.
-                let cd = !no_cd && (cd || resolved.config.cd_after_restore());
+
+                // A restore renames the archive entry, so a process whose
+                // working directory is inside it keeps a directory that no
+                // longer exists once the bay is back in the root.
+                let entry = bay::archived_path(root, &name);
+                let left_behind = env::current_dir()
+                    .ok()
+                    .is_some_and(|from| bay::contains(&entry, &from));
+
+                // A shell standing in the entry follows the bay whatever the
+                // configuration says, because the directory it holds is gone.
+                // The setting decides only the move into a bay the shell was
+                // not already inside, and `--no-cd` declines either move.
+                let move_shell =
+                    !no_cd && (left_behind || cd || resolved.config.cd_after_restore());
+
                 let restored = bay::restore(root, &name)?;
 
                 if json {
@@ -441,13 +455,7 @@ impl Cli {
                     println!("{}", restored.describe(home.clone()));
                 }
 
-                if cd {
-                    move_shell_into(
-                        &restored.path,
-                        &format!("restored {}", restored.clause(home)),
-                    );
-                }
-
+                follow_the_restored_bay(&restored, left_behind, move_shell);
                 warn_manifest_version(&restored.path, &restored.manifest);
             }
             Command::Shell { command } => match command {
@@ -606,14 +614,33 @@ fn direct_shell(directory: &Path) -> Result<(), String> {
     Err(reason)
 }
 
-/// Moves the shell into the bay a command has just put in place.
+/// Moves the shell onto a bay that `bay restore` put back in the root.
 ///
-/// `action` is what the command did, as a clause, such as `restored bay
-/// fix-retry to ~/workbays/fix-retry`. The bay exists by the time this runs, so
-/// nothing here fails the command.
-fn move_shell_into(directory: &Path, action: &str) {
-    if let Err(reason) = direct_shell(directory) {
-        warn_not_moved(action, &reason);
+/// A shell that was standing in the archive entry follows the bay, because the
+/// directory it holds no longer exists and the bay's live directory is exactly
+/// where it belongs. `--no-cd` declines that, and a shell somewhere else moves
+/// only when the configuration or `--cd` asks it to. Either way a shell that is
+/// left in the archive is told where the bay went and why it did not follow.
+fn follow_the_restored_bay(restored: &bay::Restored, left_behind: bool, move_shell: bool) {
+    let home = env::var_os("HOME");
+    let reason = if move_shell {
+        match direct_shell(&restored.path) {
+            Ok(()) => return,
+            Err(reason) => Some(reason),
+        }
+    } else {
+        None
+    };
+
+    if left_behind {
+        eprintln!(
+            "warning: the working directory was inside the archived bay, so it no longer exists; run cd {} to follow it",
+            bay::abbreviate_home(&restored.path, home.clone())
+        );
+    }
+
+    if let Some(reason) = reason {
+        warn_not_moved(&format!("restored {}", restored.clause(home)), &reason);
     }
 }
 
