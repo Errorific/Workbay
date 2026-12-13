@@ -1,19 +1,26 @@
 //! Tests for `scripts/check-stub-revisions.sh`, which refuses a bundled skill
-//! stub whose text changed without its revision rising.
+//! stub whose text changed without its revision rising, and for the tag check in
+//! `.githooks/pre-push`.
 //!
 //! Every test builds a real repository in a temporary directory and runs the
-//! script in it with `sh`, so the script is exercised against the git behavior
-//! it has to read rather than against a description of it.
+//! script, or the hook, in it with `sh`, so both are exercised against the git
+//! behavior they have to read rather than against a description of it.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
 /// The script under test.
 fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/check-stub-revisions.sh")
+}
+
+/// The pre-push hook under test.
+fn hook() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(".githooks/pre-push")
 }
 
 /// A git command isolated from the user's configuration and identity.
@@ -615,4 +622,71 @@ fn a_since_and_a_commit_are_both_used() {
         path,
         &["--since", base.as_str(), "--commit", "HEAD"],
     ));
+}
+
+/// Runs `.githooks/pre-push` in `repository` with `refs` on its standard input,
+/// in the form git hands a push to the hook.
+fn pre_push(repository: &Path, refs: &str) -> Output {
+    let mut child = Command::new("sh")
+        .arg(hook())
+        .current_dir(repository)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to run the pre-push hook");
+
+    child
+        .stdin
+        .take()
+        .expect("the hook has a standard input")
+        .write_all(refs.as_bytes())
+        .expect("writes the pushed refs");
+
+    child
+        .wait_with_output()
+        .expect("failed to read the hook's output")
+}
+
+#[test]
+fn a_tag_named_only_on_the_remote_side_is_read_from_the_object_being_pushed() {
+    let directory = repository();
+    let path = directory.path();
+    fs::write(
+        path.join("CHANGELOG.md"),
+        "# Changelog\n\n## [9.9.8] - 2026-12-01\n",
+    )
+    .expect("writes the changelog");
+    commit(path, "a changelog without the tag's section");
+    let without_section = rev_parse(path, "HEAD");
+    fs::write(
+        path.join("CHANGELOG.md"),
+        "# Changelog\n\n## [9.9.9b] - 2026-12-02\n",
+    )
+    .expect("writes the changelog");
+    commit(path, "a changelog with the tag's section");
+    let with_section = rev_parse(path, "HEAD");
+
+    // `git push origin HEAD:refs/tags/v9.9.9b` names the tag only on the remote
+    // side, so there is no local `refs/tags/v9.9.9b` to read a changelog from.
+    let deleted = "0000000000000000000000000000000000000000";
+    let accepted = pre_push(
+        path,
+        &format!("HEAD {with_section} refs/tags/v9.9.9b {deleted}\n"),
+    );
+    assert_passes(&accepted);
+
+    let refused = pre_push(
+        path,
+        &format!("HEAD {without_section} refs/tags/v9.9.9b {deleted}\n"),
+    );
+    assert!(!refused.status.success(), "the hook accepted the tag");
+    assert!(refused.stdout.is_empty(), "unexpected stdout");
+    let stderr = String::from_utf8(refused.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(
+        stderr.starts_with(
+            "refusing to push refs/tags/v9.9.9b: CHANGELOG.md has no \"## [9.9.9b] - YYYY-MM-DD\" section\n"
+        ),
+        "the refusal does not name the tag being created: {stderr}"
+    );
 }
