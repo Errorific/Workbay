@@ -300,8 +300,13 @@ impl Cli {
                     );
                 }
 
-                for warning in agent::stale_skill_warnings(home) {
-                    eprintln!("warning: {warning}");
+                // A create reads the skill store only when the configuration
+                // asks for it, so a machine that keeps its stubs elsewhere is
+                // not read on every bay.
+                if resolved.config.check_installed_skills() {
+                    for warning in agent::stale_skill_warnings(home) {
+                        eprintln!("warning: {warning}");
+                    }
                 }
             }
             Command::Add {

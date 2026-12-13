@@ -392,13 +392,51 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             path.display(),
             workbays_root(directory.path()).display(),
             directory.path().display()
         )
     );
     assert!(!path.exists(), "reading created the config file");
+}
+
+#[test]
+fn config_show_reports_the_installed_skill_check() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "check_installed_skills = false\n");
+
+    let stdout = success(&run_in(directory.path(), &["config", "show"]));
+    assert!(
+        stdout.ends_with("\ncheck_installed_skills (set): false\n"),
+        "unexpected stdout: {stdout}"
+    );
+
+    let stdout = success(&run_in(directory.path(), &["config", "show", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["set"], serde_json::json!(["check_installed_skills"]));
+    assert_eq!(
+        value["config"]["check_installed_skills"],
+        serde_json::json!(false)
+    );
+}
+
+#[test]
+fn config_init_documents_the_installed_skill_check() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = config_path(directory.path());
+
+    success(&run_in(directory.path(), &["config", "init"]));
+
+    let seeded = fs::read_to_string(&path).expect("config file was not created");
+    assert!(
+        seeded.contains("# check_installed_skills = false\n"),
+        "unexpected seeded content: {seeded}"
+    );
+    assert!(
+        seeded.contains("bay skills list, status, get, install, update, and remove"),
+        "the seeded file does not say what the setting does not govern: {seeded}"
+    );
 }
 
 #[test]
@@ -421,6 +459,7 @@ fn config_show_reports_the_resolved_file_as_json() {
                 "cd_after_restore": false,
                 "cd_after_close": true,
                 "cd_after_close_target": directory.path(),
+                "check_installed_skills": true,
             },
         })
     );
@@ -436,7 +475,7 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
+            "config file: {}\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             path.display(),
             workbays_root(directory.path()).display(),
             directory.path().display()
@@ -458,6 +497,7 @@ fn config_show_reports_a_present_file() {
                 "cd_after_restore": false,
                 "cd_after_close": true,
                 "cd_after_close_target": directory.path(),
+                "check_installed_skills": true,
             },
         })
     );
@@ -472,7 +512,7 @@ fn config_show_reports_a_configured_root() {
 
     assert!(
         stdout.ends_with(&format!(
-            "workbays_root (set): /mnt/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
+            "workbays_root (set): /mnt/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             directory.path().display()
         )),
         "unexpected stdout: {stdout}"
@@ -489,7 +529,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\ncheck_installed_skills (default): true\n",
             path.display()
         )
     );
@@ -512,6 +552,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
                 "cd_after_restore": false,
                 "cd_after_close": true,
                 "cd_after_close_target": "~",
+                "check_installed_skills": true,
             },
         })
     );
@@ -531,7 +572,7 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             directory
                 .path()
                 .join(".config")
@@ -6129,6 +6170,101 @@ fn create_is_quiet_when_the_installed_stub_is_current() {
     write_stub_at(&directory.path().join(".agents"), workbay().stub);
 
     success(&run_in(directory.path(), &["create", "fix-retry"]));
+}
+
+#[test]
+fn create_warns_about_the_installed_stubs_by_default() {
+    let directory = TempDir::new().expect("temp dir");
+    // A configuration file that names none of the settings still leaves the
+    // default in place, so the check runs.
+    write_config(directory.path(), "workbays_root = \"~/workbays\"\n");
+    write_stub_at(&directory.path().join(".agents"), &stub_with_revision("0"));
+
+    let (_, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert!(
+        stderr.starts_with("warning: the installed workbay skill is revision 0"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn create_warns_when_the_skill_check_is_asked_for_explicitly() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "check_installed_skills = true\n");
+    write_stub_at(&directory.path().join(".agents"), &stub_with_revision("0"));
+
+    let (_, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: the installed workbay skill is revision 0, older than the revision {} bundled with bay {}. Run bay skills update to refresh it\n",
+            workbay().revision(),
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+}
+
+#[test]
+fn create_says_nothing_about_skills_when_the_check_is_off() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "check_installed_skills = false\n");
+    // Every state that warns, so a check that ran at all would be visible.
+    write_stub_at(&directory.path().join(".agents"), &stub_with_revision("0"));
+    let other = agent::Skill::find("working-in-a-bay").expect("the conduct skill is bundled");
+    let path = directory
+        .path()
+        .join(".agents")
+        .join("skills")
+        .join(other.name)
+        .join("SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(&path, "different").expect("writes the skill");
+
+    let stdout = success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    // Nothing was read, so the bay was created without a warning. A read that
+    // failed would be silent too, which is why the store is left in every state
+    // that would otherwise report something.
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+}
+
+#[test]
+fn create_keeps_the_skill_check_off_with_json() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "check_installed_skills = false\n");
+    write_stub_at(&directory.path().join(".agents"), &stub_with_revision("9"));
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--json"],
+    ));
+
+    assert_eq!(stderr, "");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["slug"], serde_json::json!("fix-retry"));
+}
+
+#[test]
+fn skills_status_reports_the_store_while_the_create_check_is_off() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "check_installed_skills = false\n");
+    let store = directory.path().join("store");
+    write_stub_at(&store, &stub_with_revision("0"));
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "status",
+            "--dir",
+            store.to_str().expect("a text path"),
+        ],
+    ));
+
+    assert_eq!(stderr, "");
+    assert!(stdout.starts_with("workbay\n  older at "), "{stdout}");
 }
 
 #[test]
