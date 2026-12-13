@@ -1,17 +1,32 @@
 #!/bin/sh
 # Refuses to push a version tag that the changelog does not describe, so a tag
-# cannot reach GitHub without a release section to publish it with.
+# cannot reach GitHub without a release section to publish it with, and refuses
+# to push a branch whose commits left a bundled skill stub's revision behind, so
+# a stub edit is caught before it leaves the machine.
 #
 # Enable once per clone with `git config core.hooksPath .githooks`. The release
 # workflow re-checks the changelog, the manifest version, and that the tag is on
-# `main`, because a hook only protects the clone that enabled it and
-# `git push --no-verify` skips it.
+# `main`, and CI checks the stub revisions against the base branch, because a
+# hook only protects the clone that enabled it and `git push --no-verify` skips
+# it.
 
 set -eu
 
-while read -r local_ref local_sha _remote_ref _remote_sha; do
-	case "$local_ref" in
+branches=''
+
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+	# The ref being updated on the remote decides what is checked, because a push
+	# of `HEAD`, `@`, or a local name that differs from the remote one names the
+	# branch or the tag only on the remote side.
+	case "$remote_ref" in
 	refs/tags/v*) ;;
+	refs/heads/*)
+		# A deleted branch has no commit whose stubs could be checked.
+		case "$local_sha" in
+		*[!0]*) branches="$branches $local_sha" ;;
+		esac
+		continue
+		;;
 	*) continue ;;
 	esac
 
@@ -21,9 +36,11 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
 	*) continue ;;
 	esac
 
-	version="${local_ref#refs/tags/v}"
+	version="${remote_ref#refs/tags/v}"
 
-	if git show "${local_ref}:CHANGELOG.md" 2>/dev/null |
+	# The object being pushed, not the remote ref name: a tag created only on the
+	# remote side has no local ref to read, and the name is the one being made.
+	if git show "${local_sha}:CHANGELOG.md" 2>/dev/null |
 		awk -v heading="## [${version}] - " '
 			index($0, heading) == 1 && $0 ~ /[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { found = 1 }
 			END { exit !found }
@@ -32,9 +49,16 @@ while read -r local_ref local_sha _remote_ref _remote_sha; do
 	fi
 
 	printf 'refusing to push %s: CHANGELOG.md has no "## [%s] - YYYY-MM-DD" section\n' \
-		"$local_ref" "$version" >&2
+		"$remote_ref" "$version" >&2
 	printf 'Move the Unreleased entries into a section for %s before tagging.\n' \
 		"$version" >&2
 	printf 'See docs/development/releasing.md.\n' >&2
 	exit 1
+done
+
+# Each pushed branch is checked at the commit it pushes, not at whatever this
+# checkout has, and with no base ref, so the check compares it against the last
+# release tag and needs nothing fetched.
+for sha in $branches; do
+	sh scripts/check-stub-revisions.sh --commit "$sha"
 done

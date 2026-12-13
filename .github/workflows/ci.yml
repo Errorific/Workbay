@@ -33,3 +33,26 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  stub-revisions:
+    name: Check stub revisions
+    # A pull request is where a stub is edited, and the push to main that follows
+    # its merge is the same change again.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A shallow clone has neither the release tags nor the base branch the
+          # check compares a stub against.
+          fetch-depth: 0
+      - name: Check that every stub the change touched bumped its revision
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -eu
+          # Forced, and set explicitly rather than left to the checkout, so a
+          # base branch that was rewritten neither fails the fetch nor leaves
+          # the check comparing against a ref that is not there.
+          git fetch --no-tags origin "+$BASE:refs/remotes/origin/$BASE"
+          sh scripts/check-stub-revisions.sh --since "origin/$BASE"

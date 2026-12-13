@@ -33,6 +33,7 @@ Start with these documents, each of which has a distinct responsibility:
 | `skills/`             | Stubs for the bundled agent skills       |
 | `assets/`             | Agent instructions and skill guides      |
 | `tests/`              | Integration tests                        |
+| `scripts/`            | Checks the gates run                     |
 | `.github/workflows/`  | GitHub Actions CI and releases           |
 | `.githooks/`          | Optional local git hooks                 |
 | `renovate.json`       | Renovate dependency update configuration |

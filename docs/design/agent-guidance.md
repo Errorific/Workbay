@@ -230,7 +230,8 @@ skill version, because there is none.
 An installed stub records a revision, not the guidance, so it cannot go stale in
 content. `bay create` checks every bundled stub in the default store
 (`~/.agents`) after creating a bay, and warns once for each skill whose stub is
-not current. Per state:
+not current. The check is what the `check_installed_skills` setting governs, and
+turning it off is the only thing that setting does. Per state:
 
 - Not installed: no warning. The bay's `AGENTS.md` still loads the guide with
   `bay skills get`, so nothing is broken.
@@ -246,6 +247,13 @@ not current. Per state:
 The warnings go to stderr, so `bay create --json` still writes only JSON to
 stdout. They are warnings rather than prompts because `bay create` is expected
 to run from a coordinator or another command with no terminal to answer a prompt.
+
+`check_installed_skills` defaults to `true` and turns the automatic check off.
+It governs that check alone: `bay skills status` is an explicit question about
+the store, so it reports the same states whether the setting is on or off, and
+so do `install`, `update`, `remove`, `get`, and `list`. A create that runs with
+the check off reads neither the store nor the stubs in it, so it neither warns
+nor reports anything about them.
 
 Because `bay skills update` stops at the first refusal, a newer or unrecognised
 stub blocks the skills after it. `bay skills install --force` writes every

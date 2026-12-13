@@ -47,7 +47,10 @@ subdirectory.
   `assets/skills/working-in-a-bay.md` when the change affects how an agent works
   in a bay. The stub's `metadata.version` is an integer revision, bumped by one
   whenever the stub text changes and left alone for revisions made while the
-  change is under review.
+  change is under review. `scripts/check-stub-revisions.sh` enforces it, run as
+  `--since origin/<base>` on every pull request and with `--commit <sha>` from
+  the pre-push hook for each branch being pushed, and the gates are listed in
+  [docs/development/releasing.md](docs/development/releasing.md).
 - Use `--` rather than Unicode em dashes, language identifiers on fenced code
   blocks, pipe tables, and relative links between documents.
 - Record notable user-facing changes under `## [Unreleased]` in `CHANGELOG.md`

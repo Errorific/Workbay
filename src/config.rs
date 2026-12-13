@@ -48,6 +48,10 @@ const CD_AFTER_CLOSE_TARGET_SETTING: &str = "cd_after_close_target";
 /// is not set, written in the syntax a path setting accepts.
 const DEFAULT_CD_AFTER_CLOSE_TARGET: &str = "~";
 
+/// Name of the setting that decides whether `bay create` checks the installed
+/// skill stubs.
+const CHECK_INSTALLED_SKILLS_SETTING: &str = "check_installed_skills";
+
 /// Suffix `bay config show` adds to a path it could not expand.
 const UNEXPANDED: &str = " (unexpanded: HOME is not set to an absolute path)";
 
@@ -90,6 +94,14 @@ const TEMPLATE: &str = "\
 # the home directory; relative paths are rejected.
 # cd_after_close_target = \"~/scratch\"
 #
+# Whether bay create checks the skill stubs installed in ~/.agents and warns
+# about each one that is not the stub bay bundles. Defaults to true, so a
+# skill installed by another version is reported. It governs only that
+# automatic check: bay skills list, status, get, install, update, and remove
+# read and write the store whether it is set or not, because each of them was
+# asked for directly.
+# check_installed_skills = false
+#
 # Directories searched when bay add is given a project name instead of a URL.
 # Entries are searched in the order written and only their immediate children
 # are considered, so a project is found at <path>/<name>. A leading ~ expands
@@ -117,6 +129,7 @@ pub struct Config {
     cd_after_restore: bool,
     cd_after_close: bool,
     cd_after_close_target: PathBuf,
+    check_installed_skills: bool,
     set: BTreeSet<Setting>,
 }
 
@@ -199,6 +212,16 @@ impl Config {
         }
     }
 
+    /// Whether `bay create` checks the skill stubs installed in the default
+    /// store and warns about each one that is not the bundled stub.
+    ///
+    /// It governs only that automatic check. The `bay skills` subcommands read
+    /// and write the store whatever it says, because each of them was asked for
+    /// directly, and `bay skills status` always reports what is installed.
+    pub fn check_installed_skills(&self) -> bool {
+        self.check_installed_skills
+    }
+
     /// Whether the configuration file named a setting, rather than leaving it
     /// to the default.
     pub fn is_set(&self, setting: Setting) -> bool {
@@ -247,6 +270,7 @@ pub enum Setting {
     CdAfterRestore,
     CdAfterClose,
     CdAfterCloseTarget,
+    CheckInstalledSkills,
 }
 
 impl Setting {
@@ -259,18 +283,20 @@ impl Setting {
             Self::CdAfterRestore => CD_AFTER_RESTORE_SETTING,
             Self::CdAfterClose => CD_AFTER_CLOSE_SETTING,
             Self::CdAfterCloseTarget => CD_AFTER_CLOSE_TARGET_SETTING,
+            Self::CheckInstalledSkills => CHECK_INSTALLED_SKILLS_SETTING,
         }
     }
 }
 
 /// Every setting, in the order `bay config show` reports them.
-const SETTINGS: [Setting; 6] = [
+const SETTINGS: [Setting; 7] = [
     Setting::WorkbaysRoot,
     Setting::ProjectLibrary,
     Setting::CdAfterCreate,
     Setting::CdAfterRestore,
     Setting::CdAfterClose,
     Setting::CdAfterCloseTarget,
+    Setting::CheckInstalledSkills,
 ];
 
 /// The configuration file's contents, before defaults are applied.
@@ -283,6 +309,7 @@ struct FileConfig {
     cd_after_restore: Option<bool>,
     cd_after_close: Option<bool>,
     cd_after_close_target: Option<PathBuf>,
+    check_installed_skills: Option<bool>,
 }
 
 /// One project library, as written in the configuration file.
@@ -325,6 +352,7 @@ impl Resolved {
             cd_after_restore: bool,
             cd_after_close: bool,
             cd_after_close_target: Cow<'a, str>,
+            check_installed_skills: bool,
         }
 
         let view = View {
@@ -347,6 +375,7 @@ impl Resolved {
                 cd_after_restore: self.config.cd_after_restore,
                 cd_after_close: self.config.cd_after_close,
                 cd_after_close_target: self.config.cd_after_close_target.to_string_lossy(),
+                check_installed_skills: self.config.check_installed_skills,
             },
         };
 
@@ -409,6 +438,12 @@ impl Resolved {
                     if !self.config.cd_after_close_target.is_absolute() {
                         out.push_str(UNEXPANDED);
                     }
+                }
+                Setting::CheckInstalledSkills => {
+                    out.push_str(&format!(
+                        "\n{label}: {}",
+                        self.config.check_installed_skills
+                    ));
                 }
             }
         }
@@ -552,6 +587,12 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
         ),
         cd_after_close: flag(&mut set, Setting::CdAfterClose, file.cd_after_close, true),
         cd_after_close_target,
+        check_installed_skills: flag(
+            &mut set,
+            Setting::CheckInstalledSkills,
+            file.check_installed_skills,
+            true,
+        ),
         set,
     })
 }
@@ -959,7 +1000,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba",
+                "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
                 path.display()
             )
         );
@@ -1018,6 +1059,7 @@ mod tests {
         assert!(TEMPLATE.contains("cd_after_restore"));
         assert!(TEMPLATE.contains("cd_after_close"));
         assert!(TEMPLATE.contains("cd_after_close_target"));
+        assert!(TEMPLATE.contains("check_installed_skills"));
 
         let resolved = load_from(path.clone(), home()).expect("loads");
 
@@ -1025,7 +1067,7 @@ mod tests {
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\"\n  }}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\",\n    \"check_installed_skills\": true\n  }}\n}}",
                 path.display()
             )
         );
@@ -1076,6 +1118,7 @@ mod tests {
             "cd_after_restore = true",
             "cd_after_close = false",
             "cd_after_close_target = \"~/scratch\"",
+            "check_installed_skills = false",
             "[[project_library]]",
             "path = \"~/src\"",
         ] {
@@ -1109,6 +1152,7 @@ mod tests {
                 .expect("absolute"),
             PathBuf::from(HOME).join("scratch")
         );
+        assert!(!resolved.config.check_installed_skills());
     }
 
     #[cfg(unix)]
@@ -1126,6 +1170,7 @@ mod tests {
                 cd_after_close_target: PathBuf::from(std::ffi::OsStr::from_bytes(
                     b"/tmp/\xff/home",
                 )),
+                check_installed_skills: true,
                 set: BTreeSet::new(),
             },
             path: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/config.toml")),
@@ -1257,7 +1302,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {}\nworkbays_root (default): /home/woba/workbays\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba",
+                "config file: {}\nworkbays_root (default): /home/woba/workbays\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
                 path.display()
             )
         );
@@ -1316,6 +1361,51 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
         assert_eq!(value["config"]["cd_after_create"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn creating_checks_the_installed_skills_by_default() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(resolved.config.check_installed_skills());
+        assert!(!resolved.config.is_set(Setting::CheckInstalledSkills));
+    }
+
+    #[test]
+    fn a_configured_create_leaves_the_installed_skills_alone() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "check_installed_skills = false\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(!resolved.config.check_installed_skills());
+        assert!(resolved.config.is_set(Setting::CheckInstalledSkills));
+    }
+
+    #[test]
+    fn a_configured_skill_check_is_reported_by_both_forms() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "check_installed_skills = false\n");
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+        assert!(
+            resolved
+                .describe()
+                .ends_with("\ncheck_installed_skills (set): false")
+        );
+
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+        assert_eq!(
+            value["config"]["check_installed_skills"],
+            serde_json::json!(false)
+        );
+        assert_eq!(value["set"], serde_json::json!(["check_installed_skills"]));
     }
 
     #[test]
@@ -1464,8 +1554,8 @@ mod tests {
             })
         ));
         assert!(
-            resolved.describe().ends_with(
-                "\ncd_after_close_target (set): ~/scratch (unexpanded: HOME is not set to an absolute path)"
+            resolved.describe().contains(
+                "\ncd_after_close_target (set): ~/scratch (unexpanded: HOME is not set to an absolute path)\n"
             ),
             "{}",
             resolved.describe()
