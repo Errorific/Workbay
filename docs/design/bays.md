@@ -3,8 +3,8 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
-command targets a bay, and how `bay create`, `bay add`, `bay list`, `bay status`,
-`bay close` and `bay restore` work.
+command targets a bay, and how `bay create`, `bay add`, `bay list`, `bay cd`,
+`bay status`, `bay close` and `bay restore` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -88,7 +88,9 @@ be real.
 
 A command that acts on one bay takes an optional slug. With a slug it targets
 `<root>/<slug>`; without one it targets the bay that holds the working
-directory. `bay add`, `bay status` and `bay close` follow this rule.
+directory. `bay add`, `bay status` and `bay close` follow this rule. `bay cd`
+takes a required slug: moving to the bay the working directory is already in is
+not something worth asking for.
 
 The working directory is mapped to a bay by its first path component below the
 root, so a command run anywhere inside a bay, including inside a project inside
@@ -478,6 +480,49 @@ includes an entry that is not a bay, the two reconciliation cases above, and a
 manifest whose version this binary does not write; the last is also reported by
 the other commands.
 
+## `bay cd <slug>`
+
+`bay cd` moves the shell that ran it into a live bay. It takes the bay's name
+and nothing else, and it says nothing on success: the shell being in the bay is
+the report.
+
+1. Validate the slug, as every command that takes one does.
+2. Confirm a shell is listening for this run, by checking that
+   `BAY_DIRECTIVE_FILE` names a regular file. The wrapper creates that file with
+   `mktemp` before it runs the command, so an unset or empty variable, or one
+   naming no usable file, means no shell would move.
+3. Resolve the bay the name targets, by the rules above.
+4. Write the bay's absolute path into the directive file.
+
+The integration creates the file for every ordinary run and changes into the
+directory written there once the command has finished, which is the only way a
+child process can move the shell that ran it. See
+[Shell integration](shell-integration.md).
+
+No shell integration, which includes a script, an agent, `command bay`, a
+variable set by something other than this run's wrapper, and a wrapper that
+could not create a temporary file, is an error:
+
+```console
+$ bay cd fix-retry
+bay: no shell to move: BAY_DIRECTIVE_FILE is unset or names no usable file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+```
+
+The order matters: a shell that cannot be moved has no use for a configuration
+problem or a bay that does not exist, so the missing integration is reported
+before either is looked at. The name is still validated first, because a value
+that could not name a bay is a mistake in the command line rather than in the
+environment.
+
+`bay cd` writes no `--json` record. A record is for a tool, and a tool does not
+run inside the integration, where the command cannot work at all. stdout stays
+empty, which also keeps the rule that a command never prints a directory for a
+shell to read.
+
+`bay cd` is also one way out of the archive: a `bay close` from inside a bay
+leaves the shell below the archive, and the command moves it into a live bay
+instead of a hand-written `cd`.
+
 ## `bay status [slug]`
 
 `bay status` reports the bay a command targets, the manifest read from it, and
@@ -784,9 +829,10 @@ everything it writes lands there. `bay close` warns when it leaves the caller
 behind, and the caller has to leave by hand.
 
 [Shell integration](shell-integration.md) gives a command a way to move the
-shell that ran it, so that a command can take the shell with it. `bay close`
-writes no such directive yet, so it warns as described here, and a shell
-pointed into the archive is left to leave it by hand.
+shell that ran it, so that a command can take the shell with it. `bay cd` uses
+it. `bay close` writes no such directive yet, so it warns as described here, and
+a shell pointed into the archive is left to leave it with `bay cd <slug>` or by
+hand.
 
 ## `bay restore <name>`
 
@@ -868,9 +914,9 @@ These are deliberately absent until something needs them:
   command that reports one will decode the bay's name from the archive
   directory name.
 - **Commands that move the caller.** The shell integration reads a directive
-  and changes the shell's directory, but no command writes one yet. `bay cd`,
-  and `bay close` and `bay create` taking the shell with them instead of
-  warning, are to come. See [Shell integration](shell-integration.md).
+  and changes the shell's directory, and `bay cd` writes one. `bay close` and
+  `bay create` taking the shell with them instead of warning are still to come.
+  See [Shell integration](shell-integration.md).
 - **Per-bay files beyond the manifest and instructions.** `bay create` writes
   `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
   features that read them.

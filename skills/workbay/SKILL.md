@@ -2,7 +2,7 @@
 name: "workbay"
 description: "The reference for the `bay` command: every command with its flags, what it changes, and the rules that keep work safe, from creating a bay to closing one. Use when running any `bay` command, or when looking up what one does. If you are working inside a bay, load `working-in-a-bay` as well: it is the conduct skill for the bay you are in, and it assumes this one."
 metadata:
-  version: "2026.12.09"
+  version: "2026.12.13"
 ---
 
 # The bay command
@@ -32,16 +32,18 @@ That conduct skill still needs this one. An agent working in a bay runs `bay add
 and `bay status` there, and the reference is what answers those. What the conduct
 skill adds is which of the commands are yours to run against the bay you are in.
 
-`bay --help` and `bay <command> --help` print the flags. `--json` is available on
-every command and is the integration contract, so ignore keys you do not
-recognise: fields may be added and existing ones are not renamed or removed.
+`bay --help` and `bay <command> --help` print the flags. `--json` is on every
+command except `bay cd` and `bay shell init`, and is the integration contract, so
+ignore keys you do not recognise: fields may be added and existing ones are not
+renamed or removed.
 
 ## Finding the bay a command targets
 
 - `bay add`, `bay status`, and `bay close` take an optional slug. With one they
   target `<root>/<slug>`; without one they target the bay holding the working
   directory, which is the first path component below the root, so running from
-  inside a project inside a bay targets that bay.
+  inside a project inside a bay targets that bay. `bay cd` takes a required
+  slug.
 - A slug is validated exactly as `bay create` validates one, so `../elsewhere`
   cannot name a directory outside the root.
 - The root itself is not a bay, nothing outside the root is a bay, and an
@@ -58,6 +60,7 @@ recognise: fields may be added and existing ones are not renamed or removed.
 | `bay create <slug>` | Create a bay, its instructions, and its manifest |
 | `bay add <url\|name> [slug]` | Add a project to a bay |
 | `bay list [--archived]` | List live or archived bays |
+| `bay cd <slug>` | Move the shell into a bay |
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
 | `bay close [slug] [--force]` | Archive a bay |
 | `bay restore <name>` | Put an archived bay back |
@@ -170,6 +173,19 @@ had, or just the name for an entry moved into the archive by hand. It moves the
 bay back to `<root>/<slug>` under the name it had before, and refuses when
 something already holds that name.
 
+### `bay cd <slug>`
+
+Moves the shell into a live bay. This is for a person at an interactive shell
+with the shell integration installed, not for an agent: the command changes
+directory by writing to the file the integration changes into afterwards, which
+no child process can do by itself. Without the integration it fails and names
+the line to install.
+
+- The slug is required, and is validated like every other bay name.
+- It prints nothing on success, and it has no `--json` record.
+- It is one way out of the archive after `bay close` left the shell there.
+- An agent cannot use it: run `cd` in its place.
+
 ### `bay config init|show`
 
 The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
@@ -215,11 +231,12 @@ function, so it changes nothing about how a script or an agent runs `bay`.
 
 - The output is the code a startup file evaluates, and its header names the line
 to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi`
-- Completion covers live bay names (`bay status`, `bay close`, `bay add`),
-  archive entry names (`bay restore`), and project names in the libraries
-  (`bay add`). Nothing completes for `bay create`, whose name is new.
+- Completion covers live bay names (`bay cd`, `bay status`, `bay close`,
+  `bay add`), archive entry names (`bay restore`), and project names in the
+  libraries (`bay add`). Nothing completes for `bay create`, whose name is new.
 - The function changes the shell's directory when a command writes a directory
-  into the file `BAY_DIRECTIVE_FILE` names. No command writes one yet.
+  into the file `BAY_DIRECTIVE_FILE` names. `bay cd` is the command that does
+  this; `bay close` and `bay create` moving the shell are still to come.
 - Only `zsh` is accepted; another shell is refused and the supported ones are
   listed.
 

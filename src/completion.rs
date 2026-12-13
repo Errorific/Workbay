@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use clap::ValueEnum;
 use clap_complete::engine::CompletionCandidate;
@@ -22,6 +22,7 @@ use clap_complete::env::{EnvCompleter, Zsh};
 
 use crate::bay::{self, Location};
 use crate::config;
+use crate::error::Error;
 use crate::git;
 use crate::library;
 use crate::repo;
@@ -68,6 +69,40 @@ pub fn init(shell: Shell) -> String {
     match shell {
         Shell::Zsh => zsh(),
     }
+}
+
+/// The file the shell integration gave this run, which is where a command
+/// writes the directory it wants the shell to change into.
+///
+/// The wrapper creates the file with `mktemp` before it runs the command, so a
+/// missing or empty variable, or one that names no regular file, means no shell
+/// is listening for this run: there is no integration, the wrapper was bypassed
+/// with `command bay`, or the wrapper could not create a file. A command that
+/// exists to move the shell reports that rather than succeeding without moving
+/// anything.
+pub fn directive_file() -> Result<PathBuf, Error> {
+    let Some(value) = env::var_os(DIRECTIVE_FILE_VAR).filter(|value| !value.is_empty()) else {
+        return Err(Error::NoShellToMove);
+    };
+
+    let path = PathBuf::from(value);
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => Ok(path),
+        _ => Err(Error::NoShellToMove),
+    }
+}
+
+/// Asks the shell that ran `bay` to change into `directory`.
+///
+/// The path is written as bytes rather than through `display`, because a home
+/// directory that is not UTF-8 still names a directory a shell can enter.
+pub fn write_directive(file: &Path, directory: &Path) -> Result<(), Error> {
+    fs::write(file, directory.as_os_str().as_encoded_bytes()).map_err(|source| {
+        Error::WriteDirective {
+            path: file.to_path_buf(),
+            source,
+        }
+    })
 }
 
 /// The line a startup file evaluates to load the integration.

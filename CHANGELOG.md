@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the configured libraries, and it defines the wrapper a command needs to
   change the working directory of the shell that ran it. The README and
   `bay shell init --help` name the line to add.
+- `bay cd <slug>` moves the shell into a bay, and completes bay names. It needs
+  the shell integration: without it there is no shell to move, so the command
+  fails and names the line to install.
 
 ### Changed
 
