@@ -296,13 +296,21 @@ did not anticipate: no readable frontmatter, a file bay cannot read, another
 skill's name, no integer revision, the bundled revision with different text, or
 a link whose target is missing. `bay skills install --force` replaces such a
 file and `bay skills remove --force` deletes it; `bay skills update` refuses it.
+That covers an empty directory where the file belongs and a link that does not
+resolve to a regular file. The one thing neither command does is delete a
+directory that holds anything: `bay` never removes a directory recursively, so
+clear it yourself and run the command again.
+
+`install` writes through a symlinked `SKILL.md` that resolves to a regular file,
+so a store managed by a dotfile tool keeps its link. A link that resolves to
+nothing, or to something that is not a regular file, is unlinked and replaced
+with a regular file.
 
 `remove` unlinks a symlinked `SKILL.md` or a symlinked skill directory rather
 than deleting the files the link names, so a store managed by a dotfile tool
-keeps its files. That is the opposite of `install`, which writes through a
-symlinked `SKILL.md` so the link survives an install. `remove` also deletes the
-skill's own directory when it is left empty, never recursively, and leaves
-`<store>/skills` in place.
+keeps its files. It reports the path it removed, which is the skill directory
+when that is what was linked. `remove` also deletes the skill's own directory
+when it is left empty, never recursively, and leaves `<store>/skills` in place.
 
 ### `bay shell init <shell>`
 

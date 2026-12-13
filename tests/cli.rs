@@ -6292,11 +6292,26 @@ fn skills_status_prints_json() {
     assert_eq!(reported[0]["state"], serde_json::json!("current"));
     assert_eq!(reported[0]["installed_revision"], serde_json::json!(1));
     assert_eq!(reported[0]["bundled_revision"], serde_json::json!(1));
+    assert!(reported[0]["reason"].is_null(), "{reported}");
     assert_eq!(reported[1]["state"], serde_json::json!("not_installed"));
     assert!(reported[1]["installed_revision"].is_null(), "{reported}");
+    assert!(reported[1]["reason"].is_null(), "{reported}");
     assert_eq!(
         reported[1]["bundled_revision"],
         serde_json::json!(workbay().revision())
+    );
+
+    write_stub_at(&store, "different");
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "status", "--dir", store_arg, "--json"],
+    ));
+    let reported: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(reported[0]["state"], serde_json::json!("unexpected"));
+    assert_eq!(
+        reported[0]["reason"],
+        serde_json::json!("the file has no readable frontmatter")
     );
 }
 
@@ -6412,6 +6427,104 @@ fn skills_install_refuses_a_newer_stub_without_force() {
             store.display()
         )
     );
+}
+
+#[test]
+fn skills_install_replaces_an_empty_directory_with_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(&path).expect("creates a directory at the skill path");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--force",
+        ],
+    ));
+
+    assert_eq!(stdout, install_output("~/store", true));
+    assert!(path.is_file());
+    assert_eq!(
+        fs::read_to_string(path).expect("reads the skill"),
+        workbay().stub
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn skills_install_replaces_a_dangling_link_with_force() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let target = directory
+        .path()
+        .join("dotfiles")
+        .join("missing")
+        .join("SKILL.md");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    symlink(&target, &path).expect("creates the symlink");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--force",
+        ],
+    ));
+
+    assert_eq!(stdout, install_output("~/store", true));
+    assert_eq!(
+        fs::read_to_string(&path).expect("reads the skill"),
+        workbay().stub
+    );
+    assert!(
+        fs::symlink_metadata(&path)
+            .expect("reads the path")
+            .file_type()
+            .is_file(),
+        "the dangling link was not replaced with a regular file"
+    );
+    assert!(
+        !target.exists(),
+        "the link was followed into a missing target"
+    );
+}
+
+#[test]
+fn skills_install_refuses_a_directory_that_holds_another_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(&path).expect("creates a directory at the skill path");
+    fs::write(path.join("notes.md"), "notes").expect("writes a file beside the path");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--force",
+        ],
+    ));
+
+    assert!(
+        stderr.starts_with(&format!("bay: writing skill {}: ", path.display())),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(stderr.contains("Directory not empty"), "{stderr}");
+    assert!(path.join("notes.md").is_file());
 }
 
 #[test]
@@ -6775,6 +6888,109 @@ fn skills_remove_refuses_an_unrecognised_file_without_force() {
         )
     );
     assert!(path.is_file());
+}
+
+#[test]
+fn skills_remove_deletes_an_empty_directory_with_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(&path).expect("creates a directory at the skill path");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "remove",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--force",
+        ],
+    ));
+
+    assert_eq!(stdout, remove_output("~/store", Some(("workbay", None))));
+    assert!(!path.exists());
+    assert!(!store.join("skills").join(workbay().name).exists());
+    assert!(store.join("skills").is_dir());
+}
+
+#[test]
+fn skills_remove_refuses_a_directory_that_holds_another_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = store.join("skills/workbay/SKILL.md");
+    fs::create_dir_all(&path).expect("creates a directory at the skill path");
+    fs::write(path.join("notes.md"), "notes").expect("writes a file beside the path");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "remove",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+            "--force",
+        ],
+    ));
+
+    assert!(
+        stderr.starts_with(&format!("bay: removing skill {}: ", path.display())),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(stderr.contains("Directory not empty"), "{stderr}");
+    assert!(path.join("notes.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn skills_remove_reports_the_linked_directory_it_removed() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+    let dotfiles = directory.path().join("dotfiles").join(workbay().name);
+    fs::create_dir_all(&dotfiles).expect("creates the target directory");
+    fs::write(dotfiles.join("SKILL.md"), workbay().stub).expect("writes the target");
+
+    let skill_directory = store.join("skills").join(workbay().name);
+    fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+        .expect("creates the skills directory");
+    symlink(&dotfiles, &skill_directory).expect("creates the directory link");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "remove", "--dir", store_arg],
+    ));
+
+    let other = agent::Skill::find("working-in-a-bay").expect("the conduct skill is bundled");
+    assert_eq!(
+        stdout,
+        format!(
+            "✓ Removed {} skill {} at ~/store/skills/{}\n{} skill is not installed under ~/store\n",
+            workbay().name,
+            workbay().revision(),
+            workbay().name,
+            other.name
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(dotfiles.join("SKILL.md")).expect("reads the target"),
+        workbay().stub
+    );
+
+    symlink(&dotfiles, &skill_directory).expect("creates the directory link again");
+    let stdout = success(&run_in(
+        directory.path(),
+        &["skills", "remove", "--dir", store_arg, "--json"],
+    ));
+    let removed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(
+        removed[0]["path"],
+        serde_json::json!(skill_directory.to_string_lossy())
+    );
+    assert_eq!(removed[0]["removed"], serde_json::json!(true));
 }
 
 #[test]

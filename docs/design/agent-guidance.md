@@ -123,14 +123,18 @@ There are two routes:
    install and without the harness discovering `.agents`.
 
 `install` and `update` replace a regular skill file atomically with a temporary
-file and a rename. A symlinked `SKILL.md` is written through the link, so a
-store managed by a dotfile tool keeps its link. A store may instead link the
-whole skill directory, which is what a tool like `stow` leaves; `install` then
-writes into the linked directory. `remove` never deletes through a link: it
-unlinks a symlinked `SKILL.md`, and it unlinks a symlinked skill directory
-rather than the file inside its target, so the dotfile-managed copy survives.
-After unlinking a file it deletes the skill's own directory when that is left
-empty, and it never removes `<store>/skills`.
+file and a rename. A symlinked `SKILL.md` that resolves to a regular file is
+written through the link, so a store managed by a dotfile tool keeps its link;
+a link that resolves to nothing, or to something that is not a regular file, is
+unlinked and replaced by a regular file. A store may instead link the whole
+skill directory, which is what a tool like `stow` leaves; `install` then writes
+into the linked directory. `remove` does not delete through the two links bay
+handles: it unlinks a symlinked `SKILL.md`, and it unlinks a symlinked skill
+directory rather than the file inside its target, so the dotfile-managed copy
+survives. A link above the skill's own directory, such as one at
+`<store>/skills`, is followed, the way `rm` would follow it. After unlinking a
+file it deletes the skill's own directory when that is left empty, and it never
+removes `<store>/skills`.
 
 A bay does not carry its own copy of either skill. A copy per bay would go stale
 as soon as a skill changes, and would give the same question two answers. The
@@ -156,8 +160,12 @@ with different bytes means the file was edited outside `bay`. Anything `bay`
 cannot recognise means the store was changed in a way bay did not anticipate,
 and the user has to intervene. A file bay cannot read is one of those states
 rather than an error, so `status` reports it and `install --force` can replace
-it. `bay skills install --force` replaces such a file and `bay skills remove
---force` deletes it; `bay skills update` refuses it.
+it. `bay skills install --force` replaces such a file and
+`bay skills remove --force` deletes it; `bay skills update` refuses it. Both
+handle an empty directory where the file belongs and a link that does not
+resolve to a regular file. The one case both refuse is a directory that holds
+anything, because bay never deletes a directory recursively; the user clears it
+and runs the command again.
 
 ## Commands
 
@@ -181,7 +189,9 @@ subcommand runs with its working directory in a bay that may later be archived.
 `install` writes a stub only when it is absent or already current. Without
 `--force` it refuses anything else, and the refusal names the command the state
 calls for: `bay skills update` for an older stub, and `--force` for a newer
-stub or a file it cannot account for.
+stub or a file it cannot account for. With `--force` it replaces a file, an
+empty directory where the file belongs, or a link that does not resolve to a
+regular file. A directory holding anything is refused.
 
 `update` writes an older stub, writes nothing for a current one, and reports a
 missing one as not installed without changing anything. It refuses a newer stub
@@ -189,10 +199,13 @@ without `--force`, because a newer stub was written by a newer `bay`. It refuses
 an unexpected file without `--force` as well.
 
 `remove` reports a missing stub as a success that says it is not installed, so
-cleanup can be scripted. It deletes a current or older stub and then deletes the
-skill's own directory when it is empty. It refuses a newer stub or an unexpected
-file without `--force`; `--force` behaves as it does for `update`, and deletes
-the file rather than replacing it.
+cleanup can be scripted. It deletes a current or older stub, and it deletes a
+directory where the stub belongs when that directory is empty. It refuses a
+newer stub or an unexpected file without `--force`; `--force` behaves as it does
+for `update`, and deletes the file rather than replacing it. A directory holding
+anything is refused, as it is by `install`. The record and the human line name
+the path that was removed, which is the store's skill directory when that
+directory was the link.
 
 `install`, `update` and `remove` work through the bundled stubs in bundle order
 and stop at the first failure. A refusal for one skill leaves the skills after it
@@ -205,7 +218,10 @@ indented detail below the name, and one line per skill for `install`, `update`
 and `remove`. `--json` reports an array of records in every case. `get` prints
 the guide without decoration so it can be redirected or read directly, and
 `get --json` carries the same guide in `content`. `list --json` reports `name`
-and `description`; neither reports a skill version, because there is none.
+and `description`. `status --json` reports `name`, `path`, `state`,
+`installed_revision`, `bundled_revision`, and `reason`, which explains an
+`unexpected` state and is null otherwise. Neither `list` nor `get` reports a
+skill version, because there is none.
 
 ## Staleness
 

@@ -265,6 +265,14 @@ impl State {
         }
     }
 
+    /// Why the installed file is unexpected, when that is the state.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            State::Unexpected { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+
     /// The state's name in `--json` output.
     fn label(&self) -> &'static str {
         match self {
@@ -318,6 +326,7 @@ impl Inspection {
             state: &'a str,
             installed_revision: Option<u64>,
             bundled_revision: u64,
+            reason: Option<&'a str>,
         }
 
         let views: Vec<View> = list
@@ -328,6 +337,7 @@ impl Inspection {
                 state: inspection.state.label(),
                 installed_revision: inspection.state.revision(),
                 bundled_revision: inspection.skill.revision(),
+                reason: inspection.state.reason(),
             })
             .collect();
 
@@ -737,72 +747,85 @@ pub fn remove_all(root: &Path, force: bool) -> Result<Vec<Removed>, Error> {
 
 fn remove(skill: &Skill, root: &Path, force: bool) -> Result<Removed, Error> {
     let state = inspect(skill, root);
-    let path = state.path().to_path_buf();
+    let installed_path = state.path().to_path_buf();
 
-    let removed = match &state {
-        State::Missing { .. } => false,
+    let removed_path = match &state {
+        State::Missing { .. } => None,
         State::Current { .. } | State::Older { .. } => {
-            remove_installed_stub(&path)?;
-            true
+            Some(remove_installed_stub(&installed_path)?)
         }
         State::Newer { revision, .. } => {
             if !force {
                 return Err(Error::SkillNewerNotRemoved {
-                    path,
+                    path: installed_path,
                     directory: root.to_path_buf(),
                     name: skill.name,
                     installed: *revision,
                     bundled: skill.revision(),
                 });
             }
-            remove_installed_stub(&path)?;
-            true
+            Some(remove_installed_stub(&installed_path)?)
         }
         State::Unexpected { reason, .. } => {
             if !force {
                 return Err(Error::SkillUnexpectedNotRemoved {
-                    path,
+                    path: installed_path,
                     directory: root.to_path_buf(),
                     reason: reason.clone(),
                 });
             }
-            remove_installed_stub(&path)?;
-            true
+            Some(remove_installed_stub(&installed_path)?)
         }
     };
 
+    let removed = removed_path.is_some();
     Ok(Removed {
         name: skill.name.to_owned(),
         revision: state.revision(),
-        path,
+        path: removed_path.unwrap_or(installed_path),
         removed,
     })
 }
 
-/// Deletes an installed stub without deleting anything it links to.
+/// Deletes an installed stub without deleting through the links it knows.
 ///
 /// A store may link the whole skill directory rather than `SKILL.md`, which is
 /// what a dotfile tool leaves behind; the file bay writes to then lives in the
 /// tool's repository. Unlinking the directory takes the skill out of the store
 /// and leaves the target alone, so there is no empty directory left to tidy. A
-/// linked `SKILL.md` is deleted with `remove_file`, which unlinks it rather
-/// than deleting the file it names.
-fn remove_installed_stub(path: &Path) -> Result<(), Error> {
+/// linked `SKILL.md` is unlinked the same way. A directory where the file belongs
+/// is removed with `remove_dir`, which is non-recursive: a directory holding
+/// anything is refused rather than emptied.
+///
+/// Returns the path that was removed, which is the store's skill directory when
+/// that is what was linked.
+fn remove_installed_stub(path: &Path) -> Result<PathBuf, Error> {
     let directory = path.parent();
 
     if let Some(directory) = directory
         && fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
     {
-        return fs::remove_file(directory).map_err(|source| Error::RemoveSkill {
+        fs::remove_file(directory).map_err(|source| Error::RemoveSkill {
             path: directory.to_path_buf(),
             source,
-        });
+        })?;
+        return Ok(directory.to_path_buf());
     }
 
-    fs::remove_file(path).map_err(|source| Error::RemoveSkill {
+    let metadata = fs::symlink_metadata(path).map_err(|source| Error::RemoveSkill {
         path: path.to_path_buf(),
         source,
     })?;
+    let remove_error = |source| Error::RemoveSkill {
+        path: path.to_path_buf(),
+        source,
+    };
+
+    if metadata.is_dir() {
+        fs::remove_dir(path).map_err(remove_error)?;
+    } else {
+        fs::remove_file(path).map_err(remove_error)?;
+    }
 
     // A directory holding anything else is not a leftover from this install, and
     // a failure to remove an empty one leaves nothing the stub still needs.
@@ -810,7 +833,7 @@ fn remove_installed_stub(path: &Path) -> Result<(), Error> {
         let _ = fs::remove_dir(directory);
     }
 
-    Ok(())
+    Ok(path.to_path_buf())
 }
 
 fn write_skill(path: &Path, skill: &Skill) -> Result<(), Error> {
@@ -826,13 +849,21 @@ fn write_skill(path: &Path, skill: &Skill) -> Result<(), Error> {
         source,
     };
 
-    // A symlinked skill file is written through the link, so a store managed by
-    // a dotfile tool keeps its link. Regular files are replaced atomically.
-    let is_symlink = fs::symlink_metadata(path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false);
-    if is_symlink {
-        return fs::write(path, skill.stub).map_err(write_error);
+    // A link that resolves to a regular file is written through, so a store
+    // managed by a dotfile tool keeps its link. A link that resolves to nothing,
+    // or to something that is not a regular file, is replaced by a regular file
+    // rather than being followed.
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        if metadata.file_type().is_symlink() {
+            if fs::metadata(path).is_ok_and(|target| target.is_file()) {
+                return fs::write(path, skill.stub).map_err(write_error);
+            }
+            fs::remove_file(path).map_err(write_error)?;
+        } else if metadata.is_dir() {
+            // Non-recursive, so a directory holding anything is refused rather
+            // than emptied.
+            fs::remove_dir(path).map_err(write_error)?;
+        }
     }
 
     let temp = path.with_file_name(SKILL_TEMP_FILE_NAME);
@@ -1282,8 +1313,27 @@ mod tests {
         assert_eq!(value[0]["state"], serde_json::json!("current"));
         assert_eq!(value[0]["installed_revision"], serde_json::json!(1));
         assert_eq!(value[0]["bundled_revision"], serde_json::json!(1));
+        assert!(value[0]["reason"].is_null(), "{value}");
         assert_eq!(value[1]["state"], serde_json::json!("not_installed"));
         assert!(value[1]["installed_revision"].is_null(), "{value}");
+        assert!(value[1]["reason"].is_null(), "{value}");
+    }
+
+    #[test]
+    fn status_json_explains_an_unexpected_file() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        write_installed(&root, "different");
+
+        let reported = status(&root);
+        let json = Inspection::to_json(&reported).expect("renders JSON");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+
+        assert_eq!(value[0]["state"], serde_json::json!("unexpected"));
+        assert_eq!(
+            value[0]["reason"],
+            serde_json::json!("the file has no readable frontmatter")
+        );
     }
 
     #[test]
@@ -1725,7 +1775,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn install_writes_through_a_dangling_symlink() {
+    fn install_replaces_a_dangling_symlink() {
         use std::os::unix::fs::symlink;
 
         let directory = TempDir::new().expect("temp dir");
@@ -1742,8 +1792,19 @@ mod tests {
 
         assert!(installed[0].changed);
         assert_eq!(
-            fs::read_to_string(&target).expect("reads the target"),
+            fs::read_to_string(&path).expect("reads the skill"),
             workbay().stub
+        );
+        assert!(
+            fs::symlink_metadata(&path)
+                .expect("reads the path")
+                .file_type()
+                .is_file(),
+            "the dangling link was not replaced with a regular file"
+        );
+        assert!(
+            !target.exists(),
+            "the link was followed into a missing target"
         );
     }
 
@@ -1766,6 +1827,7 @@ mod tests {
         let removed = remove_all(&root, false).expect("removes");
 
         assert!(removed[0].removed);
+        assert_eq!(removed[0].path, skill_directory);
         assert!(
             fs::symlink_metadata(&skill_directory).is_err(),
             "the store's directory link is still there"
@@ -1797,11 +1859,13 @@ mod tests {
         let root = directory.path().join("store");
         let path = skill_path_in(&root);
         fs::create_dir_all(&path).expect("creates a directory at the skill path");
+        fs::write(path.join("notes.md"), "notes").expect("writes a file beside the path");
 
         let error = write_skill(&path, workbay()).expect_err("fails");
 
         assert!(matches!(error, Error::WriteSkill { .. }));
         assert!(!path.with_file_name(SKILL_TEMP_FILE_NAME).exists());
+        assert!(path.join("notes.md").is_file());
     }
 
     #[test]
