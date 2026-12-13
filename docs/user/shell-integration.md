@@ -66,8 +66,7 @@ $ pwd
 
 It is silent on success, and it fails when the integration is not there,
 including for `command bay cd` and for any script or agent, because nothing
-would change directory. That is the command to use after `bay close` has left
-the shell inside the archive.
+would change directory.
 
 `bay create` moves the shell into the bay it created when you ask it to, either
 with `--cd` or by setting `cd_after_create = true` in your configuration. It
@@ -97,6 +96,47 @@ $ pwd
 
 It stays put by default, and a restore that cannot move the shell succeeds and
 warns.
+
+`bay close` treats the shell differently, because closing a bay the shell is
+standing in leaves it holding a directory that no longer exists. When that
+happens, the shell is moved to your home directory, or to whatever
+`cd_after_close_target` names:
+
+```console
+$ pwd
+/Users/woba/workbays/fix-retry
+$ bay close
+✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
+$ pwd
+/Users/woba
+```
+
+This happens by default. `bay close --no-cd` leaves the shell where it is,
+setting `cd_after_close = false` does the same for every close, and `--cd` asks
+for the move for one run. A close you run from outside the bay moves nothing.
+
+Unlike `bay cd`, a close that cannot move the shell still succeeds, because the
+bay is archived either way. It warns that your working directory now points into
+the archive, and names where to go:
+
+```console
+$ bay close --no-cd
+✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
+warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it
+```
+
+When you asked for the move, either with `--cd` or with `cd_after_close = true`
+in your configuration, that warning is followed by the one `bay create` and
+`bay restore` print, which says why the shell did not move. That is what a
+script gets, and what `command bay close` gets, because neither has a shell to
+move.
+
+The directory you are moved to must already exist. Configure it with a path
+setting, which `bay close` reports rather than attempts when it is missing:
+
+```toml
+cd_after_close_target = "~/src"
+```
 
 ## Check it works
 

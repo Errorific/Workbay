@@ -2,6 +2,7 @@
 //! file is seeded.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -29,6 +30,23 @@ const WORKBAYS_ROOT_SETTING: &str = "workbays_root";
 /// Name of the setting that holds the libraries projects are looked up in, as
 /// written in errors.
 const PROJECT_LIBRARY_SETTING: &str = "project_library";
+
+/// Name of the setting that moves the shell after `bay create`.
+const CD_AFTER_CREATE_SETTING: &str = "cd_after_create";
+
+/// Name of the setting that moves the shell after `bay restore`.
+const CD_AFTER_RESTORE_SETTING: &str = "cd_after_restore";
+
+/// Name of the setting that moves the shell out of a bay `bay close` archived.
+const CD_AFTER_CLOSE_SETTING: &str = "cd_after_close";
+
+/// Name of the setting that holds the directory `bay close` moves the shell
+/// into, as written in errors.
+const CD_AFTER_CLOSE_TARGET_SETTING: &str = "cd_after_close_target";
+
+/// The directory `bay close` moves the shell into when `cd_after_close_target`
+/// is not set, written in the syntax a path setting accepts.
+const DEFAULT_CD_AFTER_CLOSE_TARGET: &str = "~";
 
 /// Suffix `bay config show` adds to a path it could not expand.
 const UNEXPANDED: &str = " (unexpanded: HOME is not set to an absolute path)";
@@ -58,6 +76,18 @@ const TEMPLATE: &str = "\
 # and --no-cd override it for one run.
 # cd_after_restore = true
 #
+# Whether bay close moves the shell out of a bay it archived from under the
+# shell, which needs the shell integration. Defaults to true, so a shell left
+# holding the archived bay is taken to cd_after_close_target. Setting it, rather
+# than leaving the default in place, also makes the command warn when the shell
+# cannot be moved. --cd and --no-cd override it for one run.
+# cd_after_close = false
+#
+# The directory bay close moves the shell into when the bay it archived held the
+# working directory. Defaults to ~, the home directory. A leading ~ expands to
+# the home directory; relative paths are rejected.
+# cd_after_close_target = \"~/scratch\"
+#
 # Directories searched when bay add is given a project name instead of a URL.
 # Entries are searched in the order written and only their immediate children
 # are considered, so a project is found at <path>/<name>. A leading ~ expands
@@ -72,12 +102,20 @@ const TEMPLATE: &str = "\
 /// written when it is not, so reading the configuration never fails because
 /// the home directory cannot be resolved. Commands that need a directory call
 /// [`Config::absolute_workbays_root`].
+///
+/// Every setting holds its effective value, and [`Config::is_set`] reports
+/// whether the file named it. That distinction matters for
+/// `cd_after_close`, whose default moves the shell but says nothing when it
+/// cannot, and it is what `bay config show` reports for every setting.
 #[derive(Debug)]
 pub struct Config {
     workbays_root: PathBuf,
     project_library: Vec<PathBuf>,
     cd_after_create: bool,
     cd_after_restore: bool,
+    cd_after_close: bool,
+    cd_after_close_target: PathBuf,
+    set: BTreeSet<Setting>,
 }
 
 impl Config {
@@ -116,6 +154,51 @@ impl Config {
         self.cd_after_restore
     }
 
+    /// What `bay close` does about a shell it leaves holding an archived bay.
+    ///
+    /// This is a preference rather than a capability, like the other two: a
+    /// run without the shell integration still archives the bay and warns that
+    /// the working directory now points into the archive. A flag on the command
+    /// line overrides it for that run.
+    pub fn cd_after_close(&self) -> CloseMove {
+        if !self.cd_after_close {
+            CloseMove::Declined
+        } else if self.is_set(Setting::CdAfterClose) {
+            CloseMove::Requested
+        } else {
+            CloseMove::Default
+        }
+    }
+
+    /// The directory `bay close` moves the shell into, as written.
+    ///
+    /// A `~` that could not be expanded at load time is kept as written, which
+    /// a shell still understands even though this process cannot resolve it.
+    pub fn cd_after_close_target(&self) -> &Path {
+        &self.cd_after_close_target
+    }
+
+    /// The directory `bay close` moves the shell into, as an absolute path.
+    ///
+    /// Fails for the same reason [`Config::absolute_workbays_root`] does, and
+    /// a command reports the problem rather than leaving the shell inside the
+    /// archive without saying where it belongs.
+    pub fn absolute_cd_after_close_target(&self) -> Result<&Path, Error> {
+        if self.cd_after_close_target.is_absolute() {
+            Ok(&self.cd_after_close_target)
+        } else {
+            Err(Error::NoHomeForSetting {
+                setting: CD_AFTER_CLOSE_TARGET_SETTING,
+            })
+        }
+    }
+
+    /// Whether the configuration file named a setting, rather than leaving it
+    /// to the default.
+    pub fn is_set(&self, setting: Setting) -> bool {
+        self.set.contains(&setting)
+    }
+
     /// The directories projects are looked up in, in the order they are
     /// searched.
     ///
@@ -132,14 +215,68 @@ impl Config {
     }
 }
 
+/// What the configuration says about moving the shell out of a bay that
+/// `bay close` archived from under it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CloseMove {
+    /// Nothing asked for the move, so the default applies: the shell is moved
+    /// when it would be left in the archive, and nothing is reported when it
+    /// cannot be.
+    Default,
+    /// The configuration asked for the move, which makes a shell that cannot
+    /// be moved worth reporting.
+    Requested,
+    /// The configuration declined the move, so the shell is warned about the
+    /// archive it now holds rather than being moved out of it.
+    Declined,
+}
+
+/// A setting the configuration file can name, in the order `bay config show`
+/// reports them.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Setting {
+    WorkbaysRoot,
+    ProjectLibrary,
+    CdAfterCreate,
+    CdAfterRestore,
+    CdAfterClose,
+    CdAfterCloseTarget,
+}
+
+impl Setting {
+    /// The setting's name as the file and `bay config show` write it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WorkbaysRoot => WORKBAYS_ROOT_SETTING,
+            Self::ProjectLibrary => PROJECT_LIBRARY_SETTING,
+            Self::CdAfterCreate => CD_AFTER_CREATE_SETTING,
+            Self::CdAfterRestore => CD_AFTER_RESTORE_SETTING,
+            Self::CdAfterClose => CD_AFTER_CLOSE_SETTING,
+            Self::CdAfterCloseTarget => CD_AFTER_CLOSE_TARGET_SETTING,
+        }
+    }
+}
+
+/// Every setting, in the order `bay config show` reports them.
+const SETTINGS: [Setting; 6] = [
+    Setting::WorkbaysRoot,
+    Setting::ProjectLibrary,
+    Setting::CdAfterCreate,
+    Setting::CdAfterRestore,
+    Setting::CdAfterClose,
+    Setting::CdAfterCloseTarget,
+];
+
 /// The configuration file's contents, before defaults are applied.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct FileConfig {
     workbays_root: Option<PathBuf>,
-    project_library: Vec<FileSource>,
+    project_library: Option<Vec<FileSource>>,
     cd_after_create: Option<bool>,
     cd_after_restore: Option<bool>,
+    cd_after_close: Option<bool>,
+    cd_after_close_target: Option<PathBuf>,
 }
 
 /// One project library, as written in the configuration file.
@@ -170,6 +307,7 @@ impl Resolved {
         struct View<'a> {
             path: String,
             present: bool,
+            set: Vec<&'static str>,
             config: ConfigView<'a>,
         }
 
@@ -179,11 +317,18 @@ impl Resolved {
             project_library: Vec<Cow<'a, str>>,
             cd_after_create: bool,
             cd_after_restore: bool,
+            cd_after_close: bool,
+            cd_after_close_target: Cow<'a, str>,
         }
 
         let view = View {
             path: self.path.to_string_lossy().into_owned(),
             present: self.present,
+            set: SETTINGS
+                .iter()
+                .filter(|setting| self.config.is_set(**setting))
+                .map(|setting| setting.name())
+                .collect(),
             config: ConfigView {
                 workbays_root: self.config.workbays_root.to_string_lossy(),
                 project_library: self
@@ -194,6 +339,8 @@ impl Resolved {
                     .collect(),
                 cd_after_create: self.config.cd_after_create,
                 cd_after_restore: self.config.cd_after_restore,
+                cd_after_close: self.config.cd_after_close,
+                cd_after_close_target: self.config.cd_after_close_target.to_string_lossy(),
             },
         };
 
@@ -201,41 +348,79 @@ impl Resolved {
     }
 
     /// Renders the resolved configuration and its origin for a person.
+    ///
+    /// Every setting is marked with whether the file named it or it came from
+    /// the default, because a setting can mean something by its presence: a
+    /// `cd_after_close` that was set reports a shell it could not move, and one
+    /// left at the default does not.
     pub fn describe(&self) -> String {
         let mut out = format!("config file: {}", self.path.display());
         if !self.present {
             out.push_str(" (not found, using defaults)");
         }
-        out.push_str(&format!(
-            "\nworkbays_root: {}",
-            self.config.workbays_root.display()
-        ));
-        if !self.config.workbays_root.is_absolute() {
-            out.push_str(UNEXPANDED);
-        }
-
-        if self.config.project_library.is_empty() {
-            out.push_str("\nproject_library: (none)");
-        } else {
-            out.push_str("\nproject_library:");
-            for path in &self.config.project_library {
-                out.push_str(&format!("\n  - {}", path.display()));
-                if !path.is_absolute() {
-                    out.push_str(UNEXPANDED);
+        // One list of settings drives both forms, so the marker a person reads
+        // and the names a tool reads cannot drift apart. The match is
+        // exhaustive, so a setting added to the type has to be rendered here.
+        for setting in SETTINGS {
+            let label = self.label(setting);
+            match setting {
+                Setting::WorkbaysRoot => {
+                    out.push_str(&format!(
+                        "\n{label}: {}",
+                        self.config.workbays_root.display()
+                    ));
+                    if !self.config.workbays_root.is_absolute() {
+                        out.push_str(UNEXPANDED);
+                    }
+                }
+                Setting::ProjectLibrary => {
+                    if self.config.project_library.is_empty() {
+                        out.push_str(&format!("\n{label}: (none)"));
+                    } else {
+                        out.push_str(&format!("\n{label}:"));
+                        for path in &self.config.project_library {
+                            out.push_str(&format!("\n  - {}", path.display()));
+                            if !path.is_absolute() {
+                                out.push_str(UNEXPANDED);
+                            }
+                        }
+                    }
+                }
+                Setting::CdAfterCreate => {
+                    out.push_str(&format!("\n{label}: {}", self.config.cd_after_create));
+                }
+                Setting::CdAfterRestore => {
+                    out.push_str(&format!("\n{label}: {}", self.config.cd_after_restore));
+                }
+                Setting::CdAfterClose => {
+                    out.push_str(&format!("\n{label}: {}", self.config.cd_after_close));
+                }
+                Setting::CdAfterCloseTarget => {
+                    out.push_str(&format!(
+                        "\n{label}: {}",
+                        self.config.cd_after_close_target.display()
+                    ));
+                    if !self.config.cd_after_close_target.is_absolute() {
+                        out.push_str(UNEXPANDED);
+                    }
                 }
             }
         }
 
-        out.push_str(&format!(
-            "\ncd_after_create: {}",
-            self.config.cd_after_create
-        ));
-        out.push_str(&format!(
-            "\ncd_after_restore: {}",
-            self.config.cd_after_restore
-        ));
-
         out
+    }
+
+    /// A setting's name with where its value came from.
+    fn label(&self, setting: Setting) -> String {
+        format!(
+            "{} ({})",
+            setting.name(),
+            if self.config.is_set(setting) {
+                "set"
+            } else {
+                "default"
+            }
+        )
     }
 }
 
@@ -300,12 +485,30 @@ fn absolute_directory(value: Option<OsString>) -> Option<PathBuf> {
 }
 
 /// Applies defaults to the configuration file's contents.
+///
+/// This is the one place that knows which file field is which setting, so the
+/// record of what the file named is built here rather than being tracked by
+/// every field separately.
 fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
-    let value = file
-        .workbays_root
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_WORKBAYS_ROOT));
-    let project_library = file
-        .project_library
+    let mut set = BTreeSet::new();
+
+    let root = match file.workbays_root {
+        Some(path) => {
+            set.insert(Setting::WorkbaysRoot);
+            path
+        }
+        None => PathBuf::from(DEFAULT_WORKBAYS_ROOT),
+    };
+    let workbays_root = setting_path(root, WORKBAYS_ROOT_SETTING, home.clone())?;
+
+    let entries = match file.project_library {
+        Some(entries) => {
+            set.insert(Setting::ProjectLibrary);
+            entries
+        }
+        None => Vec::new(),
+    };
+    let project_library = entries
         .into_iter()
         .enumerate()
         .map(|(index, entry)| match entry.path {
@@ -317,12 +520,43 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
         })
         .collect::<Result<Vec<_>, Error>>()?;
 
+    let target = match file.cd_after_close_target {
+        Some(path) => {
+            set.insert(Setting::CdAfterCloseTarget);
+            path
+        }
+        None => PathBuf::from(DEFAULT_CD_AFTER_CLOSE_TARGET),
+    };
+    let cd_after_close_target = setting_path(target, CD_AFTER_CLOSE_TARGET_SETTING, home)?;
+
     Ok(Config {
-        workbays_root: setting_path(value, WORKBAYS_ROOT_SETTING, home)?,
+        workbays_root,
         project_library,
-        cd_after_create: file.cd_after_create.unwrap_or(false),
-        cd_after_restore: file.cd_after_restore.unwrap_or(false),
+        cd_after_create: flag(
+            &mut set,
+            Setting::CdAfterCreate,
+            file.cd_after_create,
+            false,
+        ),
+        cd_after_restore: flag(
+            &mut set,
+            Setting::CdAfterRestore,
+            file.cd_after_restore,
+            false,
+        ),
+        cd_after_close: flag(&mut set, Setting::CdAfterClose, file.cd_after_close, true),
+        cd_after_close_target,
+        set,
     })
+}
+
+/// Records a boolean setting the file named, and returns its value.
+fn flag(set: &mut BTreeSet<Setting>, setting: Setting, value: Option<bool>, default: bool) -> bool {
+    if value.is_some() {
+        set.insert(setting);
+    }
+
+    value.unwrap_or(default)
 }
 
 /// Validates a path setting, expanding a leading `~` when the home directory
@@ -346,6 +580,10 @@ pub(crate) fn setting_path(
 
     match value.strip_prefix("~") {
         Ok(rest) => match absolute_directory(home) {
+            // A bare `~` is the home directory itself, and joining an empty
+            // path onto it would carry a trailing separator into a directive
+            // and into what `bay config show` prints.
+            Some(home) if rest.as_os_str().is_empty() => Ok(home),
             Some(home) => Ok(home.join(rest)),
             None => Ok(value),
         },
@@ -616,6 +854,11 @@ mod tests {
             setting_path(PathBuf::from("~"), WORKBAYS_ROOT_SETTING, home()).expect("expands");
 
         assert_eq!(expanded, PathBuf::from(HOME));
+        assert_eq!(
+            expanded.as_os_str(),
+            OsString::from(HOME),
+            "a bare ~ gained a separator"
+        );
     }
 
     #[test]
@@ -710,7 +953,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false",
+                "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba",
                 path.display()
             )
         );
@@ -767,6 +1010,8 @@ mod tests {
         assert!(TEMPLATE.contains("[[project_library]]"));
         assert!(TEMPLATE.contains("cd_after_create"));
         assert!(TEMPLATE.contains("cd_after_restore"));
+        assert!(TEMPLATE.contains("cd_after_close"));
+        assert!(TEMPLATE.contains("cd_after_close_target"));
 
         let resolved = load_from(path.clone(), home()).expect("loads");
 
@@ -774,7 +1019,7 @@ mod tests {
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false\n  }}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\"\n  }}\n}}",
                 path.display()
             )
         );
@@ -823,6 +1068,8 @@ mod tests {
             "workbays_root = \"~/workbays\"",
             "cd_after_create = true",
             "cd_after_restore = true",
+            "cd_after_close = false",
+            "cd_after_close_target = \"~/scratch\"",
             "[[project_library]]",
             "path = \"~/src\"",
         ] {
@@ -848,6 +1095,14 @@ mod tests {
                 .expect("absolute"),
             [PathBuf::from(HOME).join("src")]
         );
+        assert_eq!(resolved.config.cd_after_close(), CloseMove::Declined);
+        assert_eq!(
+            resolved
+                .config
+                .absolute_cd_after_close_target()
+                .expect("absolute"),
+            PathBuf::from(HOME).join("scratch")
+        );
     }
 
     #[cfg(unix)]
@@ -861,6 +1116,11 @@ mod tests {
                 project_library: vec![PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/src"))],
                 cd_after_create: false,
                 cd_after_restore: false,
+                cd_after_close: true,
+                cd_after_close_target: PathBuf::from(std::ffi::OsStr::from_bytes(
+                    b"/tmp/\xff/home",
+                )),
+                set: BTreeSet::new(),
             },
             path: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/config.toml")),
             present: true,
@@ -871,6 +1131,7 @@ mod tests {
         assert!(json.contains("/tmp/\u{fffd}/config.toml"), "{json}");
         assert!(json.contains("/tmp/\u{fffd}/bays"), "{json}");
         assert!(json.contains("/tmp/\u{fffd}/src"), "{json}");
+        assert!(json.contains("/tmp/\u{fffd}/home"), "{json}");
     }
 
     #[test]
@@ -990,7 +1251,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {}\nworkbays_root: /home/woba/workbays\nproject_library:\n  - /mnt/first\n  - /home/woba/second\ncd_after_create: false\ncd_after_restore: false",
+                "config file: {}\nworkbays_root (default): /home/woba/workbays\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba",
                 path.display()
             )
         );
@@ -1040,7 +1301,11 @@ mod tests {
         write_config(&path, "cd_after_create = true\n");
 
         let resolved = load_from(path.clone(), home()).expect("loads");
-        assert!(resolved.describe().contains("\ncd_after_create: true\n"));
+        assert!(
+            resolved
+                .describe()
+                .contains("\ncd_after_create (set): true\n")
+        );
 
         let value: serde_json::Value =
             serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
@@ -1075,10 +1340,264 @@ mod tests {
         write_config(&path, "cd_after_restore = true\n");
 
         let resolved = load_from(path.clone(), home()).expect("loads");
-        assert!(resolved.describe().ends_with("\ncd_after_restore: true"));
+        assert!(
+            resolved
+                .describe()
+                .contains("\ncd_after_restore (set): true\n")
+        );
 
         let value: serde_json::Value =
             serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
         assert_eq!(value["config"]["cd_after_restore"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn closing_moves_the_shell_by_default_without_reporting_it() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(resolved.config.cd_after_close(), CloseMove::Default);
+        assert!(!resolved.config.is_set(Setting::CdAfterClose));
+        assert_eq!(
+            resolved
+                .config
+                .absolute_cd_after_close_target()
+                .expect("absolute"),
+            Path::new(HOME)
+        );
+    }
+
+    #[test]
+    fn a_configured_close_moves_the_shell_and_reports_a_shell_it_cannot_move() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close = true\n");
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+
+        assert_eq!(resolved.config.cd_after_close(), CloseMove::Requested);
+        assert!(resolved.config.is_set(Setting::CdAfterClose));
+        assert!(
+            resolved
+                .describe()
+                .contains("\ncd_after_close (set): true\n")
+        );
+    }
+
+    #[test]
+    fn a_declined_close_leaves_the_shell_where_it_is() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close = false\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(resolved.config.cd_after_close(), CloseMove::Declined);
+        assert!(
+            resolved
+                .describe()
+                .contains("\ncd_after_close (set): false\n")
+        );
+    }
+
+    #[test]
+    fn a_configured_target_does_not_ask_for_the_move() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close_target = \"/mnt/scratch\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        // Naming a destination says where to go, not that a shell which cannot
+        // be moved is worth reporting, so the default reporting stands.
+        assert_eq!(resolved.config.cd_after_close(), CloseMove::Default);
+        assert!(resolved.config.is_set(Setting::CdAfterCloseTarget));
+        assert!(!resolved.config.is_set(Setting::CdAfterClose));
+    }
+
+    #[test]
+    fn a_configured_close_target_expands_a_tilde() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close_target = \"~/scratch\"\n");
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+
+        assert_eq!(
+            resolved
+                .config
+                .absolute_cd_after_close_target()
+                .expect("absolute"),
+            PathBuf::from(HOME).join("scratch")
+        );
+        assert!(
+            resolved
+                .describe()
+                .contains(&format!("\ncd_after_close_target (set): {HOME}/scratch"))
+        );
+    }
+
+    #[test]
+    fn a_close_target_that_cannot_be_expanded_keeps_the_tilde_it_was_written_with() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close_target = \"~/scratch\"\n");
+
+        let resolved = load_from(path, None).expect("loads");
+
+        assert_eq!(
+            resolved.config.cd_after_close_target(),
+            PathBuf::from("~/scratch")
+        );
+        assert!(matches!(
+            resolved.config.absolute_cd_after_close_target(),
+            Err(Error::NoHomeForSetting {
+                setting: CD_AFTER_CLOSE_TARGET_SETTING
+            })
+        ));
+        assert!(
+            resolved.describe().ends_with(
+                "\ncd_after_close_target (set): ~/scratch (unexpanded: HOME is not set to an absolute path)"
+            ),
+            "{}",
+            resolved.describe()
+        );
+    }
+
+    #[test]
+    fn a_relative_close_target_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close_target = \"scratch\"\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathNotAbsolute {
+                setting: CD_AFTER_CLOSE_TARGET_SETTING,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn an_empty_close_target_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close_target = \"\"\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingPathEmpty {
+                setting: CD_AFTER_CLOSE_TARGET_SETTING
+            }
+        ));
+    }
+
+    #[test]
+    fn describe_matches_each_value_with_where_it_came_from() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "workbays_root = \"/mnt/workbays\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+        let described = resolved.describe();
+
+        assert!(
+            described.contains("\nworkbays_root (set): /mnt/workbays\n"),
+            "{described}"
+        );
+        assert!(
+            described.contains("\nproject_library (default): (none)\n"),
+            "{described}"
+        );
+    }
+
+    #[test]
+    fn the_json_names_the_settings_the_file_set() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(
+            &path,
+            "workbays_root = \"/mnt/workbays\"\ncd_after_close = false\n",
+        );
+
+        let resolved = load_from(path, home()).expect("loads");
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value["set"],
+            serde_json::json!(["workbays_root", "cd_after_close"])
+        );
+    }
+
+    #[test]
+    fn the_set_marker_and_the_json_list_the_same_settings() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(
+            &path,
+            "workbays_root = \"/mnt/workbays\"\ncd_after_close = false\n[[project_library]]\npath = \"/mnt/src\"\n",
+        );
+
+        let resolved = load_from(path, home()).expect("loads");
+        let described = resolved.describe();
+        let marked: Vec<&str> = described
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .filter_map(|(label, _)| label.strip_suffix(" (set)"))
+            .collect();
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+        let named: Vec<&str> = value["set"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|name| name.as_str().expect("a name"))
+            .collect();
+
+        assert_eq!(
+            marked,
+            ["workbays_root", "project_library", "cd_after_close"]
+        );
+        assert_eq!(marked, named);
+    }
+
+    #[test]
+    fn every_setting_has_a_place_in_the_report() {
+        for setting in SETTINGS {
+            assert!(
+                SETTINGS.iter().filter(|other| **other == setting).count() == 1,
+                "{} appears more than once in SETTINGS",
+                setting.name()
+            );
+        }
+
+        assert!(
+            SETTINGS.windows(2).all(|pair| pair[0] < pair[1]),
+            "SETTINGS is not in the order bay config show reports"
+        );
+    }
+
+    #[test]
+    fn an_emptied_library_is_reported_as_set() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "project_library = []\n");
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+
+        assert!(resolved.config.is_set(Setting::ProjectLibrary));
+        assert!(
+            resolved
+                .describe()
+                .contains("\nproject_library (set): (none)\n")
+        );
     }
 }

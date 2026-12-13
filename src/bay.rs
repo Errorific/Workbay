@@ -154,11 +154,7 @@ impl Created {
     /// the bay this way, so someone reading either description, or only stderr,
     /// sees one account of which bay the command created and where it is.
     pub fn clause(&self, home: Option<OsString>) -> String {
-        format!(
-            "bay {} at {}",
-            self.name.to_string_lossy(),
-            abbreviate_home(&self.path, home)
-        )
+        bay_at(&self.name, &self.path, home)
     }
 
     /// Renders the created bay for a person, abbreviating a path below `home`.
@@ -308,6 +304,11 @@ impl Archived {
             self.name.to_string_lossy(),
             abbreviate_home(&self.path, home)
         )
+    }
+
+    /// The bay as a clause, for a warning that names what the command did.
+    pub fn clause(&self, home: Option<OsString>) -> String {
+        bay_at(&self.name, &self.path, home)
     }
 
     /// Renders the archived bay as JSON.
@@ -1055,6 +1056,18 @@ fn archive_stamp(at: Timestamp) -> String {
         time.hour(),
         time.minute(),
         time.second()
+    )
+}
+
+/// A bay named by its directory, as the clause a warning leads with.
+///
+/// `bay create` and `bay close` both warn about a shell they could not move, so
+/// both name the bay the same way and the two warnings stay interchangeable.
+fn bay_at(name: &OsStr, path: &Path, home: Option<OsString>) -> String {
+    format!(
+        "bay {} at {}",
+        name.to_string_lossy(),
+        abbreviate_home(path, home)
     )
 }
 

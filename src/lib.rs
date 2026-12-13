@@ -14,6 +14,7 @@ pub mod repo;
 mod git;
 
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
@@ -97,6 +98,17 @@ pub enum Command {
         /// Archive the bay even if status finds work that is not safely stored
         #[arg(long)]
         force: bool,
+        /// Move the shell out of the bay when archiving it leaves the shell
+        /// inside the archive
+        ///
+        /// This needs the shell integration, which is the line `bay shell init
+        /// zsh` prints. Without it the bay is still archived and the command
+        /// warns that the shell did not move.
+        #[arg(long, conflicts_with = "no_cd")]
+        cd: bool,
+        /// Leave the shell where it is, even when the configuration moves it
+        #[arg(long)]
+        no_cd: bool,
         /// Render the archived bay as JSON
         #[arg(long)]
         json: bool,
@@ -355,8 +367,14 @@ impl Cli {
                 }
                 warn_manifest_version(&path, &status.manifest);
             }
-            Command::Close { slug, force, json } => {
-                let (_, root, path) = target(slug.as_deref())?;
+            Command::Close {
+                slug,
+                force,
+                cd,
+                no_cd,
+                json,
+            } => {
+                let (resolved, root, path) = target(slug.as_deref())?;
 
                 // A bay is archived by renaming its directory, so a process
                 // whose working directory is inside it keeps that directory,
@@ -364,6 +382,16 @@ impl Cli {
                 let left_behind = env::current_dir()
                     .ok()
                     .is_some_and(|from| bay::contains(&path, &from));
+
+                // Both flags together are refused, so a run either asked for the
+                // move, declined it, or left the decision to the configuration.
+                let move_shell = if no_cd {
+                    config::CloseMove::Declined
+                } else if cd {
+                    config::CloseMove::Requested
+                } else {
+                    resolved.config.cd_after_close()
+                };
 
                 let archived = bay::close(&root, &path, force)?;
 
@@ -384,9 +412,7 @@ impl Cli {
                 }
 
                 if left_behind {
-                    eprintln!(
-                        "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it"
-                    );
+                    leave_the_archive(&resolved, move_shell, &archived);
                 }
                 warn_manifest_version(&archived.path, &archived.manifest);
             }
@@ -503,17 +529,71 @@ impl Cli {
     }
 }
 
-/// Moves the shell into the bay a command has just put in place.
+/// Takes the shell out of a bay that `bay close` archived from under it.
 ///
-/// `action` is what the command did, as a clause, such as `restored bay
-/// fix-retry to ~/workbays/fix-retry`. The bay exists by the time this runs, so
-/// nothing here fails the command. The warning names the bay as well as the
-/// problem, because someone reading only stderr cannot otherwise tell whether
-/// the bay was put in place.
-fn move_shell_into(directory: &Path, action: &str) {
+/// The shell belongs in the directory `cd_after_close_target` names, which
+/// defaults to the home directory. Everything else here exists because the
+/// directory the shell holds no longer exists: a run that asked for the move
+/// reports why the shell did not make it, and a run that left the decision to
+/// the default falls back to the warning that names where to go instead.
+fn leave_the_archive(
+    resolved: &config::Resolved,
+    move_shell: config::CloseMove,
+    archived: &bay::Archived,
+) {
+    let home = env::var_os("HOME");
+    // The directory is checked before it is named anywhere, so neither the
+    // directive nor the advice can point at a path the shell could not enter. A
+    // configured directory that cannot be used falls back to the home directory
+    // in the advice, which is where the shell goes when nothing is configured.
+    let target = usable_target(&resolved.config);
+    let reason = match (move_shell, &target) {
+        (config::CloseMove::Declined, _) => None,
+        (_, Ok(target)) => match direct_shell(target) {
+            Ok(()) => return,
+            Err(reason) => Some(reason),
+        },
+        (_, Err(reason)) => Some(reason.clone()),
+    };
+
+    eprintln!(
+        "warning: the working directory was inside the bay, so it now points into the archive; run cd {} to leave it",
+        match &target {
+            Ok(target) => bay::abbreviate_home(target, home.clone()),
+            Err(_) => "~".to_owned(),
+        }
+    );
+
+    if let (config::CloseMove::Requested, Some(reason)) = (move_shell, reason) {
+        warn_not_moved(&format!("archived {}", archived.clause(home)), &reason);
+    }
+}
+
+/// The directory `bay close` moves the shell into, once it is known to be one.
+///
+/// A target that cannot be resolved, or that is not a directory, is left alone
+/// rather than written into a directive, because a shell that tried to enter it
+/// would report the failure above the command's own output.
+fn usable_target(config: &config::Config) -> Result<&Path, String> {
+    let target = config
+        .absolute_cd_after_close_target()
+        .map_err(|error| error.to_string())?;
+
+    match fs::metadata(target) {
+        Ok(metadata) if metadata.is_dir() => Ok(target),
+        Ok(_) => Err(format!("{} is not a directory", target.display())),
+        Err(error) => Err(format!("{} cannot be entered: {error}", target.display())),
+    }
+}
+
+/// Asks the shell that ran `bay` to change into `directory`.
+///
+/// Reports the reason a shell cannot be moved, so a command decides whether
+/// that reason is worth saying.
+fn direct_shell(directory: &Path) -> Result<(), String> {
     let reason = match completion::directive_file() {
         Ok(directive) => match completion::write_directive(&directive, directory) {
-            Ok(()) => return,
+            Ok(()) => return Ok(()),
             Err(error) => error.to_string(),
         },
         // The error prefixes the shared reason with "no shell to move", which
@@ -523,6 +603,25 @@ fn move_shell_into(directory: &Path, action: &str) {
         Err(error) => error.to_string(),
     };
 
+    Err(reason)
+}
+
+/// Moves the shell into the bay a command has just put in place.
+///
+/// `action` is what the command did, as a clause, such as `restored bay
+/// fix-retry to ~/workbays/fix-retry`. The bay exists by the time this runs, so
+/// nothing here fails the command.
+fn move_shell_into(directory: &Path, action: &str) {
+    if let Err(reason) = direct_shell(directory) {
+        warn_not_moved(action, &reason);
+    }
+}
+
+/// Reports a command that succeeded but could not move the shell.
+///
+/// The warning names the bay as well as the problem, because someone reading
+/// only stderr cannot otherwise tell whether the bay was put in place.
+fn warn_not_moved(action: &str, reason: &str) {
     eprintln!("warning: {action}, but the shell did not change directory: {reason}");
 }
 

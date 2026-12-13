@@ -33,12 +33,16 @@ configuration.
 | `project_library` | empty | Project libraries searched when `bay add` is given a project name |
 | `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
 | `cd_after_restore` | `false` | Whether `bay restore` moves the shell into the bay it restored |
+| `cd_after_close` | `true` | Whether `bay close` moves the shell out of a bay it archived from under it |
+| `cd_after_close_target` | `~` | The directory `bay close` moves the shell into |
 
 A setting written in the file replaces its default. `bay config show` reports
-the effective value, so a consumer never has to know the defaults itself. A
-path that needs the home directory is reported as written when it cannot be
-expanded. Settings are added as features need them: per-library properties,
-and archive retention with archive purging.
+the effective value and whether the file set it or it came from the default, so
+a consumer never has to know the defaults itself. That distinction is part of
+the behaviour of `cd_after_close`, not only of what the command reports. A path
+that needs the home directory is reported as written when it cannot be expanded.
+Settings are added as features need them: per-library properties, and archive
+retention with archive purging.
 
 ### `project_library`
 
@@ -105,6 +109,52 @@ two flags together are refused as a malformed command.
 The default is `false`, so a shell stays where it is after `bay restore` until
 the setting or the flag asks otherwise.
 
+### `cd_after_close`
+
+Whether `bay close` moves the shell out of a bay it archived from under it:
+
+```toml
+cd_after_close = true
+```
+
+A bay is archived by renaming its directory, so a shell whose working directory
+is inside one keeps that directory, now below the archive, and everything it
+writes lands there. When a close would leave a shell behind, `bay close` asks the
+shell to change into [`cd_after_close_target`](#cd_after_close_target). A shell
+somewhere else is left alone, because there is nothing to leave: no move is
+asked for even when this setting or `--cd` asks for one.
+
+The default is `true`, and the move needs the [shell
+integration](shell-integration.md). A run without the integration still
+archives the bay and warns that the working directory now points into the
+archive, naming where the shell belongs. Naming this setting in the file, rather
+than leaving the default in place, also makes the command report why the shell
+could not be moved, which is what `bay close --cd` does for one run.
+`bay close --no-cd` declines the move, and the two flags together are refused as
+a malformed command.
+
+The difference between the default and the same value written down is the reason
+`bay config show` marks every setting with where it came from: `cd_after_close
+(default): true` and `cd_after_close (set): true` both move the shell, and only
+the second also reports a shell it could not move.
+
+### `cd_after_close_target`
+
+The directory `bay close` moves the shell into, which defaults to `~`:
+
+```toml
+cd_after_close_target = "~/src"
+```
+
+It is a path setting, so an absolute path, `~`, or one starting with `~/` is
+accepted. The directory must exist when the move happens: a target that is
+missing is reported, and no move is asked for rather than a `cd` the shell would
+fail at under the command's own output. When the target cannot be used, the
+warning that says where the shell belongs names the home directory instead, so
+it never points at a directory the command has just rejected. Setting the target
+changes where the shell goes, not whether it is moved, which is what
+`cd_after_close` decides.
+
 ### Path syntax
 
 Path settings accept an absolute path, or one that starts with `~` or `~/`,
@@ -157,8 +207,8 @@ command whose output is long enough for it to matter.
 
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
-`workbays_root`, of `cd_after_create`, of `cd_after_restore`, and of a
-`project_library` entry. It creates missing directories. It refuses to
+`workbays_root`, of `cd_after_create`, of `cd_after_restore`, of
+`cd_after_close`, of `cd_after_close_target`, and of a `project_library` entry. It creates missing directories. It refuses to
 overwrite an existing file and exits with an error that names the file.
 
 `--json` prints the path it created:
@@ -172,16 +222,20 @@ overwrite an existing file and exits with an error that names the file.
 ### `bay config show`
 
 Prints the effective path and settings. A configuration file that was not
-found is marked `(not found, using defaults)`. A path that could not be
-expanded is marked `(unexpanded: HOME is not set to an absolute path)`.
+found is marked `(not found, using defaults)`. Every setting is marked `(set)`
+when the file named it and `(default)` when it fell back to the default. A path
+that could not be expanded is marked `(unexpanded: HOME is not set to an
+absolute path)`.
 
 ```console
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
-workbays_root: /home/woba/workbays
-project_library: (none)
-cd_after_create: false
-cd_after_restore: false
+workbays_root (default): /home/woba/workbays
+project_library (default): (none)
+cd_after_create (default): false
+cd_after_restore (default): false
+cd_after_close (default): true
+cd_after_close_target (default): /home/woba
 ```
 
 With libraries configured, each is listed in the order it is searched:
@@ -189,12 +243,14 @@ With libraries configured, each is listed in the order it is searched:
 ```console
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml
-workbays_root: /home/woba/workbays
-project_library:
+workbays_root (default): /home/woba/workbays
+project_library (set):
   - /home/woba/src
   - /home/woba/src/z
-cd_after_create: false
-cd_after_restore: false
+cd_after_create (default): false
+cd_after_restore (default): false
+cd_after_close (default): true
+cd_after_close_target (default): /home/woba
 ```
 
 When the home directory is unusable, the setting is shown as written:
@@ -202,10 +258,12 @@ When the home directory is unusable, the setting is shown as written:
 ```console
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
-workbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)
-project_library: (none)
-cd_after_create: false
-cd_after_restore: false
+workbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)
+project_library (default): (none)
+cd_after_create (default): false
+cd_after_restore (default): false
+cd_after_close (default): true
+cd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)
 ```
 
 `--json` prints the same information for tools:
@@ -213,21 +271,28 @@ cd_after_restore: false
 ```json
 {
   "path": "/home/woba/.config/workbay/config.toml",
-  "present": false,
+  "present": true,
+  "set": [
+    "project_library"
+  ],
   "config": {
     "workbays_root": "/home/woba/workbays",
     "project_library": [
       "/home/woba/src"
     ],
     "cd_after_create": false,
-    "cd_after_restore": false
+    "cd_after_restore": false,
+    "cd_after_close": true,
+    "cd_after_close_target": "/home/woba"
   }
 }
 ```
 
 `path` is where `bay` looked, whether or not the file existed. `present` says
-whether it existed. `config` holds the effective settings with defaults
-applied, so a consumer never has to know the defaults itself. `project_library`
+whether it existed. `set` names the settings the file named, in the order the
+human form lists them; every setting it does not name came from the default.
+`config` holds the effective settings with defaults applied, so a consumer never
+has to know the defaults itself. `project_library`
 is in the order the libraries are searched, and is empty when none are
 configured. A path setting
 that could not be expanded is reported as written, for example `~/workbays`
