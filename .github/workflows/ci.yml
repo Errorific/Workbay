@@ -51,5 +51,7 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           set -eu
-          git fetch --no-tags origin "$BASE"
-          sh scripts/check-stub-revisions.sh "origin/$BASE"
+          # Set explicitly rather than left to the checkout, so the ref the
+          # check compares against exists whatever the default refspec is.
+          git fetch --no-tags origin "$BASE:refs/remotes/origin/$BASE"
+          sh scripts/check-stub-revisions.sh --since "origin/$BASE"

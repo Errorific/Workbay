@@ -95,7 +95,7 @@ const TEMPLATE: &str = "\
 # cd_after_close_target = \"~/scratch\"
 #
 # Whether bay create checks the skill stubs installed in ~/.agents and warns
-# about each one that is not the stub this bay bundles. Defaults to true, so a
+# about each one that is not the stub bay bundles. Defaults to true, so a
 # skill installed by another version is reported. It governs only that
 # automatic check: bay skills list, status, get, install, update, and remove
 # read and write the store whether it is set or not, because each of them was

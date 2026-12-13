@@ -53,12 +53,19 @@ fn repository() -> TempDir {
     directory
 }
 
-/// The text of a stub recording `revision`, differing from another stub with
-/// `marker`, so two stubs can have the same revision and different text.
-fn stub(revision: &str, marker: &str) -> String {
+/// The text of a stub whose `metadata.version` holds `value` exactly as written,
+/// so a test can quote it or leave it bare, differing from another stub with
+/// `marker`.
+fn stub_written_as(value: &str, marker: &str) -> String {
     format!(
-        "---\nname: \"demo\"\ndescription: \"A skill for the test to install\"\nmetadata:\n  version: \"{revision}\"\n---\n\nRun `bay skills get demo` and follow the guide it prints.{marker}\n"
+        "---\nname: \"demo\"\ndescription: \"A skill for the test to install\"\nmetadata:\n  version: {value}\n---\n\nRun `bay skills get demo` and follow the guide it prints.{marker}\n"
     )
+}
+
+/// The text of a stub recording `revision`, quoted the way the bundled stubs
+/// write it and differing from another stub with `marker`.
+fn stub(revision: &str, marker: &str) -> String {
+    stub_written_as(&format!("\"{revision}\""), marker)
 }
 
 /// Writes a bundled stub and returns its repository-relative path.
@@ -75,6 +82,25 @@ fn write_stub(repository: &Path, text: &str) -> String {
 fn commit(repository: &Path, message: &str) {
     git_in(repository, &["add", "--all"]);
     git_in(repository, &["commit", "--message", message]);
+}
+
+/// The commit a revision names.
+fn rev_parse(repository: &Path, revision: &str) -> String {
+    let output = git_command(repository)
+        .args(["rev-parse", revision])
+        .output()
+        .expect("failed to run git");
+
+    assert!(
+        output.status.success(),
+        "git rev-parse {revision} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    String::from_utf8(output.stdout)
+        .expect("the commit id is not UTF-8")
+        .trim()
+        .to_string()
 }
 
 /// Runs the script in `repository` with `arguments`.
@@ -145,7 +171,7 @@ fn a_stub_the_tag_does_not_have_passes() {
     write_stub(path, &stub("1", ""));
     commit(path, "add the stub");
 
-    assert_passes(&check(path, &["HEAD~1"]));
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
     assert_passes(&check(path, &[]));
 }
 
@@ -160,7 +186,7 @@ fn an_unchanged_stub_needs_no_bump() {
     commit(path, "change something else");
 
     // The stub is untouched, so its revision has nothing to be greater than.
-    assert_passes(&check(path, &["HEAD~1"]));
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
     assert_passes(&check(path, &[]));
 }
 
@@ -174,8 +200,8 @@ fn a_changed_stub_with_a_bump_passes() {
     write_stub(path, &stub("2", " Now with more words."));
     commit(path, "edit the stub and bump it");
 
-    assert_passes(&check(path, &["HEAD~1"]));
-    assert_passes(&check(path, &["main"]));
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
+    assert_passes(&check(path, &["--since", "main"]));
 }
 
 #[test]
@@ -188,7 +214,7 @@ fn a_changed_stub_without_a_bump_fails() {
     write_stub(path, &stub("1", " Now with more words."));
     commit(path, "edit the stub without bumping it");
 
-    assert_refuses(&check(path, &["HEAD~1"]), &file, 1, 2);
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 1, 2);
 }
 
 #[test]
@@ -200,7 +226,7 @@ fn a_changed_stub_with_a_lower_revision_fails() {
     write_stub(path, &stub("2", " Now with more words."));
     commit(path, "rewrite the stub and lower its revision");
 
-    assert_refuses(&check(path, &["HEAD~1"]), &file, 2, 4);
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 2, 4);
 }
 
 #[test]
@@ -212,7 +238,7 @@ fn a_base_ref_whose_revision_matches_head_fails() {
     write_stub(path, &stub("2", " Now with more words."));
     commit(path, "edit the stub and reuse its revision");
 
-    assert_refuses(&check(path, &["HEAD~1"]), &file, 2, 3);
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 2, 3);
 }
 
 #[test]
@@ -224,7 +250,7 @@ fn a_base_ref_ahead_of_head_fails() {
     let file = write_stub(path, &stub("4", " Now with more words."));
     commit(path, "edit the stub below what main records");
 
-    assert_refuses(&check(path, &["HEAD~1"]), &file, 4, 6);
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 4, 6);
 }
 
 #[test]
@@ -255,7 +281,12 @@ fn no_tags_pass() {
     assert_passes(&check(path, &[]));
     // A base ref is still compared when one is given, and this edit did not
     // bump the revision past it.
-    assert_refuses(&check(path, &["HEAD~1"]), "skills/demo/SKILL.md", 1, 2);
+    assert_refuses(
+        &check(path, &["--since", "HEAD~1"]),
+        "skills/demo/SKILL.md",
+        1,
+        2,
+    );
 }
 
 #[test]
@@ -269,12 +300,12 @@ fn a_tag_with_a_revision_that_is_not_an_integer_counts_as_zero() {
     write_stub(path, &stub("1", ""));
     commit(path, "move the stub onto integer revisions");
 
-    assert_passes(&check(path, &["HEAD~1"]));
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
     assert_passes(&check(path, &[]));
 }
 
 #[test]
-fn the_base_ref_is_ignored_without_an_argument() {
+fn the_base_ref_is_ignored_when_no_since_is_given() {
     let directory = repository();
     let path = directory.path();
     write_stub(path, &stub("1", ""));
@@ -286,7 +317,12 @@ fn the_base_ref_is_ignored_without_an_argument() {
     commit(path, "rewrite the stub again");
 
     // The base ref records revision 4, so an edit that keeps it is refused.
-    assert_refuses(&check(path, &["HEAD~1"]), "skills/demo/SKILL.md", 4, 5);
+    assert_refuses(
+        &check(path, &["--since", "HEAD~1"]),
+        "skills/demo/SKILL.md",
+        4,
+        5,
+    );
     // Without an argument only the release is compared, and it records 1.
     assert_passes(&check(path, &[]));
 }
@@ -303,7 +339,7 @@ fn an_unchanged_stub_passes_without_a_base_ref_when_the_tag_records_its_revision
 
     // The stub's text is the released text, so its revision is not behind.
     assert_passes(&check(path, &[]));
-    assert_passes(&check(path, &["HEAD~1"]));
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
 }
 
 #[test]
@@ -322,7 +358,7 @@ fn a_guide_is_not_checked() {
     .expect("rewrites the guide");
     commit(path, "rewrite the guide");
 
-    assert_passes(&check(path, &["HEAD~1"]));
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
     assert_passes(&check(path, &[]));
 }
 
@@ -333,9 +369,155 @@ fn a_base_ref_that_does_not_exist_is_reported() {
     write_stub(path, &stub("1", ""));
     commit(path, "add the stub");
 
-    let output = check(path, &["origin/main"]);
+    let output = check(path, &["--since", "origin/main"]);
 
     assert!(!output.status.success(), "the check accepted a missing ref");
     let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
     assert!(stderr.contains("origin/main"), "{stderr}");
+}
+
+#[test]
+fn the_commit_under_check_is_the_one_it_is_given() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+    git_in(path, &["tag", "v0.1.0"]);
+    write_stub(path, &stub("1", " Now with more words."));
+    commit(path, "edit the stub without bumping it");
+    let unbumped = rev_parse(path, "HEAD");
+    write_stub(path, &stub("2", " Now with more words."));
+    commit(path, "bump the stub");
+
+    // The checkout's HEAD carries the bump, so a check that read HEAD would
+    // pass for a branch whose pushed commit is the unbumped one.
+    assert_passes(&check(path, &["--commit", "HEAD"]));
+    assert_refuses(
+        &check(path, &["--commit", &unbumped]),
+        "skills/demo/SKILL.md",
+        1,
+        2,
+    );
+}
+
+#[test]
+fn a_bare_revision_at_head_counts_as_a_bump() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+    // Bay reads a bare value, so a correct bump written without quotes is one.
+    write_stub(path, &stub_written_as("2", " Now with more words."));
+    commit(path, "bump the stub without quoting it");
+
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
+}
+
+#[test]
+fn a_bare_revision_at_head_is_read_when_it_is_short() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+    let file = write_stub(path, &stub_written_as("1", " Now with more words."));
+    commit(path, "edit the stub without bumping it");
+
+    // Read as 0, the bare revision would still be refused, but for the wrong
+    // reason and at the wrong revision.
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 1, 2);
+}
+
+#[test]
+fn a_bare_revision_at_the_ref_is_read() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub_written_as("3", ""));
+    commit(path, "add the stub");
+    let file = write_stub(path, &stub("3", " Now with more words."));
+    commit(path, "edit the stub without bumping it");
+
+    // Read as 0, the base ref would require nothing and this would pass.
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 3, 4);
+}
+
+#[test]
+fn a_revision_with_leading_zeros_is_reported_as_a_decimal() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub_written_as("008", ""));
+    commit(path, "add the stub");
+    let file = write_stub(path, &stub_written_as("008", " Now with more words."));
+    commit(path, "edit the stub without bumping it");
+
+    // Read as octal, 008 is not a number at all, and the target revision would
+    // be computed from it rather than from 8.
+    assert_refuses(&check(path, &["--since", "HEAD~1"]), &file, 8, 9);
+}
+
+#[test]
+fn the_tag_sets_the_requirement_when_the_base_ref_is_lower() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("4", ""));
+    commit(path, "add the stub");
+    git_in(path, &["tag", "v0.1.0"]);
+    write_stub(path, &stub("1", " A"));
+    commit(path, "lower the stub on main");
+    write_stub(path, &stub("3", " B"));
+    commit(path, "raise the stub on a branch");
+
+    let output = check(path, &["--since", "HEAD~1"]);
+
+    // The lower of the two requirements is the base ref, so a check that took
+    // it would accept revision 3.
+    assert_refuses(&output, "skills/demo/SKILL.md", 3, 5);
+    let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(
+        stderr.contains("because v0.1.0 records revision 4"),
+        "the failure does not name the ref that set the requirement: {stderr}"
+    );
+}
+
+#[test]
+fn every_stub_that_needs_a_bump_is_reported() {
+    let directory = repository();
+    let path = directory.path();
+    let first = write_stub(path, &stub("1", ""));
+    fs::create_dir_all(path.join("skills").join("other")).expect("creates the skill directory");
+    fs::write(path.join("skills/other/SKILL.md"), stub("1", "")).expect("writes the stub");
+    commit(path, "add two stubs");
+    fs::write(path.join(&first), stub("1", " Now with more words.")).expect("edits the stub");
+    fs::write(
+        path.join("skills/other/SKILL.md"),
+        stub("1", " More words."),
+    )
+    .expect("edits the stub");
+    commit(path, "edit both stubs without bumping them");
+
+    let output = check(path, &["--since", "HEAD~1"]);
+
+    assert!(!output.status.success(), "the check unexpectedly passed");
+    let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(stderr.contains("skills/demo/SKILL.md: "), "{stderr}");
+    assert!(stderr.contains("skills/other/SKILL.md: "), "{stderr}");
+    assert_eq!(
+        stderr.matches("See AGENTS.md").count(),
+        1,
+        "the rule should be stated once: {stderr}"
+    );
+}
+
+#[test]
+fn a_stub_the_change_removes_is_not_checked() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("1", ""));
+    commit(path, "add the stub");
+    git_in(path, &["rm", "--quiet", "skills/demo/SKILL.md"]);
+    commit(path, "remove the stub");
+
+    // Nothing is left to carry a revision, and a removal is not an edit that
+    // needs one.
+    assert_passes(&check(path, &["--since", "HEAD~1"]));
+    assert_passes(&check(path, &[]));
 }

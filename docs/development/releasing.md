@@ -75,7 +75,7 @@ to run after the tag exists. There are four, in the order they run:
 | [`tests/changelog.rs`](../../tests/changelog.rs) | Every `cargo test`, including CI on each pull request | A `Cargo.toml` version with no dated changelog section |
 | [`scripts/check-stub-revisions.sh`](../../scripts/check-stub-revisions.sh), as the `stub-revisions` job in `ci.yml` | Every pull request, against the base branch | A bundled skill stub whose text changed without its revision rising |
 | `verify` job in `release.yml` | Tag push, before any build | Tag not matching `Cargo.toml`, no changelog section for the tag, tag not on `main` |
-| [`.githooks/pre-push`](../../.githooks/pre-push) | Commit or tag push, locally | A `v*` tag without a changelog section, and a stub whose revision did not rise, before they leave the machine |
+| [`.githooks/pre-push`](../../.githooks/pre-push) | Commit or tag push, locally | A `v*` tag without a changelog section, and a stub whose revision did not rise in a commit being pushed, before they leave the machine |
 
 The first gate is the one that matters: it fails on the release pull request,
 before a tag exists at all. The `verify` job is the backstop for a tag pushed
@@ -94,21 +94,41 @@ A bundled skill stub records a revision, and a revision means one text: an older
 `bay` must not replace a stub a newer one wrote. The gate refuses a change that
 edits `skills/<name>/SKILL.md` without raising `metadata.version` above every
 revision it can compare against, which is what stops two changes from claiming
-the same next revision and the second one to merge from silently winning.
+the same next revision and the second one to merge from silently winning, as
+long as the ref it is compared against is current.
 
-It compares each stub against two refs: the last release tag reachable from
-`HEAD`, as `git describe --tags --abbrev=0 --match 'v*'` reports it, and the base
-branch when the pull request job passes one. A ref whose stub text is identical
-to the one at `HEAD` is not compared at all, so a change that does not edit a
-stub passes whatever the revisions are, and a ref that has no stub at that path
-is not compared either, so a stub added after the last release passes.
+The script takes the commit to check and the ref to compare it against:
+
+```console
+$ scripts/check-stub-revisions.sh --since origin/main --commit HEAD
+```
+
+`--commit` defaults to `HEAD` and names the commit whose stubs are read, which
+is what the hook uses: it runs the check once per pushed branch at the commit
+being pushed, so the check describes the push rather than the checkout. `--since`
+is optional; without it only the release tag is compared, which is why the hook
+needs nothing fetched.
+
+It compares each stub against two refs: the last release tag reachable from the
+commit, as `git describe --tags --abbrev=0 --match 'v*'` reports it, and the
+`--since` ref when one is given. A ref whose stub text is identical to the one at
+the commit is not compared at all, so a change that does not edit a stub passes
+whatever the revisions are, and a ref that has no stub at that path is not
+compared either, so a stub added after the last release, or removed by the
+change, passes.
 
 A revision that is missing, or that is not an integer, counts as `0`. The stub
 scheme arrived after the first release, which recorded a date such as
-`2026.12.15` in that field, and a date is not a revision: treating it as `0`
-puts everything released before the scheme below the first integer revision,
-which is where it belongs. Without a base ref only the tag is compared, so
-the hook can run the check on a clone that has fetched nothing.
+`2026.12.02` in that field, and a date is not a revision: treating it as `0` puts
+everything released before the scheme below the first integer revision, which is
+where it belongs.
+
+The comparison against the base branch is only as current as that branch. A
+branch that is behind `main` is compared against what `main` held when it was
+last updated, so it can pass a revision `main` has since taken; update the
+branch before relying on the check, or make the job a required status check and
+keep the branch protection setting that requires branches to be up to date
+before merging.
 
 ## Targets
 
