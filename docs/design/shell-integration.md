@@ -131,9 +131,9 @@ writes into a file that exists for its own run only.
 | The contents are one absolute path | The wrapper reads it with `$(<"$file")` and passes it to `cd` unchanged |
 | An empty or absent file means no movement | A command that has nothing to say says nothing |
 | The wrapper moves the shell only when the variable is set | The binary runs without a wrapper too, and a wrapper that could not make a file exports no variable rather than an empty one |
-| A set variable names a file the wrapper created | The wrapper creates it with `mktemp` before running the command, so a path that is not there is no wrapper listening for this run |
+| A set variable names a usable file the wrapper created | The wrapper creates it with `mktemp` before running the command, so a path that is not there is no wrapper listening for this run |
 | One directive per run, last write wins | The wrapper acts once, after the command finishes |
-| A command whose only job is to move the shell fails when the variable is unset | `bay cd` can do nothing else, so it reports the missing integration rather than succeeding without moving |
+| A command whose only job is to move the shell fails when the directive file is not there | `bay cd` can do nothing else, so it reports that rather than succeeding without moving |
 | A command with a result of its own must not fail because the variable is unset | It still has something to report, and the shell moving is a bonus; `bay close` and `bay create` taking the shell with them must keep working without one |
 
 A file is used rather than the command's output so that `bay`'s human output and

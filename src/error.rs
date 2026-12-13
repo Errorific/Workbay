@@ -116,10 +116,10 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// A command that moves the shell was run without the shell integration,
+    /// A command that moves the shell was run with no shell listening for it,
     /// so no directory it named would be entered.
     #[error(
-        "no shell to move: {DIRECTIVE_FILE_VAR} is unset or names no file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create"
+        "no shell to move: {DIRECTIVE_FILE_VAR} is unset or names no usable file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create"
     )]
     NoShellToMove,
 

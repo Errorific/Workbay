@@ -490,7 +490,7 @@ the report.
 2. Confirm a shell is listening for this run, by checking that
    `BAY_DIRECTIVE_FILE` names a regular file. The wrapper creates that file with
    `mktemp` before it runs the command, so an unset or empty variable, or one
-   naming no file, means no shell would move.
+   naming no usable file, means no shell would move.
 3. Resolve the bay the name targets, by the rules above.
 4. Write the bay's absolute path into the directive file.
 
@@ -505,7 +505,7 @@ could not create a temporary file, is an error:
 
 ```console
 $ bay cd fix-retry
-bay: no shell to move: BAY_DIRECTIVE_FILE is unset or names no file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+bay: no shell to move: BAY_DIRECTIVE_FILE is unset or names no usable file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
 ```
 
 The order matters: a shell that cannot be moved has no use for a configuration

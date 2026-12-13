@@ -468,7 +468,7 @@ fn cd_without_the_shell_integration_reports_it() {
     );
     let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
     assert!(
-        reported.contains("no shell to move: BAY_DIRECTIVE_FILE is unset or names no file"),
+        reported.contains("no shell to move: BAY_DIRECTIVE_FILE is unset or names no usable file"),
         "expected the missing integration to be reported: {reported}"
     );
     assert!(
@@ -556,6 +556,13 @@ fn cd_reports_a_directive_file_it_cannot_write() {
     fs::write(&directive, "").expect("creates the file the wrapper makes");
     fs::set_permissions(&directive, fs::Permissions::from_mode(0o444))
         .expect("makes the file read-only");
+
+    // A process that bypasses the permission, which includes root, would see the
+    // write succeed, so the test would fail for a reason unrelated to bay.
+    if fs::OpenOptions::new().write(true).open(&directive).is_ok() {
+        eprintln!("skipping: this process can write a read-only file");
+        return;
+    }
 
     let output = bay_command(directory.path())
         .env("BAY_DIRECTIVE_FILE", &directive)
@@ -986,10 +993,13 @@ print -r -- "stayed: $PWD"
         reported.contains(&format!("stayed: {}", bay.display())),
         "a failed cd moved the shell: {reported}"
     );
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("no bay at"),
-        "a failed cd did not report why: {}",
-        String::from_utf8_lossy(&output.stderr)
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!(
+            "bay: no bay at {}\n",
+            workbays_root(directory.path()).join("missing").display()
+        ),
+        "a failed cd did not report exactly why"
     );
 }
 
