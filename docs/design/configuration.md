@@ -35,12 +35,17 @@ configuration.
 | `cd_after_restore` | `false` | Whether `bay restore` moves a shell that is not inside the archive entry into the bay it restored |
 | `cd_after_close` | `true` | Whether `bay close` moves the shell out of a bay it archived from under it |
 | `cd_after_close_target` | `~` | The directory `bay close` moves the shell into |
+| `check_installed_skills` | `true` | Whether `bay create` checks the installed skill stubs and warns about them |
 
 A setting written in the file replaces its default. `bay config show` reports
 the effective value and whether the file set it or it came from the default, so
 a consumer never has to know the defaults itself. That distinction is part of
 the behaviour of `cd_after_close`, not only of what the command reports. A path
 that needs the home directory is reported as written when it cannot be expanded.
+A setting can also govern less than its name suggests, and `bay config show`
+reports the value rather than the scope: `check_installed_skills` is about the
+automatic check `bay create` makes, not about the `bay skills` commands, which
+work on the store whether it is set or not.
 Settings are added as features need them: per-library properties, and archive
 retention with archive purging.
 
@@ -162,6 +167,35 @@ it never points at a directory the command has just rejected. Setting the target
 changes where the shell goes, not whether it is moved, which is what
 `cd_after_close` decides.
 
+### `check_installed_skills`
+
+Whether `bay create` checks the skill stubs installed in the default store,
+`~/.agents`, and warns about each one that is not the stub the running `bay`
+bundles:
+
+```toml
+check_installed_skills = false
+```
+
+A stub records a revision, not the guidance, so it cannot go stale in content.
+What it can do is fall behind or run ahead of the binary: an older stub asks for
+`bay skills update`, a newer one was written by a newer `bay`, and an
+unrecognised one means the store was changed outside `bay`. The warning says
+which of those happened. It goes to stderr, so `bay create --json` still writes
+only JSON to stdout, and it never fails the create.
+
+The setting governs that automatic check and nothing else. `bay skills list`,
+`bay skills status`, `bay skills get`, `bay skills install`, `bay skills
+update`, and `bay skills remove` read and write the store whatever it says,
+because each of them was asked for directly, and a run of `bay skills status`
+reports what is installed just as it does with the check on. Turning the
+setting off is for a machine that keeps its stubs somewhere else, or that has
+decided to pin them, so that `bay create` does not read a store it has no
+interest in.
+
+The default is `true`, so a stub installed by another version of `bay` is
+reported after a create until it is refreshed or the setting is turned off.
+
 ### Path syntax
 
 Path settings accept an absolute path, or one that starts with `~` or `~/`,
@@ -215,7 +249,8 @@ command whose output is long enough for it to matter.
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
 `workbays_root`, of `cd_after_create`, of `cd_after_restore`, of
-`cd_after_close`, of `cd_after_close_target`, and of a `project_library` entry. It creates missing directories. It refuses to
+`cd_after_close`, of `cd_after_close_target`, of `check_installed_skills`, and
+of a `project_library` entry. It creates missing directories. It refuses to
 overwrite an existing file and exits with an error that names the file.
 
 `--json` prints the path it created:
@@ -243,6 +278,7 @@ cd_after_create (default): false
 cd_after_restore (default): false
 cd_after_close (default): true
 cd_after_close_target (default): /home/woba
+check_installed_skills (default): true
 ```
 
 With libraries configured, each is listed in the order it is searched:
@@ -258,6 +294,7 @@ cd_after_create (default): false
 cd_after_restore (default): false
 cd_after_close (default): true
 cd_after_close_target (default): /home/woba
+check_installed_skills (default): true
 ```
 
 When the home directory is unusable, the setting is shown as written:
@@ -271,6 +308,7 @@ cd_after_create (default): false
 cd_after_restore (default): false
 cd_after_close (default): true
 cd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)
+check_installed_skills (default): true
 ```
 
 `--json` prints the same information for tools:
@@ -290,7 +328,8 @@ cd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute p
     "cd_after_create": false,
     "cd_after_restore": false,
     "cd_after_close": true,
-    "cd_after_close_target": "/home/woba"
+    "cd_after_close_target": "/home/woba",
+    "check_installed_skills": true
   }
 }
 ```

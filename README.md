@@ -329,7 +329,9 @@ The revision in a stub is a plain integer, bumped when the stub text changes. It
 is not a date and says nothing about how current the guidance is; it only stops
 an older `bay` from replacing a newer stub. `bay create` warns for each installed
 stub that is older, newer, or unrecognised, and says nothing when a skill is not
-installed.
+installed. `check_installed_skills = false` in the configuration turns that check
+off, along with the store read behind it; it changes nothing about `bay skills
+status`, which reports the store when it is asked.
 
 A bay does not need either skill to be installed: its `AGENTS.md` loads the
 guides bundled in the binary with `bay skills get working-in-a-bay` and
@@ -346,6 +348,9 @@ bay and `cd_after_restore` makes `bay restore` do the same for the restored
 bay; both default to `false`. `cd_after_close` makes `bay close` move the shell
 out of a bay it archived from under it, which defaults to `true`, and
 `cd_after_close_target` names the directory it moves to, which defaults to `~`.
+`check_installed_skills` decides whether `bay create` checks the installed skill
+stubs and warns about them, which defaults to `true`, and governs nothing
+besides that check.
 `bay config show` marks every setting with whether the file set it or it came
 from the default.
 

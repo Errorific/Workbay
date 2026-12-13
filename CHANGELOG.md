@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bay skills remove` deletes the installed skill stubs, reports a skill that is
   not installed as a success so cleanup can be scripted, and leaves a symlinked
   `SKILL.md`'s target alone.
+- The `check_installed_skills` setting turns off the check `bay create` makes of
+  the installed skill stubs, which is the warning it prints about each stub that
+  is not the bundled one. It defaults to on and governs only that automatic
+  check: the `bay skills` commands read and write the store whatever it says.
+  `bay config show` reports it in both forms, and the seeded configuration file
+  documents it.
 
 ### Changed
 
