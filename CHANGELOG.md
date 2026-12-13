@@ -9,12 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `bay skills status` reports the state of each bundled skill in a skill store:
-  not installed, current, older, newer, or unexpected, with the installed and
-  bundled revisions.
-- `bay skills remove` deletes the installed skill stubs, reports a skill that is
-  not installed as a success so cleanup can be scripted, and leaves a symlinked
-  `SKILL.md`'s target alone.
 - A Homebrew tap, `Errorific/workbay`, installs `bay` on Apple silicon macOS and
   on Homebrew for Linux with `brew install Errorific/workbay/bay`, and upgrades
   it with `brew upgrade`. The formula installs the published archives rather
@@ -50,9 +44,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shell, by `--cd` or by `cd_after_close` being written in the configuration,
   also reports why it could not. The `cd_after_close_target` setting and the
   seeded configuration file document both settings.
+- `bay skills status` reports the state of each bundled skill in a skill store:
+  not installed, current, older, newer, or unexpected, with the installed and
+  bundled revisions.
+- `bay skills remove` deletes the installed skill stubs, reports a skill that is
+  not installed as a success so cleanup can be scripted, and leaves a symlinked
+  `SKILL.md`'s target alone.
 
 ### Changed
 
+- The README installs with `curl` rather than a browser download, and the
+  `xattr` step now appears only for a copy that a browser downloaded. A copy
+  fetched by a browser is quarantined, which macOS responds to by killing the
+  unsigned binary rather than by prompting.
+- `bay restore` now follows the bay when the shell is standing in the archive
+  entry it restores. That entry is renamed, so the shell would otherwise hold a
+  path that no longer exists. `cd_after_restore` still decides only the move
+  into a bay the shell was not inside, `--no-cd` declines either move, and a
+  restore that cannot move the shell warns that the working directory is gone
+  and names the bay's live path.
+- `bay config show` marks every setting with whether the configuration file set
+  it or it came from the default, in both the human and `--json` forms, so the
+  `cd_after_close` default and the same value written down can be told apart.
+  The `--json` record gains a `set` array naming the settings the file named.
+- A path setting written as a bare `~` is reported as the home directory without
+  a trailing separator, in `bay config show` and in the directory a command asks
+  the shell to change into.
 - An installed skill is now a stub rather than a copy of the guidance. The stub
   tells an agent to run `bay skills get` and follow the guide that prints, and
   the guide comes from the installed `bay`, so an installed copy can no longer
@@ -76,23 +93,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overwritten. `bay skills install --force` replaces such a file and
   `bay skills remove --force` deletes it. An installed stub whose revision
   matches the bundled one but whose text differs is one of those cases.
-- The README installs with `curl` rather than a browser download, and the
-  `xattr` step now appears only for a copy that a browser downloaded. A copy
-  fetched by a browser is quarantined, which macOS responds to by killing the
-  unsigned binary rather than by prompting.
-- `bay restore` now follows the bay when the shell is standing in the archive
-  entry it restores. That entry is renamed, so the shell would otherwise hold a
-  path that no longer exists. `cd_after_restore` still decides only the move
-  into a bay the shell was not inside, `--no-cd` declines either move, and a
-  restore that cannot move the shell warns that the working directory is gone
-  and names the bay's live path.
-- `bay config show` marks every setting with whether the configuration file set
-  it or it came from the default, in both the human and `--json` forms, so the
-  `cd_after_close` default and the same value written down can be told apart.
-  The `--json` record gains a `set` array naming the settings the file named.
-- A path setting written as a bare `~` is reported as the home directory without
-  a trailing separator, in `bay config show` and in the directory a command asks
-  the shell to change into.
 
 ## [0.1.0] - 2026-12-02
 
