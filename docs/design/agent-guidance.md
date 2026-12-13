@@ -33,7 +33,7 @@ for a failed manifest write.
 
 ## The bundled skills
 
-Two skills ship with the binary, one Markdown file each:
+Two skills ship with the binary. Each has a stub and a guide:
 
 | Skill | Kind | Covers |
 |---|---|---|
@@ -63,36 +63,47 @@ names the commands the agent uses and defers to `bay skills get workbay` for the
 rest. Each skill is still self-sufficient for the decisions it covers, because a
 bay can load one without the other.
 
-The skills live at `skills/workbay/SKILL.md` and
-`skills/working-in-a-bay/SKILL.md` in this repository and are compiled into the
-binary with `include_str!`. One Markdown file per skill is enough until a skill
-needs references or scripts.
+Each skill has two halves in this repository. The stub is at
+`skills/workbay/SKILL.md` or `skills/working-in-a-bay/SKILL.md`, and the guide is
+at `assets/skills/workbay.md` or `assets/skills/working-in-a-bay.md`. Both are
+compiled into the binary with `include_str!`.
 
-Each skill's frontmatter records that skill's own version, independent of the
-`bay` version:
+The stub is the whole of an installed copy. It records the skill's `name`, the
+`description` that tells an agent when to load it, and a `metadata.version`
+revision, and its body tells an agent to run `bay skills get` and follow the
+guide that prints:
 
 ```yaml
 ---
 name: "workbay"
 description: "..."
 metadata:
-  version: "2026.12.02"
+  version: "1"
 ---
+<!-- Installed by bay. Remove it with `bay skills remove`. -->
+
+Run `bay skills get workbay` and follow the guide it prints. ...
 ```
 
-A version changes only when its skill changes, so a point release of `bay` that
-does not touch a skill does not require an update. Versions are numeric and
-dot-separated so `bay` can order them, and a UTC date is the convention:
-`YYYY.MM.DD`, extended to `YYYY.MM.DD.hhmm` when two releases carry the same
-date. Components compare numerically, so a version with a time sorts after the
-same date without one. A test fails when a bundled skill's version is not
-numeric. The version is what `bay create`, `bay skills list`, and
-`bay skills update` compare against an installed copy.
+The guide is the guidance itself: the command reference for `workbay` and the
+conduct playbook for `working-in-a-bay`. It carries no frontmatter, so the stub's
+`description` has exactly one home and there is no second copy to drift. The
+guide lives in the running binary, so an installed copy cannot carry guidance a
+later release has replaced, and no version comparison has to establish that.
 
-Versions are stamped by the change that modifies the skill: it sets the version
-it expects the release to carry, and revisions made while that change is under
-review do not move it. Cutting a release is described in
-[the release guide](../development/releasing.md).
+A guide must stay within 20480 bytes (20 KiB), because `bay skills get` prints it
+for an agent to read and a harness may truncate a command's output. The cap is
+sized against the tightest default command-output window of the harnesses this
+project supports; the number and the sources for it are in
+[Distributing agent skills from a CLI](../research/agent-skill-distribution.md).
+A unit test fails when a guide exceeds the cap, so a change that outgrows it has
+to split the guide rather than ship something an agent may only half see.
+
+`metadata.version` is a plain integer revision, not a date. It is bumped by one
+whenever the stub text changes, and left alone for revisions made while a change
+is under review. It says nothing about how current the guidance is, because the
+guide always matches the running binary. The revision exists only so that a stub
+written by a newer `bay` is not silently overwritten by an older one.
 
 Frontmatter values are one-line scalars. Values containing a colon or other
 punctuation that YAML would reinterpret are JSON-quoted, and the reader unescapes
@@ -103,89 +114,119 @@ them.
 There are two routes:
 
 1. **The user's skill store.** `bay skills install` writes
-   `<dir>/skills/<name>/SKILL.md`, defaulting to `~/.agents`. Harnesses that
-   read the Agent Skills convention from `.agents` discover it. `bay skills
-   update` refreshes installed copies.
-2. **The binary.** `bay skills get <name>` prints the embedded copy. The seeded
+   `<dir>/skills/<name>/SKILL.md`, defaulting to `~/.agents`. What it writes is
+   the stub. Harnesses that read the Agent Skills convention from `.agents`
+   discover it, and the stub sends the agent to `bay skills get`. `bay skills
+   update` refreshes it and `bay skills remove` deletes it.
+2. **The binary.** `bay skills get <name>` prints the guide. The seeded
    `AGENTS.md` tells every agent to use this, so a bay works without a prior
    install and without the harness discovering `.agents`.
 
 `install` and `update` replace a regular skill file atomically with a temporary
 file and a rename. A symlinked skill file is written through the link, so a
-store managed by a dotfile tool keeps its link.
+store managed by a dotfile tool keeps its link. `remove` deletes the file with
+`remove_file`, which unlinks a symlink rather than deleting the file it points
+at, so removing the installed stub leaves a dotfile-managed target alone. It
+then deletes the skill's own directory when that is left empty, and never
+`<store>/skills`.
 
 A bay does not carry its own copy of either skill. A copy per bay would go stale
 as soon as a skill changes, and would give the same question two answers. The
-binary is the source of truth; installed copies are caches that record the
-skill version.
+binary is the source of truth; an installed stub is a pointer that records a
+revision.
+
+## The state of an installed stub
+
+One inspection decides the state of one bundled skill in a store, and both
+`bay skills status` and the warning `bay create` prints render from its result,
+so the two cannot disagree. Per skill:
+
+| State | Meaning |
+|---|---|
+| `not_installed` | Nothing is at `<store>/skills/<name>/SKILL.md` |
+| `current` | The installed file is byte-identical to the bundled stub |
+| `older` | The installed stub records a lower revision |
+| `newer` | The installed stub records a higher revision |
+| `unexpected` | No readable frontmatter, another skill's name, no integer revision, or the bundled revision with different text |
+
+The last case matters because one revision means one text. An equal revision
+with different bytes means the file was edited outside `bay`. Anything `bay`
+cannot recognise means the store was changed in a way bay did not anticipate,
+and the user has to intervene. `bay skills install --force` is the single
+documented remedy for every such case; it replaces the file rather than trying
+to reason about it.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `bay skills list [--dir DIR] [--json]` | List bundled skills, their versions, and whether each is installed |
-| `bay skills get <name> [--json]` | Print a bundled skill, frontmatter included |
-| `bay skills install [--dir DIR] [--force] [--json]` | Write every bundled skill into a skill store |
-| `bay skills update [--dir DIR] [--force] [--json]` | Refresh installed skills; refuse a newer installed skill without `--force` |
+| `bay skills list [--json]` | The catalog: every skill `bay skills get` can print, with its description |
+| `bay skills status [--dir DIR] [--json]` | The state of each bundled stub in the store |
+| `bay skills get <name> [--json]` | Print the guide |
+| `bay skills install [--dir DIR] [--force] [--json]` | Write every bundled stub into a skill store |
+| `bay skills update [--dir DIR] [--force] [--json]` | Refresh installed stubs |
+| `bay skills remove [--dir DIR] [--force] [--json]` | Remove installed stubs |
+
+`list` reads no store: it is the catalog of guides, not a report on an
+installation, so it takes no `--dir`.
 
 `--dir` is the root of the skill store, not the `skills` directory inside it. A
 value must be absolute or start with `~`; a relative path is rejected because a
 subcommand runs with its working directory in a bay that may later be archived.
 `~` expands against `HOME`.
 
-`install` writes a skill only when it is absent or different. Without `--force`,
-a different file at the managed path is an error rather than being overwritten.
-`update` refreshes a skill whose frontmatter name is the bundled one. It refuses
-a file with no readable frontmatter; `install --force` is the way to replace
-that. It also refuses to replace an installed skill whose version is newer than
-the bundled one unless `--force` is given. A missing or non-numeric installed
-version is not treated as newer.
+`install` writes a stub only when it is absent or already current. Without
+`--force`, any other file at the managed path is an error rather than being
+overwritten.
 
-Both commands work through the bundled skills in bundle order and stop at the
-first failure. A refusal for one skill leaves the skills after it untouched, and
-a skill written before the failure stays written, so a partial run is visible
-only from the error: nothing is printed for the skills that were reached.
-`--force` applies to every skill, so it also gets past a version-downgrade
-refusal. It does not replace a file with no readable frontmatter or one with
-another name; `bay skills install --force` does that.
+`update` writes an older stub, writes nothing for a current one, and reports a
+missing one as not installed without changing anything. It refuses a newer stub
+without `--force`, because a newer stub was written by a newer `bay`. It refuses
+an unexpected file without `--force` as well; `bay skills install --force` is
+the remedy for that case.
 
-The output is one line per skill for a person, and an array of records for
-`--json`. `get` prints the raw file without decoration so it can be redirected
-or read directly.
+`remove` reports a missing stub as a success that says it is not installed, so
+cleanup can be scripted. It deletes a current or older stub and then deletes the
+skill's own directory when it is empty. It refuses a newer stub or an unexpected
+file without `--force`.
+
+`install`, `update` and `remove` work through the bundled stubs in bundle order
+and stop at the first failure. A refusal for one skill leaves the skills after it
+untouched, and a stub written before the failure stays written, so a partial run
+is visible only from the error: nothing is printed for the skills that were
+reached. `--force` applies to every skill.
+
+The output is one block per skill for a person, with two-space indented detail
+below the name, and an array of records for `--json`. `get` prints the guide
+without decoration so it can be redirected or read directly. `list --json`
+reports `name` and `description`, and `get --json` adds `content`; neither
+reports a skill version, because there is none.
 
 ## Staleness
 
-An installed skill records its own version. `bay create` checks every bundled
-skill in the default store (`~/.agents`) after creating a bay, and warns once for
-each skill that differs. Per skill:
+An installed stub records a revision, not the guidance, so it cannot go stale in
+content. `bay create` checks every bundled stub in the default store
+(`~/.agents`) after creating a bay, and warns once for each skill whose stub is
+not current. Per state:
 
-- No installed skill: no warning. The bay's `AGENTS.md` still loads the skill
-  with `bay skills get`, so nothing is broken.
-- Installed skill whose version is older than the bundled version: a warning on
-  stderr names both versions and the running `bay` version, and asks for
-  `bay skills update`.
-- Installed skill whose version is newer than the bundled version: a warning
-  names both versions and the running `bay` version, says it was installed by a
-  newer version of `bay`, and asks for `bay skills update --force` to downgrade
-  it.
-- Installed skill with the same version but different content: a warning says it
-  differs from the bundled copy and asks for `bay skills update`.
-- Installed file with no version: a warning says it records no version and
-  names the bundled version, and asks for `bay skills update`.
-- Installed file with a non-numeric version: a warning says the version cannot
-  be compared and asks for `bay skills update`.
-- Installed file with no readable frontmatter or a different name: a warning
-  asks for `bay skills install --force`.
+- Not installed: no warning. The bay's `AGENTS.md` still loads the guide with
+  `bay skills get`, so nothing is broken.
+- Current: no warning.
+- Older: a warning on stderr names both revisions and the running `bay` version,
+  and asks for `bay skills update`.
+- Newer: a warning names both revisions, says the stub was installed by a newer
+  version of `bay`, and asks for `bay skills update --force` to downgrade it.
+- Unexpected: a warning says the installed file is unrecognised, names it and
+  says why, and asks for `bay skills install --force`, because `bay skills
+  update` refuses it.
 
 The warnings go to stderr, so `bay create --json` still writes only JSON to
 stdout. They are warnings rather than prompts because `bay create` is expected
 to run from a coordinator or another command with no terminal to answer a prompt.
 
-Because `bay skills update` stops at the first refusal, an installed copy that
-it refuses blocks the skills after it. A newer copy of one skill can therefore
-leave another stale while `bay create` keeps advising `bay skills update`, which
-keeps failing. `bay skills update --force` passes the refusal, downgrades the
-newer copy, and refreshes the rest.
+Because `bay skills update` stops at the first refusal, a newer or unrecognised
+stub blocks the skills after it. `bay skills install --force` writes every
+bundled stub whatever is there, so it clears that block in one run.
 
 ## Deferred
 
@@ -200,3 +241,7 @@ newer copy, and refreshes the rest.
   directory-embedding crate, and scripts need their permissions handled.
 - Automatic refresh of installed skills when the binary is upgraded. `bay skills
   update` is explicit.
+- Splitting a guide that outgrows the 20 KiB cap into more than one skill. A
+  split guide would be its own skill, such as a `workbay-skill-maintenance`
+  guide, and it would carry no stub. The bundle gains the notion of a guide with
+  no stub only when that happens; until then every bundled skill has both.

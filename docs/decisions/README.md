@@ -80,8 +80,9 @@ record.
 | 2026-11-25 | [Add projects by name from project libraries](2026-11-25-add-projects-by-name-from-project-libraries.md) | Accepted, narrowed by [Treat a branch as stored when a remote holds its commits or its content](2026-11-30-treat-a-branch-as-stored.md) |
 | 2026-11-30 | [Restore an archived bay by its archive name](2026-11-30-restore-an-archived-bay.md) | Accepted |
 | 2026-11-30 | [Treat a branch as stored when a remote holds its commits or its content](2026-11-30-treat-a-branch-as-stored.md) | Accepted |
-| 2026-11-30 | [Ship agent guidance with the binary](2026-11-30-ship-agent-guidance-with-the-binary.md) | Accepted, narrowed by [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) |
-| 2026-12-02 | [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) | Accepted |
+| 2026-11-30 | [Ship agent guidance with the binary](2026-11-30-ship-agent-guidance-with-the-binary.md) | Accepted, narrowed by [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) and [Install a stub that points at the bundled guide](2026-12-14-install-a-stub-that-points-at-the-bundled-guide.md) |
+| 2026-12-02 | [Separate the tool reference from bay conduct](2026-12-02-separate-the-tool-reference-from-bay-conduct.md) | Accepted, narrowed by [Install a stub that points at the bundled guide](2026-12-14-install-a-stub-that-points-at-the-bundled-guide.md) |
 | 2026-12-02 | [Publish release binaries on GitHub](2026-12-02-publish-release-binaries-on-github.md) | Accepted, extended by [Add a Homebrew tap](2026-12-04-add-a-homebrew-tap.md) |
 | 2026-12-04 | [Add a Homebrew tap](2026-12-04-add-a-homebrew-tap.md) | Accepted |
 | 2026-12-09 | [Install shell integration as a wrapper with dynamic completions](2026-12-09-install-shell-integration-as-a-wrapper.md) | Accepted |
+| 2026-12-14 | [Install a stub that points at the bundled guide](2026-12-14-install-a-stub-that-points-at-the-bundled-guide.md) | Accepted |
