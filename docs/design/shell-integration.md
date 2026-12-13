@@ -140,13 +140,14 @@ A file is used rather than the command's output so that `bay`'s human output and
 its `--json` records stay exactly what they are. stdout is a contract; a side
 channel for the shell is not part of it.
 
-`bay cd` writes a directive, `bay create` and `bay restore` write one when they
-were asked to move the shell into the bay they put in place, and `bay close`
-writes one when it archived the bay the shell was standing in. For `bay cd` the
-wrapper's read is what makes the command possible at all, and because it has
-nothing else to do it checks that the file is there before it resolves the bay:
-a variable that a shell did not export for this run would otherwise leave it
-succeeding with nothing to move.
+`bay cd` writes a directive. `bay create` and `bay restore` write one when they
+were asked to move the shell into the bay they put in place, and `bay restore`
+and `bay close` write one when the directory the shell is holding is the one the
+command renames, because nothing is left where the shell was standing. For `bay
+cd` the wrapper's read is what makes the command possible at all, and because it
+has nothing else to do it checks that the file is there before it resolves the
+bay: a variable that a shell did not export for this run would otherwise leave
+it succeeding with nothing to move.
 
 A command with a result of its own, such as `bay create` or `bay restore`,
 writes the directive after the bay exists and treats a shell that cannot move as

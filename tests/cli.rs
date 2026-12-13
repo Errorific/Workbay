@@ -238,6 +238,10 @@ const CREATE_NOT_MOVED_WARNING: &str = "warning: created bay fix-retry at ~/work
 /// the shell did not move, for the bay these tests restore.
 const RESTORE_NOT_MOVED_WARNING: &str = "warning: restored bay fix-retry to ~/workbays/fix-retry, but the shell did not change directory: ";
 
+/// The warning `bay restore` prints when it renamed the archive entry the shell
+/// was standing in and the shell did not follow it.
+const RESTORE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was inside the archived bay, so it no longer exists; run cd ~/workbays/fix-retry to follow it\n";
+
 /// A JSON record with its creation time replaced.
 ///
 /// Two creates of the same bay are a second apart or less, so their records are
@@ -5472,6 +5476,123 @@ fn restore_with_cd_moves_the_shell_into_the_restored_bay() {
     assert_eq!(
         directive_target(&directive),
         workbays_root(directory.path()).join("fix-retry")
+    );
+}
+
+#[test]
+fn restore_follows_the_bay_out_of_the_archive_by_default() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+    let entry = only_archived(directory.path());
+    let live = workbays_root(directory.path()).join("fix-retry");
+
+    // Nothing asks for the move, but the shell is standing in the directory the
+    // restore renames, so it follows the bay rather than holding a path that no
+    // longer exists.
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&entry)
+            .args(["restore", &name])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Restored bay fix-retry to ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(directive_target(&directive), live);
+}
+
+#[test]
+fn restore_follows_the_bay_from_a_directory_inside_the_entry() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+    let nested = only_archived(directory.path())
+        .join("project-x")
+        .join("src");
+    fs::create_dir_all(&nested).expect("creates a directory inside the entry");
+    let live = workbays_root(directory.path()).join("fix-retry");
+
+    // The working directory does not have to be the entry itself: everything
+    // below it is renamed with the bay.
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&nested)
+            .args(["restore", &name])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(directive_target(&directive), live);
+}
+
+#[test]
+fn restore_from_inside_the_entry_with_json_still_moves_the_shell() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+    let entry = only_archived(directory.path());
+    let live = workbays_root(directory.path()).join("fix-retry");
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&entry)
+            .args(["restore", &name, "--json"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["path"], serde_json::json!(live));
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(directive_target(&directive), live);
+}
+
+#[test]
+fn restore_without_the_integration_warns_that_the_shell_was_left_behind() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let entry = only_archived(directory.path());
+
+    // The move the shell needs cannot happen, so the command says both that the
+    // working directory is gone and why the shell did not follow.
+    let (_, stderr) = success_reporting(&run_from(directory.path(), &entry, &["restore", &name]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "{RESTORE_LEFT_BEHIND_WARNING}{RESTORE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+}
+
+#[test]
+fn restore_with_no_cd_declines_to_follow_the_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    let name = archived_bay(directory.path());
+    let directive = directive_file(directory.path());
+    let entry = only_archived(directory.path());
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&entry)
+            .args(["restore", &name, "--no-cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stderr, RESTORE_LEFT_BEHIND_WARNING);
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a run that declined the move asked the shell to change directory"
     );
 }
 

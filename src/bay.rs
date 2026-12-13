@@ -753,6 +753,15 @@ fn close_at(
     })
 }
 
+/// The directory an archived bay occupies inside the archive.
+///
+/// A command that moves a bay needs this before the restore, because the
+/// rename takes the entry away: a shell standing in it is left somewhere that
+/// no longer exists.
+pub(crate) fn archived_path(root: &Path, name: &ArchiveName) -> PathBuf {
+    root.join(ARCHIVE_DIRECTORY).join(name.as_str())
+}
+
 /// Moves an archived bay back into the workbays root.
 ///
 /// The bay returns under the name it had before it was archived, which is the
@@ -760,7 +769,7 @@ fn close_at(
 /// root is an error rather than something to restore over, because the bay
 /// would land on top of another.
 pub fn restore(root: &Path, name: &ArchiveName) -> Result<Restored, Error> {
-    let from = root.join(ARCHIVE_DIRECTORY).join(name.as_str());
+    let from = archived_path(root, name);
     require_root(root, &from)?;
     let from = require_bay(from)?;
     let mut manifest = manifest::read(&from)?;

@@ -112,8 +112,10 @@ if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 The line also defines the function `bay cd` needs to move your shell into a
 bay. `bay create --cd` and `bay restore --cd` use the same function to move it
 into the bay they just put in place, and `bay close` uses it to take your shell
-out of a bay it archived from under you. Only zsh is supported for now;
-`bay shell init --help` lists what it accepts.
+out of a bay it archived from under you. `bay restore` also uses it without
+being asked, to keep a shell that is standing in the archive entry with the bay
+it moved back. Only zsh is supported for now; `bay shell init --help` lists what
+it accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
 how to check it works.
 
@@ -284,7 +286,9 @@ refuses if something already holds that name.
 [shell integration](#shell-integration). Setting `cd_after_restore = true` in
 the configuration makes that the default, and `--no-cd` overrides it for one
 run. Without the integration the bay is still restored and the command warns
-that the shell did not move.
+that the shell did not move. A shell standing in the archive entry being
+restored follows the bay back to its live path without being asked, because the
+directory it holds is the one the restore renames.
 
 `bay cd` and `bay shell init` are the only commands without `--json`, because
 neither reports a result a tool would read: one moves the shell, the other prints

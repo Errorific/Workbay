@@ -72,8 +72,10 @@ const TEMPLATE: &str = "\
 # cd_after_create = true
 #
 # Whether bay restore moves the shell into the restored bay, which needs the
-# shell integration. Defaults to false, so the shell stays where it is. --cd
-# and --no-cd override it for one run.
+# shell integration. Defaults to false, so a shell somewhere else stays where it
+# is. A shell whose working directory is inside the archive entry follows the
+# bay whether this is set or not, because the entry is renamed away. --cd and
+# --no-cd override it for one run.
 # cd_after_restore = true
 #
 # Whether bay close moves the shell out of a bay it archived from under the
@@ -150,6 +152,10 @@ impl Config {
     /// This is a preference rather than a capability: a run without the shell
     /// integration still restores the bay and warns that the shell did not
     /// move. A flag on the command line overrides it for that run.
+    ///
+    /// It governs a shell that was not standing in the archive entry. One that
+    /// was follows the bay regardless, because the restore renames the
+    /// directory the shell holds.
     pub fn cd_after_restore(&self) -> bool {
         self.cd_after_restore
     }
