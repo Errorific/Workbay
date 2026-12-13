@@ -2,7 +2,7 @@
 name: "workbay"
 description: "The reference for the `bay` command: every command with its flags, what it changes, and the rules that keep work safe, from creating a bay to closing one. Use when running any `bay` command, or when looking up what one does. If you are working inside a bay, load `working-in-a-bay` as well: it is the conduct skill for the bay you are in, and it assumes this one."
 metadata:
-  version: "2026.12.13"
+  version: "2026.12.14"
 ---
 
 # The bay command
@@ -62,7 +62,7 @@ renamed or removed.
 | `bay list [--archived]` | List live or archived bays |
 | `bay cd <slug>` | Move the shell into a bay |
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
-| `bay close [slug] [--force]` | Archive a bay |
+| `bay close [slug] [--force] [--cd\|--no-cd]` | Archive a bay |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back |
 | `bay config init\|show` | Write or report the user configuration |
 | `bay skills list\|get\|install\|update` | Manage the bundled agent skills |
@@ -173,6 +173,22 @@ deletes, so a mistake costs a restore.
   without it being stored anywhere else, and `warnings`.
 - An archived bay is not a target: a command that targets a bay reports an
   error when it runs inside one.
+- Closing a bay the shell is inside renames the directory the shell holds, so
+  `bay close` moves the shell to `cd_after_close_target`, the home directory by
+  default. That happens when the setting is left at its default of `true`.
+  `--no-cd` turns it off for one run, which is what an agent passes when the
+  configuration turns on the reporting: the agent has no shell to move, so it
+  should `cd` out itself before closing, and `--no-cd` keeps
+  `cd_after_close = true` from adding a warning about a move that could never
+  happen.
+- Without the shell integration there is no shell to move, so a close still
+  succeeds and warns that the working directory now points into the archive,
+  naming where the shell belongs. A close asked to move the shell, with `--cd`
+  or with `cd_after_close = true` written in the configuration, also says why
+  it could not.
+- `--cd` moves the shell only when it was inside the bay being closed. A close
+  run from anywhere else moves nothing.
+- `--cd` and `--no-cd` together are refused as a malformed command.
 
 ### `bay restore <name>`
 
@@ -200,7 +216,7 @@ the line to install.
 
 - The slug is required, and is validated like every other bay name.
 - It prints nothing on success, and it has no `--json` record.
-- It is one way out of the archive after `bay close` left the shell there.
+- It is one way out of the archive if `bay close --no-cd` left the shell there.
 - An agent cannot use it: run `cd` in its place.
 
 ### `bay config init|show`
@@ -212,6 +228,8 @@ The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 workbays_root = "~/workbays"
 cd_after_create = false
 cd_after_restore = false
+cd_after_close = false
+cd_after_close_target = "~/src"
 
 [[project_library]]
 path = "~/src"
@@ -223,11 +241,22 @@ path = "~/src"
   it, whatever the setting says.
 - `cd_after_restore` defaults to `false`, and does the same for `bay restore`
   with the bay it restored.
+- `cd_after_close` defaults to `true`, and moves the shell out of a bay
+  `bay close` archived from under it. Writing it in the file, even as `true`,
+  also makes the command report a shell it could not move; the default stays
+  quiet about that, because an unconfigured close has always warned only that
+  the working directory points into the archive. `--cd` and `--no-cd` override
+  it for one run.
+- `cd_after_close_target` defaults to `~`, and names the directory
+  `cd_after_close` moves the shell into. It must exist when the move happens.
 - Each `project_library` is a directory of project checkouts. A library is a
   read-only source: `bay` never writes to one, and only its immediate children
   are searched.
 - `init` writes a commented starter file and refuses when one already exists.
-- `show` reports the effective configuration and the file it came from.
+- `show` reports the effective configuration and the file it came from, marking
+  every setting `(set)` when the file named it and `(default)` when it did not.
+  That marker is what tells a configured `cd_after_close` from the default one,
+  which differ in what the command reports about a shell it could not move.
 
 ### `bay skills list|get|install|update`
 
@@ -259,8 +288,9 @@ to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init 
   `bay add`), archive entry names (`bay restore`), and project names in the
   libraries (`bay add`). Nothing completes for `bay create`, whose name is new.
 - The function changes the shell's directory when a command writes a directory
-  into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create` and
-  `bay restore` do this; `bay close` moving the shell is still to come.
+  into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create`,
+  `bay restore`, and `bay close` when it archived the bay the shell was in do
+  this.
 - Only `zsh` is accepted; another shell is refused and the supported ones are
   listed.
 

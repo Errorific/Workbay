@@ -388,9 +388,10 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
             path.display(),
-            workbays_root(directory.path()).display()
+            workbays_root(directory.path()).display(),
+            directory.path().display()
         )
     );
     assert!(!path.exists(), "reading created the config file");
@@ -408,11 +409,14 @@ fn config_show_reports_the_resolved_file_as_json() {
         serde_json::json!({
             "path": config_path(directory.path()),
             "present": false,
+            "set": [],
             "config": {
                 "workbays_root": workbays_root(directory.path()),
                 "project_library": [],
                 "cd_after_create": false,
                 "cd_after_restore": false,
+                "cd_after_close": true,
+                "cd_after_close_target": directory.path(),
             },
         })
     );
@@ -428,9 +432,10 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
+            "config file: {}\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
             path.display(),
-            workbays_root(directory.path()).display()
+            workbays_root(directory.path()).display(),
+            directory.path().display()
         )
     );
 
@@ -441,11 +446,14 @@ fn config_show_reports_a_present_file() {
         serde_json::json!({
             "path": path,
             "present": true,
+            "set": [],
             "config": {
                 "workbays_root": workbays_root(directory.path()),
                 "project_library": [],
                 "cd_after_create": false,
                 "cd_after_restore": false,
+                "cd_after_close": true,
+                "cd_after_close_target": directory.path(),
             },
         })
     );
@@ -459,9 +467,10 @@ fn config_show_reports_a_configured_root() {
     let stdout = success(&run_in(directory.path(), &["config", "show"]));
 
     assert!(
-        stdout.ends_with(
-            "workbays_root: /mnt/workbays\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n"
-        ),
+        stdout.ends_with(&format!(
+            "workbays_root (set): /mnt/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
+            directory.path().display()
+        )),
         "unexpected stdout: {stdout}"
     );
 }
@@ -476,7 +485,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\n",
             path.display()
         )
     );
@@ -491,11 +500,14 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
         serde_json::json!({
             "path": path,
             "present": false,
+            "set": [],
             "config": {
                 "workbays_root": "~/workbays",
                 "project_library": [],
                 "cd_after_create": false,
                 "cd_after_restore": false,
+                "cd_after_close": true,
+                "cd_after_close_target": "~",
             },
         })
     );
@@ -515,14 +527,15 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\n",
             directory
                 .path()
                 .join(".config")
                 .join("workbay")
                 .join("config.toml")
                 .display(),
-            workbays_root(directory.path()).display()
+            workbays_root(directory.path()).display(),
+            directory.path().display()
         )
     );
 }
@@ -4504,6 +4517,16 @@ fn only_archived(directory: &Path) -> PathBuf {
     entries.pop().expect("an entry")
 }
 
+/// The warning `bay close` prints when it archived the bay but the shell did
+/// not move out of it, for the bay these tests close.
+fn close_not_moved_warning(directory: &Path, reason: &str) -> String {
+    let archived = only_archived(directory);
+    format!(
+        "warning: archived bay fix-retry at ~/workbays/.archive/{}, but the shell did not change directory: {reason}\n",
+        archived.file_name().expect("a name").to_string_lossy()
+    )
+}
+
 /// Creates a bay and closes it again, returning the archive entry's name.
 fn archived_bay(directory: &Path) -> String {
     success(&run_in(directory, &["create", "fix-retry"]));
@@ -4612,6 +4635,439 @@ fn close_from_inside_the_bay_still_prints_parseable_json() {
         serde_json::json!(only_archived(directory.path()))
     );
     assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
+}
+
+#[test]
+fn close_takes_the_shell_out_of_the_archive_by_default() {
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(
+        stdout.starts_with("✓ Archived bay fix-retry to "),
+        "unexpected stdout: {stdout}"
+    );
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        directive_target(&directive),
+        directory.path(),
+        "a close from inside the bay did not move the shell home"
+    );
+}
+
+#[test]
+fn close_from_outside_the_bay_writes_no_directive() {
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["close", "fix-retry", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a close the shell was not inside asked the shell to change directory"
+    );
+}
+
+#[test]
+fn close_with_cd_warns_that_the_shell_did_not_move() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    // No directive file is in the environment, which is what a run without the
+    // shell integration gets. The bay is still archived, so the command
+    // succeeds and says both that the shell is in the archive and why it could
+    // not be moved out of it.
+    let (_, stderr) = success_reporting(&run_from(
+        directory.path(),
+        &bay,
+        &["close", "fix-retry", "--cd"],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "{CLOSE_LEFT_BEHIND_WARNING}{}",
+            close_not_moved_warning(directory.path(), workbay::completion::NO_SHELL_REASON)
+        )
+    );
+}
+
+#[test]
+fn close_warns_when_the_configuration_asked_for_a_move_it_could_not_make() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_close = true\n");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    // The warning is about a move that could not happen, not about who asked
+    // for it, so a configured move reports exactly what an explicit one does.
+    let (_, stderr) = success_reporting(&run_from(directory.path(), &bay, &["close", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "{CLOSE_LEFT_BEHIND_WARNING}{}",
+            close_not_moved_warning(directory.path(), workbay::completion::NO_SHELL_REASON)
+        )
+    );
+}
+
+#[test]
+fn close_that_stayed_at_the_default_says_nothing_about_a_move_it_could_not_make() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    // Nothing asked for the move, so the only thing worth saying is that the
+    // working directory now points into the archive.
+    let (_, stderr) = success_reporting(&run_from(directory.path(), &bay, &["close", "fix-retry"]));
+
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
+}
+
+#[test]
+fn close_with_no_cd_leaves_the_shell_where_the_configuration_would_move_it() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_close = true\n");
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry", "--no-cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a run that declined the move asked the shell to change directory"
+    );
+}
+
+#[test]
+fn close_leaves_the_shell_where_the_configuration_declines_to_move_it() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_close = false\n");
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        ""
+    );
+}
+
+#[test]
+fn close_with_cd_moves_the_shell_the_configuration_declines_to_move() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_close = false\n");
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        directive_target(&directive),
+        directory.path(),
+        "--cd did not override a configuration that declined the move"
+    );
+}
+
+#[test]
+fn close_from_inside_the_bay_with_json_still_moves_the_shell() {
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    // The record is for a tool, and the directive is a separate channel, so
+    // asking for JSON changes neither the move nor the shell that gets it.
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry", "--json"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value["path"],
+        serde_json::json!(only_archived(directory.path()))
+    );
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(directive_target(&directive), directory.path());
+}
+
+#[test]
+fn close_warns_about_a_configured_directory_that_is_not_a_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let file = directory.path().join("scratch");
+    fs::write(&file, "not a directory\n").expect("writes a file where the target belongs");
+    write_config(
+        directory.path(),
+        &format!(
+            "cd_after_close = true\ncd_after_close_target = \"{}\"\n",
+            file.display()
+        ),
+    );
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(
+        stderr.contains(&format!("{} is not a directory", file.display())),
+        "unexpected stderr: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        ""
+    );
+}
+
+#[test]
+fn close_advises_the_home_directory_when_the_configured_one_cannot_be_used() {
+    let directory = TempDir::new().expect("temp dir");
+    let missing = directory.path().join("scratch");
+    write_config(
+        directory.path(),
+        &format!("cd_after_close_target = \"{}\"\n", missing.display()),
+    );
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    // The move stays quiet here, because nothing asked for it. The advice
+    // cannot name a directory the command has just found unusable, so it names
+    // the home directory the shell would have gone to.
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        ""
+    );
+}
+
+#[test]
+fn close_advises_the_configured_directory_when_the_move_is_declined() {
+    let directory = TempDir::new().expect("temp dir");
+    let elsewhere = directory.path().join("scratch");
+    fs::create_dir_all(&elsewhere).expect("creates the directory to move into");
+    write_config(
+        directory.path(),
+        &format!("cd_after_close_target = \"{}\"\n", elsewhere.display()),
+    );
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry", "--no-cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(
+        stderr,
+        "warning: the working directory was inside the bay, so it now points into the archive; run cd ~/scratch to leave it\n"
+    );
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        ""
+    );
+}
+
+#[test]
+fn close_refuses_cd_and_no_cd_together() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let stderr = failure(&run_from(
+        directory.path(),
+        &bay,
+        &["close", "fix-retry", "--cd", "--no-cd"],
+    ));
+
+    assert!(
+        stderr.contains("the argument '--cd' cannot be used with '--no-cd'"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(bay.is_dir(), "a malformed close archived the bay anyway");
+}
+
+#[test]
+fn close_moves_the_shell_to_the_configured_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let elsewhere = directory.path().join("scratch");
+    fs::create_dir_all(&elsewhere).expect("creates the directory to move into");
+    write_config(
+        directory.path(),
+        &format!("cd_after_close_target = \"{}\"\n", elsewhere.display()),
+    );
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(directive_target(&directive), elsewhere);
+}
+
+#[test]
+fn close_warns_about_a_configured_directory_that_is_not_there() {
+    let directory = TempDir::new().expect("temp dir");
+    let missing = directory.path().join("scratch");
+    write_config(
+        directory.path(),
+        &format!(
+            "cd_after_close = true\ncd_after_close_target = \"{}\"\n",
+            missing.display()
+        ),
+    );
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let (_, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .current_dir(&bay)
+            .args(["close", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(
+        stderr.starts_with(CLOSE_LEFT_BEHIND_WARNING),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("warning: archived bay fix-retry at "),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("{} cannot be entered", missing.display())),
+        "unexpected stderr: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a close with nowhere to move asked the shell to change directory"
+    );
+}
+
+#[test]
+fn close_without_a_home_says_where_the_shell_belongs() {
+    let directory = TempDir::new().expect("temp dir");
+    let root = workbays_root(directory.path());
+    write_config(
+        directory.path(),
+        &format!(
+            "workbays_root = \"{}\"\ncd_after_close = true\n",
+            root.display()
+        ),
+    );
+    let directive = directive_file(directory.path());
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = root.join("fix-retry");
+
+    let output = bay_command(directory.path())
+        .env_remove("HOME")
+        .env("BAY_DIRECTIVE_FILE", &directive)
+        .current_dir(&bay)
+        .args(["close", "fix-retry"])
+        .output()
+        .expect("failed to run bay");
+    let (_, stderr) = success_reporting(&output);
+
+    assert!(
+        stderr.starts_with("warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it\n"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("cd_after_close_target uses ~ but HOME is not set to an absolute path"),
+        "unexpected stderr: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        ""
+    );
 }
 
 #[test]

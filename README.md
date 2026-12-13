@@ -111,9 +111,9 @@ if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 
 The line also defines the function `bay cd` needs to move your shell into a
 bay. `bay create --cd` and `bay restore --cd` use the same function to move it
-into the bay they just put in place. `bay close` moving the shell is still to
-come. Only zsh is supported for now; `bay shell init --help` lists what it
-accepts.
+into the bay they just put in place, and `bay close` uses it to take your shell
+out of a bay it archived from under you. Only zsh is supported for now;
+`bay shell init --help` lists what it accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
 how to check it works.
 
@@ -136,7 +136,7 @@ The initial command set:
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
-| `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
+| `bay close [slug] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back in the workbays root |
 | `bay skills list` | Report bundled agent skills and whether they are installed |
 | `bay skills get <name>` | Print a bundled agent skill |
@@ -262,6 +262,14 @@ $ bay close fix-retry
 `--force` close archives a bay that `status` reports as unsafe to discard, and
 says what it discarded.
 
+Closing a bay you are inside leaves your shell holding a directory that no
+longer exists, so `bay close` moves the shell to your home directory by default,
+which needs the [shell integration](#shell-integration). Without it the bay is
+still archived, the shell stays where it is, and the command warns that the
+working directory now points into the archive. `--no-cd` leaves the shell where
+it is, `--cd` asks for the move for one run, and `cd_after_close = false` turns
+it off. `cd_after_close_target` moves the shell somewhere other than home.
+
 Putting a bay back takes the name it was archived under:
 
 ```console
@@ -319,7 +327,11 @@ User settings live in `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 `workbays_root` sets the directory that holds bays and defaults to
 `~/workbays`. `cd_after_create` makes `bay create` move the shell into the new
 bay and `cd_after_restore` makes `bay restore` do the same for the restored
-bay; both default to `false`.
+bay; both default to `false`. `cd_after_close` makes `bay close` move the shell
+out of a bay it archived from under it, which defaults to `true`, and
+`cd_after_close_target` names the directory it moves to, which defaults to `~`.
+`bay config show` marks every setting with whether the file set it or it came
+from the default.
 
 | Command | Purpose |
 |---|---|

@@ -1143,6 +1143,50 @@ print -r -- "configured: $PWD"
 }
 
 #[test]
+fn the_wrapper_takes_the_shell_out_of_a_closed_bay() {
+    if !have_zsh() {
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    // The bay an interactive shell is inside is renamed away by the close, so
+    // the wrapper's change of directory is the only thing keeping the shell
+    // somewhere that exists.
+    let output = run_in_zsh(
+        directory.path(),
+        r#"
+eval "$(bay shell init zsh)"
+cd "$HOME/workbays/alpha"
+bay close alpha
+print -r -- "closed status: $?"
+print -r -- "moved: $PWD"
+"#,
+    );
+
+    assert!(
+        output.status.success(),
+        "the shell script failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reported = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    assert!(
+        reported.contains("closed status: 0"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("moved: {}", directory.path().display())),
+        "the shell stayed in the archived bay: {reported}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "",
+        "a close that moved the shell warned anyway"
+    );
+}
+
+#[test]
 fn turning_completion_off_runs_a_normal_command() {
     if !have_zsh() {
         return;

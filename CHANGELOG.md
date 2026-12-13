@@ -34,6 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bay config show` reports the new `cd_after_create` and `cd_after_restore`
   settings, in both the human and `--json` forms, and the seeded configuration
   file documents them.
+- `bay close --cd` moves the shell out of a bay it archived from under the
+  shell, and `bay close --no-cd` leaves the shell where it is. The
+  `cd_after_close` setting decides when neither flag is given, and defaults to
+  on: a close that would leave the shell holding a directory that no longer
+  exists moves it to `cd_after_close_target`, which defaults to the home
+  directory. A shell that cannot be moved still leaves the bay archived, and the
+  warning names where the shell belongs. A close that was asked to move the
+  shell, by `--cd` or by `cd_after_close` being written in the configuration,
+  also reports why it could not. The `cd_after_close_target` setting and the
+  seeded configuration file document both settings.
 
 ### Changed
 
@@ -41,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `xattr` step now appears only for a copy that a browser downloaded. A copy
   fetched by a browser is quarantined, which macOS responds to by killing the
   unsigned binary rather than by prompting.
+- `bay config show` marks every setting with whether the configuration file set
+  it or it came from the default, in both the human and `--json` forms, so the
+  `cd_after_close` default and the same value written down can be told apart.
+  The `--json` record gains a `set` array naming the settings the file named.
+- A path setting written as a bare `~` is reported as the home directory without
+  a trailing separator, in `bay config show` and in the directory a command asks
+  the shell to change into.
 
 ## [0.1.0] - 2026-12-02
 

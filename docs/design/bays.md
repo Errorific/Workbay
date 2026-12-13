@@ -756,6 +756,7 @@ an unrecognised version is part of the
    archive name is already taken.
 4. Write the manifest with `archived_at` set.
 5. Rename the bay into the archive.
+6. Ask the shell to leave, when the working directory was inside the bay.
 
 ```console
 $ bay close fix-retry
@@ -858,15 +859,56 @@ the case `--force` exists for. See `bay status` above and
 
 A bay is archived by renaming its directory, so a shell or agent whose working
 directory is inside it keeps that directory, now below the archive, and
-everything it writes lands there. `bay close` warns when it leaves the caller
-behind, and the caller has to leave by hand.
+everything it writes lands there. `bay close` asks the shell to leave by writing
+the [directive](shell-integration.md) `bay cd` uses, naming the directory
+`cd_after_close_target` holds, which defaults to the home directory.
 
-[Shell integration](shell-integration.md) gives a command a way to move the
-shell that ran it, so that a command can take the shell with it. `bay cd` uses
-it, and so do `bay create` and `bay restore` when the configuration or `--cd`
-asks them to. `bay close` writes no such directive yet, so it warns as described
-here, and a shell pointed into the archive is left to leave it with `bay cd
-<slug>` or by hand.
+The move happens only when the working directory was inside the bay. A shell
+somewhere else has nothing to leave, so `--cd` from outside the bay asks for no
+move and says nothing.
+
+`--cd` asks for the move for one run, `--no-cd` declines it, and giving both
+flags is a malformed command that is refused before the bay is touched. Without
+either flag, `cd_after_close` decides, and it defaults to moving the shell.
+Setting it to `false` leaves the shell where it is.
+
+A shell that cannot be moved is not a failure: the bay is in the archive either
+way. What close says about it depends on whether anyone asked for the move,
+which is the distinction `bay config show` reports as `(set)` against
+`(default)`:
+
+| Situation | What close says |
+|---|---|
+| The move happens | Nothing; the shell changes directory once the command finishes |
+| The default applied and the shell cannot be moved | Warns that the working directory now points into the archive, naming where to go |
+| The configuration or `--cd` asked and the shell cannot be moved | The same warning, then the reason the shell did not move, naming the archive |
+
+```console
+$ bay close --cd
+✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
+warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it
+warning: archived bay fix-retry at ~/workbays/.archive/20261117T221412Z-fix-retry, but the shell did not change directory: BAY_DIRECTIVE_FILE is unset or names no usable file; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+```
+
+The first warning is the one close has always printed, and its last clause now
+names the configured target rather than a fixed `~`, falling back to the home
+directory when that target cannot be used. The second is the warning `bay create`
+and `bay restore` print for a move they could not make, so a reader who sees only
+stderr still learns where the bay went.
+
+`--json` changes none of this. The directive is a separate channel, so a tool
+that runs `bay close --json` under the shell integration still has its shell
+moved; the record on stdout is simply unaffected by where the shell went, as it
+is for `bay create --json`.
+
+The target is checked before it is written into the directive. A directory that
+is missing, or a path that is not a directory, is reported instead, because a
+directive the shell cannot enter would be answered by the shell's own error
+above the command's output. Without a usable `HOME`, a target written as `~`
+cannot be resolved either; close reports that and leaves the shell alone.
+
+`bay cd <slug>` still moves a shell that was left behind, whether by `--no-cd`
+or by a close run that has no shell integration to use.
 
 ## `bay restore <name>`
 

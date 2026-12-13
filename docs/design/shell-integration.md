@@ -140,22 +140,26 @@ A file is used rather than the command's output so that `bay`'s human output and
 its `--json` records stay exactly what they are. stdout is a contract; a side
 channel for the shell is not part of it.
 
-`bay cd` writes a directive, and `bay create` and `bay restore` write one when
-they were asked to move the shell. For `bay cd` the wrapper's read is what makes
-the command possible at all, and because it has nothing else to do it checks
-that the file is there before it resolves the bay: a variable that a shell did
-not export for this run would otherwise leave it succeeding with nothing to
-move.
+`bay cd` writes a directive, `bay create` and `bay restore` write one when they
+were asked to move the shell into the bay they put in place, and `bay close`
+writes one when it archived the bay the shell was standing in. For `bay cd` the
+wrapper's read is what makes the command possible at all, and because it has
+nothing else to do it checks that the file is there before it resolves the bay:
+a variable that a shell did not export for this run would otherwise leave it
+succeeding with nothing to move.
 
 A command with a result of its own, such as `bay create` or `bay restore`,
 writes the directive after the bay exists and treats a shell that cannot move as
 a warning rather than a failure. The warning names the bay it put in place, so a
-reader who sees only stderr still knows the command worked. A command that still
-only has its result, such as `bay close` taking the shell with it, must keep
-working without the variable for the same reason.
+reader who sees only stderr still knows the command worked. That holds whether
+the shell was asked to move into a bay or, as with `bay close`, out of one the
+command archived.
 
-A directive names a directory the command has already confirmed is a bay, so the
-wrapper's `cd` enters a bay rather than an arbitrary path.
+A directive names a directory the command has already confirmed exists, and that
+it chose rather than echoing from its argument, so the wrapper's `cd` enters a
+directory rather than failing above the command's output. For `bay cd`, `bay
+create` and `bay restore` that directory is a bay; for `bay close` it is the
+directory the configuration says to leave the archive for.
 
 ## Completion
 
@@ -166,10 +170,11 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
 
 | Command line | Values offered |
 |---|---|
-| `bay cd <slug>`, `bay status [slug]`, `bay close [slug]` | Live bay names |
+| `bay cd <slug>`, `bay status [slug]` | Live bay names |
 | `bay add <target> [slug]` | Live bay names, once the target is settled |
 | `bay add <target>` | Project names from the configured libraries, unless the word is written as a URL or a path |
 | `bay restore <name>` | Archive entry names, including their archive date. `--cd` and `--no-cd` complete as flags |
+| `bay close [slug]` | Live bay names. `--cd` and `--no-cd` complete as flags |
 | `bay create <slug>` | Nothing, because the name is new by definition. `--cd` and `--no-cd` complete as flags |
 | `bay shell init <shell>` | Supported shell names |
 
