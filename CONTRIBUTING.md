@@ -30,8 +30,8 @@ Start with these documents, each of which has a distinct responsibility:
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
 | `src/lib.rs`          | Library holding all `bay` logic          |
 | `src/main.rs`         | Thin entry point for the `bay` binary    |
-| `skills/`             | Agent skills bundled into the binary     |
-| `assets/`             | Agent instruction text seeded into a bay |
+| `skills/`             | Stubs for the agent skills bundled into the binary |
+| `assets/`             | Agent instructions and skill guides bundled into the binary |
 | `tests/`              | Integration tests                        |
 | `.github/workflows/`  | GitHub Actions CI and releases           |
 | `.githooks/`          | Optional local git hooks                 |
@@ -85,11 +85,13 @@ cargo build --release                        # Size-tuned release binary
 ## Testing
 
 - Every change ships with tests covering its behavior.
-- Each bundled skill's frontmatter records that skill's own version,
-  independent of `Cargo.toml`. A version is a UTC date, `YYYY.MM.DD`, or
-  `YYYY.MM.DD.hhmm` when two releases carry the same date. A test fails when a
-  version is not numeric. Bump a skill's version only when that skill changes,
-  and not for revisions made while the change is under review.
+- Each bundled skill has a stub at `skills/<name>/SKILL.md`, which is what
+  `bay skills install` writes, and a guide at `assets/skills/<name>.md`, which is
+  what `bay skills get` prints. The stub's `metadata.version` is a plain integer
+  revision: bump it by one whenever the stub text changes, and leave it alone
+  for revisions made while the change is under review. It exists only so a stub
+  written by a newer `bay` is not overwritten by an older one. A change to a
+  command or a flag edits the guide, not the stub.
 - Tests exercise real `git` against repositories created in temporary
   directories. They never read or write a real project library, bay, or archive.
 - The shell integration's tests run the integration `bay shell init` prints in a

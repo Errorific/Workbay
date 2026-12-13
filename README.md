@@ -123,9 +123,9 @@ how to check it works.
 
 `bay` has no runtime dependencies beyond `git` 2.38 or newer, which is what the
 status check needs to merge a branch in memory. The Homebrew formula declares
-that dependency, so Homebrew provides a git new enough for it. Both bundled agent
-skills are compiled into the binary, so the binary is the whole install, and
-`bay skills install` writes them into `~/.agents`.
+that dependency, so Homebrew provides a git new enough for it. Each bundled agent
+skill is a stub and a guide, both compiled into the binary, so the binary is the
+whole install, and `bay skills install` writes the stubs into `~/.agents`.
 
 ## Usage
 
@@ -140,10 +140,12 @@ The initial command set:
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [slug] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back in the workbays root |
-| `bay skills list` | Report bundled agent skills and whether they are installed |
-| `bay skills get <name>` | Print a bundled agent skill |
-| `bay skills install` | Install bundled agent skills into `~/.agents` |
-| `bay skills update` | Refresh installed agent skills |
+| `bay skills list` | List every bundled agent skill and what it covers |
+| `bay skills status` | Report whether each bundled skill is installed, and how current |
+| `bay skills get <name>` | Print a bundled agent skill's guide |
+| `bay skills install` | Install the bundled agent skill stubs into `~/.agents` |
+| `bay skills update` | Refresh installed agent skill stubs |
+| `bay skills remove` | Remove installed agent skill stubs |
 | `bay shell init <shell>` | Print the shell integration that completes bay names and enables directory changes |
 
 The command set is landing one command at a time. `bay list` reports the bays
@@ -304,25 +306,35 @@ now and will become configurable.
 
 `bay` bundles two skills. `workbay` is the reference for the whole command
 surface and the rules behind it. `working-in-a-bay` is the conduct playbook for
-doing a task inside one, and it assumes the reference. Install both into the
-user's skill store so harnesses that read `.agents` discover them:
+doing a task inside one, and it assumes the reference. What `bay skills install`
+writes into a store is a stub for each skill: a short file that tells an agent to
+run `bay skills get <name>` and follow the guide it prints. The guide is compiled
+into the binary, so an installed copy cannot go stale in content and the binary
+is the only source of guidance.
 
 ```console
 $ bay skills install
-✓ Installed workbay skill <version> to ~/.agents/skills/workbay/SKILL.md
-✓ Installed working-in-a-bay skill <version> to ~/.agents/skills/working-in-a-bay/SKILL.md
+✓ Installed workbay skill 1 to ~/.agents/skills/workbay/SKILL.md
+✓ Installed working-in-a-bay skill 1 to ~/.agents/skills/working-in-a-bay/SKILL.md
 ```
 
 `bay skills install --dir <dir>` writes to another skill store, and `--force`
 replaces a different file at the same path. `bay skills update` refreshes an
-installed skill and refuses to downgrade a newer one without `--force`. Each
-skill records its own version, which changes only when that skill changes, and
-`bay create` warns for each installed skill that differs from the bundled copy.
+installed stub, and refuses one that is newer, or one it cannot account for,
+without `--force`. `bay skills status` reports each stub as `not installed`,
+`current`, `older`, `newer`, or `unexpected`. `bay skills remove` deletes
+installed stubs, and reports a skill that is not installed as a success.
+
+The revision in a stub is a plain integer, bumped when the stub text changes. It
+is not a date and says nothing about how current the guidance is; it only stops
+an older `bay` from replacing a newer stub. `bay create` warns for each installed
+stub that is older, newer, or unrecognised, and says nothing when a skill is not
+installed.
 
 A bay does not need either skill to be installed: its `AGENTS.md` loads the
-copies bundled in the binary with `bay skills get working-in-a-bay` and
-`bay skills get workbay`. `bay skills list` reports the bundled skills and
-whether they are installed.
+guides bundled in the binary with `bay skills get working-in-a-bay` and
+`bay skills get workbay`. `bay skills list` is the catalog of skills those
+commands print.
 
 ### Configuration
 
