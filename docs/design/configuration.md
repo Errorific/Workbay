@@ -32,6 +32,7 @@ configuration.
 | `workbays_root` | `~/workbays` | The directory that holds bays |
 | `project_library` | empty | Project libraries searched when `bay add` is given a project name |
 | `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
+| `cd_after_restore` | `false` | Whether `bay restore` moves the shell into the bay it restored |
 
 A setting written in the file replaces its default. `bay config show` reports
 the effective value, so a consumer never has to know the defaults itself. A
@@ -86,6 +87,24 @@ command.
 The default is `false`, so a shell stays where it is after `bay create` until
 the setting or the flag asks otherwise.
 
+### `cd_after_restore`
+
+Whether `bay restore` moves the shell into the bay it restored:
+
+```toml
+cd_after_restore = true
+```
+
+It works the way `cd_after_create` does, for a command that brings an existing
+bay back rather than making a new one. The move needs the [shell
+integration](shell-integration.md), so a run without it still restores the bay
+and warns that the shell did not move, naming the bay it restored. `bay restore
+--cd` asks for the move for one run and `bay restore --no-cd` declines it. The
+two flags together are refused as a malformed command.
+
+The default is `false`, so a shell stays where it is after `bay restore` until
+the setting or the flag asks otherwise.
+
 ### Path syntax
 
 Path settings accept an absolute path, or one that starts with `~` or `~/`,
@@ -138,9 +157,9 @@ command whose output is long enough for it to matter.
 
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
-`workbays_root`, of `cd_after_create`, and of a `project_library` entry. It
-creates missing directories. It refuses to overwrite an existing file and exits
-with an error that names the file.
+`workbays_root`, of `cd_after_create`, of `cd_after_restore`, and of a
+`project_library` entry. It creates missing directories. It refuses to
+overwrite an existing file and exits with an error that names the file.
 
 `--json` prints the path it created:
 
@@ -162,6 +181,7 @@ config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root: /home/woba/workbays
 project_library: (none)
 cd_after_create: false
+cd_after_restore: false
 ```
 
 With libraries configured, each is listed in the order it is searched:
@@ -174,6 +194,7 @@ project_library:
   - /home/woba/src
   - /home/woba/src/z
 cd_after_create: false
+cd_after_restore: false
 ```
 
 When the home directory is unusable, the setting is shown as written:
@@ -184,6 +205,7 @@ config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)
 project_library: (none)
 cd_after_create: false
+cd_after_restore: false
 ```
 
 `--json` prints the same information for tools:
@@ -197,7 +219,8 @@ cd_after_create: false
     "project_library": [
       "/home/woba/src"
     ],
-    "cd_after_create": false
+    "cd_after_create": false,
+    "cd_after_restore": false
   }
 }
 ```

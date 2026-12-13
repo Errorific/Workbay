@@ -342,13 +342,22 @@ pub struct Restored {
 }
 
 impl Restored {
-    /// Renders the restored bay for a person, abbreviating a path below `home`.
-    pub fn describe(&self, home: Option<OsString>) -> String {
+    /// The restored bay and where it is, as a clause.
+    ///
+    /// The success line and the warning that the shell did not move both name
+    /// the bay this way, so someone reading either description, or only stderr,
+    /// sees one account of which bay the command restored and where it is.
+    pub fn clause(&self, home: Option<OsString>) -> String {
         format!(
-            "✓ Restored bay {} to {}",
+            "bay {} to {}",
             self.name.to_string_lossy(),
             abbreviate_home(&self.path, home)
         )
+    }
+
+    /// Renders the restored bay for a person, abbreviating a path below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        format!("✓ Restored {}", self.clause(home))
     }
 
     /// Renders the restored bay as JSON.

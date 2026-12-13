@@ -863,10 +863,10 @@ behind, and the caller has to leave by hand.
 
 [Shell integration](shell-integration.md) gives a command a way to move the
 shell that ran it, so that a command can take the shell with it. `bay cd` uses
-it, and so does `bay create` when the configuration or `--cd` asks it to.
-`bay close` writes no such directive yet, so it warns as described here, and a
-shell pointed into the archive is left to leave it with `bay cd <slug>` or by
-hand.
+it, and so do `bay create` and `bay restore` when the configuration or `--cd`
+asks them to. `bay close` writes no such directive yet, so it warns as described
+here, and a shell pointed into the archive is left to leave it with `bay cd
+<slug>` or by hand.
 
 ## `bay restore <name>`
 
@@ -921,6 +921,28 @@ manifest still reads as archived, with nothing to repair it.
 
 `path` is the bay's live directory. `archived_at` is absent because the bay is
 live. Fields may be added, so consumers must ignore keys they do not recognise.
+
+### Moving the shell
+
+`bay restore` moves the shell into the restored bay when the `cd_after_restore`
+setting is true, or when `--cd` is given, and not otherwise. `--no-cd` keeps the
+shell where it is even when the setting is true. Giving both flags is a
+malformed command and is refused before the bay is restored. The default is to
+stay put.
+
+The move works as it does for `bay create`: it is the directive `bay cd` uses,
+it is decided after the bay is in place, and a run without the shell integration
+restores the bay, prints its success line, and warns that the shell did not
+move:
+
+```console
+$ bay restore 20261117T221412Z-fix-retry --cd
+✓ Restored bay fix-retry to ~/workbays/fix-retry
+warning: restored bay fix-retry to ~/workbays/fix-retry, but the shell did not change directory: BAY_DIRECTIVE_FILE is unset or names no usable file; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+```
+
+The warning names the bay so that a reader who sees only stderr still knows the
+bay is back in the root. `--json` output is unchanged by any of this.
 
 ## Deferred
 

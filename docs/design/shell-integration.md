@@ -134,24 +134,25 @@ writes into a file that exists for its own run only.
 | A set variable names a usable file the wrapper created | The wrapper creates it with `mktemp` before running the command, so a path that is not there is no wrapper listening for this run |
 | One directive per run, last write wins | The wrapper acts once, after the command finishes |
 | A command whose only job is to move the shell fails when the directive file is not there | `bay cd` can do nothing else, so it reports that rather than succeeding without moving |
-| A command with a result of its own must not fail because the variable is unset | It still has something to report, and the shell moving is a bonus; `bay create` and `bay close` taking the shell with them must keep working without one |
+| A command with a result of its own must not fail because the variable is unset | It still has something to report, and the shell moving is a bonus; `bay create`, `bay restore` and `bay close` taking the shell with them must keep working without one |
 
 A file is used rather than the command's output so that `bay`'s human output and
 its `--json` records stay exactly what they are. stdout is a contract; a side
 channel for the shell is not part of it.
 
-`bay cd` writes a directive, and `bay create` writes one when it was asked to
-move the shell. For `bay cd` the wrapper's read is what makes the command
-possible at all, and because it has nothing else to do it checks that the file
-is there before it resolves the bay: a variable that a shell did not export for
-this run would otherwise leave it succeeding with nothing to move.
+`bay cd` writes a directive, and `bay create` and `bay restore` write one when
+they were asked to move the shell. For `bay cd` the wrapper's read is what makes
+the command possible at all, and because it has nothing else to do it checks
+that the file is there before it resolves the bay: a variable that a shell did
+not export for this run would otherwise leave it succeeding with nothing to
+move.
 
-`bay create` has a result of its own, so it decides the move after the bay
-exists and treats a shell that cannot move as a warning rather than a failure.
-The warning names the bay it created, so a reader who sees only stderr still
-knows the command worked. A command that still only has its result, such as
-`bay close` taking the shell with it, must keep working without the variable for
-the same reason.
+A command with a result of its own, such as `bay create` or `bay restore`,
+decides the move after the bay exists and treats a shell that cannot move as a
+warning rather than a failure. The warning names the bay it put in place, so a
+reader who sees only stderr still knows the command worked. A command that still
+only has its result, such as `bay close` taking the shell with it, must keep
+working without the variable for the same reason.
 
 A directive names a directory the command has already confirmed is a bay, so the
 wrapper's `cd` enters a bay rather than an arbitrary path.
@@ -168,7 +169,7 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
 | `bay cd <slug>`, `bay status [slug]`, `bay close [slug]` | Live bay names |
 | `bay add <target> [slug]` | Live bay names, once the target is settled |
 | `bay add <target>` | Project names from the configured libraries, unless the word is written as a URL or a path |
-| `bay restore <name>` | Archive entry names, including their archive date |
+| `bay restore <name>` | Archive entry names, including their archive date. `--cd` and `--no-cd` complete as flags |
 | `bay create <slug>` | Nothing, because the name is new by definition. `--cd` and `--no-cd` complete as flags |
 | `bay shell init <shell>` | Supported shell names |
 

@@ -53,6 +53,11 @@ const TEMPLATE: &str = "\
 # --no-cd override it for one run.
 # cd_after_create = true
 #
+# Whether bay restore moves the shell into the restored bay, which needs the
+# shell integration. Defaults to false, so the shell stays where it is. --cd
+# and --no-cd override it for one run.
+# cd_after_restore = true
+#
 # Directories searched when bay add is given a project name instead of a URL.
 # Entries are searched in the order written and only their immediate children
 # are considered, so a project is found at <path>/<name>. A leading ~ expands
@@ -72,6 +77,7 @@ pub struct Config {
     workbays_root: PathBuf,
     project_library: Vec<PathBuf>,
     cd_after_create: bool,
+    cd_after_restore: bool,
 }
 
 impl Config {
@@ -101,6 +107,15 @@ impl Config {
         self.cd_after_create
     }
 
+    /// Whether `bay restore` moves the shell into the bay it restored.
+    ///
+    /// This is a preference rather than a capability: a run without the shell
+    /// integration still restores the bay and warns that the shell did not
+    /// move. A flag on the command line overrides it for that run.
+    pub fn cd_after_restore(&self) -> bool {
+        self.cd_after_restore
+    }
+
     /// The directories projects are looked up in, in the order they are
     /// searched.
     ///
@@ -124,6 +139,7 @@ struct FileConfig {
     workbays_root: Option<PathBuf>,
     project_library: Vec<FileSource>,
     cd_after_create: Option<bool>,
+    cd_after_restore: Option<bool>,
 }
 
 /// One project library, as written in the configuration file.
@@ -162,6 +178,7 @@ impl Resolved {
             workbays_root: Cow<'a, str>,
             project_library: Vec<Cow<'a, str>>,
             cd_after_create: bool,
+            cd_after_restore: bool,
         }
 
         let view = View {
@@ -176,6 +193,7 @@ impl Resolved {
                     .map(|path| path.to_string_lossy())
                     .collect(),
                 cd_after_create: self.config.cd_after_create,
+                cd_after_restore: self.config.cd_after_restore,
             },
         };
 
@@ -211,6 +229,10 @@ impl Resolved {
         out.push_str(&format!(
             "\ncd_after_create: {}",
             self.config.cd_after_create
+        ));
+        out.push_str(&format!(
+            "\ncd_after_restore: {}",
+            self.config.cd_after_restore
         ));
 
         out
@@ -299,6 +321,7 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
         workbays_root: setting_path(value, WORKBAYS_ROOT_SETTING, home)?,
         project_library,
         cd_after_create: file.cd_after_create.unwrap_or(false),
+        cd_after_restore: file.cd_after_restore.unwrap_or(false),
     })
 }
 
@@ -687,7 +710,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays\nproject_library: (none)\ncd_after_create: false",
+                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays\nproject_library: (none)\ncd_after_create: false\ncd_after_restore: false",
                 path.display()
             )
         );
@@ -743,6 +766,7 @@ mod tests {
         assert!(TEMPLATE.contains("workbays_root"));
         assert!(TEMPLATE.contains("[[project_library]]"));
         assert!(TEMPLATE.contains("cd_after_create"));
+        assert!(TEMPLATE.contains("cd_after_restore"));
 
         let resolved = load_from(path.clone(), home()).expect("loads");
 
@@ -750,7 +774,7 @@ mod tests {
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false\n  }}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false\n  }}\n}}",
                 path.display()
             )
         );
@@ -798,6 +822,7 @@ mod tests {
         for example in [
             "workbays_root = \"~/workbays\"",
             "cd_after_create = true",
+            "cd_after_restore = true",
             "[[project_library]]",
             "path = \"~/src\"",
         ] {
@@ -815,6 +840,7 @@ mod tests {
         // Neither of these is a default, so both prove the examples were read
         // rather than fallen back to from a key in the wrong table.
         assert!(resolved.config.cd_after_create());
+        assert!(resolved.config.cd_after_restore());
         assert_eq!(
             resolved
                 .config
@@ -834,6 +860,7 @@ mod tests {
                 workbays_root: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bays")),
                 project_library: vec![PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/src"))],
                 cd_after_create: false,
+                cd_after_restore: false,
             },
             path: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/config.toml")),
             present: true,
@@ -963,7 +990,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {}\nworkbays_root: /home/woba/workbays\nproject_library:\n  - /mnt/first\n  - /home/woba/second\ncd_after_create: false",
+                "config file: {}\nworkbays_root: /home/woba/workbays\nproject_library:\n  - /mnt/first\n  - /home/woba/second\ncd_after_create: false\ncd_after_restore: false",
                 path.display()
             )
         );
@@ -1013,10 +1040,45 @@ mod tests {
         write_config(&path, "cd_after_create = true\n");
 
         let resolved = load_from(path.clone(), home()).expect("loads");
-        assert!(resolved.describe().ends_with("\ncd_after_create: true"));
+        assert!(resolved.describe().contains("\ncd_after_create: true\n"));
 
         let value: serde_json::Value =
             serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
         assert_eq!(value["config"]["cd_after_create"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn restoring_leaves_the_shell_alone_by_default() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(!resolved.config.cd_after_restore());
+    }
+
+    #[test]
+    fn a_configured_restore_moves_the_shell() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_restore = true\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(resolved.config.cd_after_restore());
+    }
+
+    #[test]
+    fn a_configured_restore_is_reported_by_both_forms() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_restore = true\n");
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+        assert!(resolved.describe().ends_with("\ncd_after_restore: true"));
+
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+        assert_eq!(value["config"]["cd_after_restore"], serde_json::json!(true));
     }
 }
