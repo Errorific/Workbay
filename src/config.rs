@@ -1403,6 +1403,21 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_target_does_not_ask_for_the_move() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_close_target = \"/mnt/scratch\"\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        // Naming a destination says where to go, not that a shell which cannot
+        // be moved is worth reporting, so the default reporting stands.
+        assert_eq!(resolved.config.cd_after_close(), CloseMove::Default);
+        assert!(resolved.config.is_set(Setting::CdAfterCloseTarget));
+        assert!(!resolved.config.is_set(Setting::CdAfterClose));
+    }
+
+    #[test]
     fn a_configured_close_target_expands_a_tilde() {
         let directory = TempDir::new().expect("temp dir");
         let path = path_in(directory.path());

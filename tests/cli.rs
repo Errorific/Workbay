@@ -4945,6 +4945,29 @@ fn close_advises_the_configured_directory_when_the_move_is_declined() {
 }
 
 #[test]
+fn close_stays_quiet_about_a_move_only_the_target_asked_for() {
+    let directory = TempDir::new().expect("temp dir");
+    let elsewhere = directory.path().join("scratch");
+    fs::create_dir_all(&elsewhere).expect("creates the directory to move into");
+    write_config(
+        directory.path(),
+        &format!("cd_after_close_target = \"{}\"\n", elsewhere.display()),
+    );
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    // No directive file, so the shell cannot be moved. Naming a destination is
+    // not asking for the move, so this prints the warning an unconfigured close
+    // prints, with the configured destination named as where to go.
+    let (_, stderr) = success_reporting(&run_from(directory.path(), &bay, &["close", "fix-retry"]));
+
+    assert_eq!(
+        stderr,
+        "warning: the working directory was inside the bay, so it now points into the archive; run cd ~/scratch to leave it\n"
+    );
+}
+
+#[test]
 fn close_refuses_cd_and_no_cd_together() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
