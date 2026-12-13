@@ -6,13 +6,15 @@ use std::time::SystemTime;
 use tempfile::TempDir;
 use workbay::agent;
 
-/// A `bay` command with its configuration, home, and locale isolated.
+/// A `bay` command with its configuration, home, and locale isolated, and no
+/// directive file, so a run is never given one by the environment it inherits.
 fn bay_command(directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bay"));
     command
         .env("XDG_CONFIG_HOME", directory)
         .env("HOME", directory)
-        .env("LC_ALL", "C");
+        .env("LC_ALL", "C")
+        .env_remove("BAY_DIRECTIVE_FILE");
     command
 }
 
@@ -61,6 +63,19 @@ fn write_config(directory: &Path, text: &str) {
     let path = config_path(directory);
     fs::create_dir_all(path.parent().expect("has parent")).expect("creates directory");
     fs::write(path, text).expect("writes file");
+}
+
+/// The file the shell integration creates for a run, which is where a command
+/// writes the directory it wants the shell to change into.
+fn directive_file(directory: &Path) -> PathBuf {
+    let path = directory.join("directive");
+    fs::write(&path, "").expect("creates the file the wrapper makes");
+    path
+}
+
+/// The directory a command wrote into the directive file.
+fn directive_target(path: &Path) -> PathBuf {
+    PathBuf::from(fs::read_to_string(path).expect("reads the directive"))
 }
 
 /// A git command isolated from the user's configuration and identity.
@@ -215,6 +230,22 @@ fn success_reporting(output: &Output) -> (String, String) {
 /// The warning `bay close` prints when it leaves the caller in the archive.
 const CLOSE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it\n";
 
+/// The start of the warning `bay create` prints when it created the bay but the
+/// shell did not move, for the bay these tests create.
+const CREATE_NOT_MOVED_WARNING: &str = "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: ";
+
+/// A JSON record with its creation time replaced.
+///
+/// Two creates of the same bay are a second apart or less, so their records are
+/// the same text apart from the time, which the clock alone decides.
+fn without_created_at(record: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(record).expect("stdout is not JSON");
+    let created_at = value["created_at"]
+        .as_str()
+        .expect("created_at is a string");
+    record.replace(created_at, "CREATED_AT")
+}
+
 /// Reads a string field from the manifest a bay was created with.
 fn manifest_field(bay: &Path, field: &str) -> String {
     let text = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
@@ -353,7 +384,7 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\n",
             path.display(),
             workbays_root(directory.path()).display()
         )
@@ -376,6 +407,7 @@ fn config_show_reports_the_resolved_file_as_json() {
             "config": {
                 "workbays_root": workbays_root(directory.path()),
                 "project_library": [],
+                "cd_after_create": false,
             },
         })
     );
@@ -391,7 +423,7 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root: {}\nproject_library: (none)\n",
+            "config file: {}\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\n",
             path.display(),
             workbays_root(directory.path()).display()
         )
@@ -407,6 +439,7 @@ fn config_show_reports_a_present_file() {
             "config": {
                 "workbays_root": workbays_root(directory.path()),
                 "project_library": [],
+                "cd_after_create": false,
             },
         })
     );
@@ -420,7 +453,9 @@ fn config_show_reports_a_configured_root() {
     let stdout = success(&run_in(directory.path(), &["config", "show"]));
 
     assert!(
-        stdout.ends_with("workbays_root: /mnt/workbays\nproject_library: (none)\n"),
+        stdout.ends_with(
+            "workbays_root: /mnt/workbays\nproject_library: (none)\ncd_after_create: false\n"
+        ),
         "unexpected stdout: {stdout}"
     );
 }
@@ -435,7 +470,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library: (none)\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library: (none)\ncd_after_create: false\n",
             path.display()
         )
     );
@@ -453,6 +488,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
             "config": {
                 "workbays_root": "~/workbays",
                 "project_library": [],
+                "cd_after_create": false,
             },
         })
     );
@@ -472,7 +508,7 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\n",
+            "config file: {} (not found, using defaults)\nworkbays_root: {}\nproject_library: (none)\ncd_after_create: false\n",
             directory
                 .path()
                 .join(".config")
@@ -641,6 +677,250 @@ fn create_prints_the_created_bay_as_json() {
         value.as_object().expect("an object").len(),
         4,
         "unexpected fields: {value}"
+    );
+}
+
+#[test]
+fn create_with_cd_moves_the_shell_into_the_new_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["create", "fix-retry", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        directive_target(&directive),
+        workbays_root(directory.path()).join("fix-retry")
+    );
+}
+
+#[test]
+fn create_moves_the_shell_when_the_configuration_asks_for_it() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_create = true\n");
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["create", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        directive_target(&directive),
+        workbays_root(directory.path()).join("fix-retry")
+    );
+}
+
+#[test]
+fn create_with_no_cd_leaves_the_shell_where_the_configuration_would_move_it() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_create = true\n");
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["create", "fix-retry", "--no-cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a run that declined the move asked the shell to change directory"
+    );
+}
+
+#[test]
+fn create_leaves_the_shell_where_it_is_by_default() {
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["create", "fix-retry"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "an unconfigured create asked the shell to change directory"
+    );
+}
+
+#[test]
+fn create_warns_that_the_shell_did_not_move_and_which_bay_it_created() {
+    let directory = TempDir::new().expect("temp dir");
+
+    // No directive file is in the environment, which is what a run without the
+    // shell integration gets. The bay is still created, so the command succeeds
+    // and the warning has to name the bay for a reader who sees only stderr.
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["create", "fix-retry", "--cd"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "{CREATE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+    assert!(
+        workbays_root(directory.path())
+            .join("fix-retry")
+            .join("workbay.json")
+            .is_file(),
+        "the bay was not created"
+    );
+}
+
+#[test]
+fn create_warns_when_the_configuration_asked_for_a_move_it_could_not_make() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_create = true\n");
+
+    // The warning is about a move that could not happen, not about who asked for
+    // it, so a configured move reports exactly what an explicit one does.
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "{CREATE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+}
+
+#[test]
+fn create_reports_a_directive_variable_that_names_no_usable_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let missing = directory.path().join("missing");
+
+    // The wrapper creates the file before it runs the command, so a variable that
+    // names nothing means no shell is listening for this run, whatever set it.
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &missing)
+            .args(["create", "fix-retry", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "{CREATE_NOT_MOVED_WARNING}{}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+    assert!(!missing.exists(), "create created the directive file");
+}
+
+#[cfg(unix)]
+#[test]
+fn create_warns_when_it_cannot_write_the_directive() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+    fs::set_permissions(&directive, fs::Permissions::from_mode(0o444))
+        .expect("makes the file read-only");
+
+    // A process that bypasses the permission, which includes root, would see the
+    // write succeed, so the test would fail for a reason unrelated to bay.
+    if fs::OpenOptions::new().write(true).open(&directive).is_ok() {
+        eprintln!("skipping: this process can write a read-only file");
+        return;
+    }
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["create", "fix-retry", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert!(
+        stderr.starts_with(&format!(
+            "{CREATE_NOT_MOVED_WARNING}writing the shell directive "
+        )),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains(&directive.display().to_string()),
+        "the warning did not name the directive file: {stderr}"
+    );
+}
+
+#[test]
+fn create_with_cd_leaves_the_json_record_unchanged() {
+    let directory = TempDir::new().expect("temp dir");
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    let plain = success(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--json"],
+    ));
+
+    // The same bay is created twice rather than two bays being compared, so the
+    // record is compared against itself and a second field cannot hide a
+    // difference in the first. Writing the record is not a reason to touch a
+    // directory, so the one the first run created goes.
+    fs::remove_dir_all(&bay).expect("removes the bay");
+    let (moved, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--cd", "--json"],
+    ));
+
+    assert_eq!(without_created_at(&plain), without_created_at(&moved));
+    assert!(
+        stderr.starts_with(CREATE_NOT_MOVED_WARNING),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn create_refuses_cd_and_no_cd_together() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--cd", "--no-cd"],
+    ));
+
+    assert!(
+        stderr.contains("the argument '--cd' cannot be used with '--no-cd'"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        !workbays_root(directory.path()).join("fix-retry").exists(),
+        "a refused command created the bay"
     );
 }
 

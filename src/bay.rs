@@ -148,13 +148,22 @@ pub struct Created {
 }
 
 impl Created {
-    /// Renders the created bay for a person, abbreviating a path below `home`.
-    pub fn describe(&self, home: Option<OsString>) -> String {
+    /// The created bay and where it is, as a clause.
+    ///
+    /// The success line and the warning that the shell did not move both name
+    /// the bay this way, so someone reading either description, or only stderr,
+    /// sees one account of which bay the command created and where it is.
+    pub fn clause(&self, home: Option<OsString>) -> String {
         format!(
-            "✓ Created bay {} at {}",
+            "bay {} at {}",
             self.name.to_string_lossy(),
             abbreviate_home(&self.path, home)
         )
+    }
+
+    /// Renders the created bay for a person, abbreviating a path below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        format!("✓ Created {}", self.clause(home))
     }
 
     /// Renders the created bay as JSON.

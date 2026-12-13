@@ -110,10 +110,9 @@ if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 ```
 
 The line also defines the function `bay cd` needs to move your shell into a
-bay, which is how `bay close` and `bay create` will move the shell themselves
-once that behavior lands. Until then the line is worth adding for completion and
-`bay cd`. Only zsh is supported for now; `bay shell init --help` lists what it
-accepts.
+bay, and `bay create --cd` uses the same function to move it into the bay it
+just created. `bay close` moving the shell is still to come. Only zsh is
+supported for now; `bay shell init --help` lists what it accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
 how to check it works.
 
@@ -131,7 +130,7 @@ The initial command set:
 
 | Command | Purpose |
 |---|---|
-| `bay create <slug>` | Create a bay, its manifest, and its agent instructions |
+| `bay create <slug> [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
@@ -160,6 +159,12 @@ Creating a bay:
 $ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
+
+`bay create --cd` also moves the shell into the new bay, which needs the [shell
+integration](#shell-integration). Setting `cd_after_create = true` in the
+configuration makes that the default, and `--no-cd` overrides it for one run.
+Without the integration the bay is still created and the command warns that the
+shell did not move.
 
 The bay also gets an `AGENTS.md` that primes an agent starting there. See
 [Agent guidance](docs/design/agent-guidance.md).
@@ -305,7 +310,8 @@ whether they are installed.
 User settings live in `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 `~/.config/workbay/config.toml` when it is unset or not an absolute path.
 `workbays_root` sets the directory that holds bays and defaults to
-`~/workbays`.
+`~/workbays`. `cd_after_create` makes `bay create` move the shell into the new
+bay and defaults to `false`.
 
 | Command | Purpose |
 |---|---|

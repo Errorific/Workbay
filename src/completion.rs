@@ -40,6 +40,15 @@ pub const COMPLETE_VAR: &str = "COMPLETE";
 /// command can name a directory for the wrapper to change into.
 pub const DIRECTIVE_FILE_VAR: &str = "BAY_DIRECTIVE_FILE";
 
+/// Why this run has no shell listening for it, and how to install one, as a
+/// clause the error a command fails with and the warning `bay create` prints
+/// both use.
+///
+/// It names the condition and the fix rather than the consequence, because the
+/// two commands report different consequences: one has nothing else to do, and
+/// the other created a bay and left the shell where it was.
+pub const NO_SHELL_REASON: &str = "BAY_DIRECTIVE_FILE is unset or names no usable file; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create";
+
 /// A shell that `bay shell init` prints integration for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum Shell {

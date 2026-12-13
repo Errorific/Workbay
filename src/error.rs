@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::bay::MAX_SLUG_LENGTH;
-use crate::completion::DIRECTIVE_FILE_VAR;
+use crate::completion::NO_SHELL_REASON;
 use crate::manifest::{FILE_NAME, VERSION};
 
 /// A failure that `bay` reports to the user.
@@ -118,9 +118,7 @@ pub enum Error {
 
     /// A command that moves the shell was run with no shell listening for it,
     /// so no directory it named would be entered.
-    #[error(
-        "no shell to move: {DIRECTIVE_FILE_VAR} is unset or names no usable file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create"
-    )]
+    #[error("no shell to move: {NO_SHELL_REASON}")]
     NoShellToMove,
 
     /// The directory a command asked the shell to change into could not be

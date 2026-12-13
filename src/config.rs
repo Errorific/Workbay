@@ -48,6 +48,11 @@ const TEMPLATE: &str = "\
 # the home directory; relative paths are rejected.
 # workbays_root = \"~/workbays\"
 #
+# Whether bay create moves the shell into the new bay, which needs the shell
+# integration. Defaults to false, so the shell stays where it is. --cd and
+# --no-cd override it for one run.
+# cd_after_create = true
+#
 # Directories searched when bay add is given a project name instead of a URL.
 # Entries are searched in the order written and only their immediate children
 # are considered, so a project is found at <path>/<name>. A leading ~ expands
@@ -66,6 +71,7 @@ const TEMPLATE: &str = "\
 pub struct Config {
     workbays_root: PathBuf,
     project_library: Vec<PathBuf>,
+    cd_after_create: bool,
 }
 
 impl Config {
@@ -84,6 +90,15 @@ impl Config {
                 setting: WORKBAYS_ROOT_SETTING,
             })
         }
+    }
+
+    /// Whether `bay create` moves the shell into the bay it created.
+    ///
+    /// This is a preference rather than a capability: a run without the shell
+    /// integration still creates the bay and warns that the shell did not move.
+    /// A flag on the command line overrides it for that run.
+    pub fn cd_after_create(&self) -> bool {
+        self.cd_after_create
     }
 
     /// The directories projects are looked up in, in the order they are
@@ -108,6 +123,7 @@ impl Config {
 struct FileConfig {
     workbays_root: Option<PathBuf>,
     project_library: Vec<FileSource>,
+    cd_after_create: Option<bool>,
 }
 
 /// One project library, as written in the configuration file.
@@ -145,6 +161,7 @@ impl Resolved {
         struct ConfigView<'a> {
             workbays_root: Cow<'a, str>,
             project_library: Vec<Cow<'a, str>>,
+            cd_after_create: bool,
         }
 
         let view = View {
@@ -158,6 +175,7 @@ impl Resolved {
                     .iter()
                     .map(|path| path.to_string_lossy())
                     .collect(),
+                cd_after_create: self.config.cd_after_create,
             },
         };
 
@@ -189,6 +207,11 @@ impl Resolved {
                 }
             }
         }
+
+        out.push_str(&format!(
+            "\ncd_after_create: {}",
+            self.config.cd_after_create
+        ));
 
         out
     }
@@ -275,6 +298,7 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
     Ok(Config {
         workbays_root: setting_path(value, WORKBAYS_ROOT_SETTING, home)?,
         project_library,
+        cd_after_create: file.cd_after_create.unwrap_or(false),
     })
 }
 
@@ -663,7 +687,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays\nproject_library: (none)",
+                "config file: {} (not found, using defaults)\nworkbays_root: /home/woba/workbays\nproject_library: (none)\ncd_after_create: false",
                 path.display()
             )
         );
@@ -718,6 +742,7 @@ mod tests {
         );
         assert!(TEMPLATE.contains("workbays_root"));
         assert!(TEMPLATE.contains("[[project_library]]"));
+        assert!(TEMPLATE.contains("cd_after_create"));
 
         let resolved = load_from(path.clone(), home()).expect("loads");
 
@@ -725,9 +750,77 @@ mod tests {
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": []\n  }}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false\n  }}\n}}",
                 path.display()
             )
+        );
+    }
+
+    /// Whether an uncommented template line is a setting rather than prose.
+    ///
+    /// The template's prose is comment lines too, so only a line that starts a
+    /// table or assigns a key can be uncommented and parsed.
+    fn is_setting(line: &str) -> bool {
+        if line.starts_with("[[") {
+            return true;
+        }
+
+        match line.split_once('=') {
+            Some((key, _)) => {
+                let key = key.trim();
+                !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            }
+            None => false,
+        }
+    }
+
+    #[test]
+    fn every_example_in_the_seeded_file_is_read_as_the_setting_it_documents() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        seed_at(&path).expect("seeds");
+
+        // Uncommenting every example is how a person starts from the seeded file.
+        // A key written below a table would be read as part of that table and be
+        // silently ignored, so the examples are read back as the settings they
+        // name. It transforms what seeding wrote, so the file a person starts
+        // from is the file under test.
+        let seeded = fs::read_to_string(&path).expect("reads the seeded file");
+        let uncommented: String = seeded
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(setting) if is_setting(setting) => setting,
+                _ => line,
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+
+        for example in [
+            "workbays_root = \"~/workbays\"",
+            "cd_after_create = true",
+            "[[project_library]]",
+            "path = \"~/src\"",
+        ] {
+            // The whole line, because a line that was left commented still holds
+            // the example after its `# ` prefix.
+            assert!(
+                uncommented.lines().any(|line| line == example),
+                "{example} was not uncommented, so nothing here checks it"
+            );
+        }
+        write_config(&path, &uncommented);
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        // Neither of these is a default, so both prove the examples were read
+        // rather than fallen back to from a key in the wrong table.
+        assert!(resolved.config.cd_after_create());
+        assert_eq!(
+            resolved
+                .config
+                .absolute_project_library()
+                .expect("absolute"),
+            [PathBuf::from(HOME).join("src")]
         );
     }
 
@@ -740,6 +833,7 @@ mod tests {
             config: Config {
                 workbays_root: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bays")),
                 project_library: vec![PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/src"))],
+                cd_after_create: false,
             },
             path: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/config.toml")),
             present: true,
@@ -869,7 +963,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {}\nworkbays_root: /home/woba/workbays\nproject_library:\n  - /mnt/first\n  - /home/woba/second",
+                "config file: {}\nworkbays_root: /home/woba/workbays\nproject_library:\n  - /mnt/first\n  - /home/woba/second\ncd_after_create: false",
                 path.display()
             )
         );
@@ -889,5 +983,40 @@ mod tests {
             value["config"]["project_library"],
             serde_json::json!(["/mnt/first"])
         );
+    }
+
+    #[test]
+    fn creating_leaves_the_shell_alone_by_default() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(!resolved.config.cd_after_create());
+    }
+
+    #[test]
+    fn a_configured_create_moves_the_shell() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_create = true\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert!(resolved.config.cd_after_create());
+    }
+
+    #[test]
+    fn a_configured_create_is_reported_by_both_forms() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "cd_after_create = true\n");
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+        assert!(resolved.describe().ends_with("\ncd_after_create: true"));
+
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+        assert_eq!(value["config"]["cd_after_create"], serde_json::json!(true));
     }
 }

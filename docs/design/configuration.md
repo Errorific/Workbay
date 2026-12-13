@@ -31,6 +31,7 @@ configuration.
 |---|---|---|
 | `workbays_root` | `~/workbays` | The directory that holds bays |
 | `project_library` | empty | Project libraries searched when `bay add` is given a project name |
+| `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
 
 A setting written in the file replaces its default. `bay config show` reports
 the effective value, so a consumer never has to know the defaults itself. A
@@ -64,6 +65,26 @@ an entry without one is an error that names its position.
 
 The default is no libraries at all, so `bay add <name>` reports that none is
 configured rather than searching anywhere.
+
+### `cd_after_create`
+
+Whether `bay create` moves the shell into the bay it created, which is the
+thing `bay cd` does for a bay that already exists:
+
+```toml
+cd_after_create = true
+```
+
+The move needs the [shell integration](shell-integration.md), so this is a
+preference rather than a capability. A run without the integration still
+creates the bay and warns that the shell did not move, naming the bay it
+created. `bay create --cd` asks for the move for one run and `bay create
+--no-cd` declines it, so a configured default can be overridden either way
+without editing the file. The two flags together are refused as a malformed
+command.
+
+The default is `false`, so a shell stays where it is after `bay create` until
+the setting or the flag asks otherwise.
 
 ### Path syntax
 
@@ -117,9 +138,9 @@ command whose output is long enough for it to matter.
 
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
-`workbays_root` and of a `project_library` entry. It creates missing
-directories. It refuses to overwrite an existing file and exits with an error
-that names the file.
+`workbays_root`, of `cd_after_create`, and of a `project_library` entry. It
+creates missing directories. It refuses to overwrite an existing file and exits
+with an error that names the file.
 
 `--json` prints the path it created:
 
@@ -140,6 +161,7 @@ $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root: /home/woba/workbays
 project_library: (none)
+cd_after_create: false
 ```
 
 With libraries configured, each is listed in the order it is searched:
@@ -151,6 +173,7 @@ workbays_root: /home/woba/workbays
 project_library:
   - /home/woba/src
   - /home/woba/src/z
+cd_after_create: false
 ```
 
 When the home directory is unusable, the setting is shown as written:
@@ -160,6 +183,7 @@ $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root: ~/workbays (unexpanded: HOME is not set to an absolute path)
 project_library: (none)
+cd_after_create: false
 ```
 
 `--json` prints the same information for tools:
@@ -172,7 +196,8 @@ project_library: (none)
     "workbays_root": "/home/woba/workbays",
     "project_library": [
       "/home/woba/src"
-    ]
+    ],
+    "cd_after_create": false
   }
 }
 ```

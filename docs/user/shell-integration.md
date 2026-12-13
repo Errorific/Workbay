@@ -34,7 +34,8 @@ accepts.
 | `bay add <project> <TAB>` | Live bay names |
 | `bay restore <TAB>` | Archived bay names, including their archive date |
 
-Nothing completes for `bay create`, because the name is one you are inventing.
+Nothing completes for the name `bay create` takes, because that is a name you
+are inventing. Its flags complete like any other command's.
 
 The values are read from your configuration and directories at the moment you
 press TAB, so a bay you just created appears without doing anything else.
@@ -67,6 +68,22 @@ It is silent on success, and it fails when the integration is not there,
 including for `command bay cd` and for any script or agent, because nothing
 would change directory. That is the command to use after `bay close` has left
 the shell inside the archive.
+
+`bay create` moves the shell into the bay it created when you ask it to, either
+with `--cd` or by setting `cd_after_create = true` in your configuration. It
+stays put by default, and `--no-cd` overrides the setting for one run:
+
+```console
+$ bay create fix-retry --cd
+✓ Created bay fix-retry at ~/workbays/fix-retry
+$ pwd
+/Users/woba/workbays/fix-retry
+```
+
+Unlike `bay cd`, it does not fail when the integration is not there: the bay is
+created either way, so the command succeeds and warns that the shell did not
+move. That warning is worth reading in a script or an agent, which have no shell
+to move and can pass `--no-cd` to say so.
 
 ## Check it works
 
