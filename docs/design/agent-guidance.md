@@ -190,8 +190,9 @@ subcommand runs with its working directory in a bay that may later be archived.
 `--force` it refuses anything else, and the refusal names the command the state
 calls for: `bay skills update` for an older stub, and `--force` for a newer
 stub or a file it cannot account for. With `--force` it replaces a file, an
-empty directory where the file belongs, or a link that does not resolve to a
-regular file. A directory holding anything is refused.
+empty directory where the file belongs, a link that does not resolve to a
+regular file, or anything else occupying the skill's own directory. A directory
+holding anything is refused.
 
 `update` writes an older stub, writes nothing for a current one, and reports a
 missing one as not installed without changing anything. It refuses a newer stub
@@ -200,12 +201,13 @@ an unexpected file without `--force` as well.
 
 `remove` reports a missing stub as a success that says it is not installed, so
 cleanup can be scripted. It deletes a current or older stub, and it deletes a
-directory where the stub belongs when that directory is empty. It refuses a
-newer stub or an unexpected file without `--force`; `--force` behaves as it does
-for `update`, and deletes the file rather than replacing it. A directory holding
-anything is refused, as it is by `install`. The record and the human line name
-the path that was removed, which is the store's skill directory when that
-directory was the link.
+directory where the stub belongs when that directory is empty. It also deletes a
+file that occupies the skill's own directory, since no stub can be there. It
+refuses a newer stub or an unexpected file without `--force`; `--force` behaves
+as it does for `update`, and deletes the file rather than replacing it. A
+directory holding anything is refused, as it is by `install`. The record and the
+human line name the path that was removed, which is the store's skill directory
+when that directory was the link.
 
 `install`, `update` and `remove` work through the bundled stubs in bundle order
 and stop at the first failure. A refusal for one skill leaves the skills after it
@@ -247,7 +249,9 @@ to run from a coordinator or another command with no terminal to answer a prompt
 
 Because `bay skills update` stops at the first refusal, a newer or unrecognised
 stub blocks the skills after it. `bay skills install --force` writes every
-bundled stub whatever is there, so it clears that block in one run.
+bundled stub it can replace, so it clears that block in one run, with the one
+exception above: a directory holding other files has to be cleared by hand
+first. The `bay create` warning names that fallback.
 
 ## Deferred
 

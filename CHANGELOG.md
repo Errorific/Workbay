@@ -94,10 +94,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now refused by `bay skills update` and `bay skills remove` instead of being
   overwritten. `bay skills install --force` replaces such a file and
   `bay skills remove --force` deletes it, including an empty directory where the
-  stub belongs or a link that does not resolve to a regular file. A directory
-  holding anything is still refused, because `bay` never deletes a directory
-  recursively. An installed stub whose revision matches the bundled one but
-  whose text differs is one of the files `bay` cannot account for.
+  stub belongs, a link that does not resolve to a regular file, or anything else
+  occupying the skill's own directory. A directory holding anything is still
+  refused, because `bay` never deletes a directory recursively. An installed
+  stub whose revision matches the bundled one but whose text differs is one of
+  the files `bay` cannot account for.
 
 ## [0.1.0] - 2026-12-02
 

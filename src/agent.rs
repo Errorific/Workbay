@@ -543,11 +543,18 @@ fn inspect(skill: &Skill, root: &Path) -> State {
         Err(source) if source.kind() == io::ErrorKind::NotFound => {
             // A link whose target is gone occupies the path without holding a
             // skill, and only `remove` can take the link away.
-            if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            if is_dangling_link(&path) {
                 State::Unexpected {
                     path,
                     revision: None,
                     reason: "the file is a symbolic link whose target is missing".to_owned(),
+                }
+            } else if path.parent().is_some_and(is_dangling_link) {
+                State::Unexpected {
+                    path,
+                    revision: None,
+                    reason: "the skill directory is a symbolic link whose target is missing"
+                        .to_owned(),
                 }
             } else {
                 State::Missing { path }
@@ -559,6 +566,12 @@ fn inspect(skill: &Skill, root: &Path) -> State {
             reason: format!("the file could not be read: {source}"),
         },
     }
+}
+
+/// Whether `path` is a symbolic link whose target is missing.
+fn is_dangling_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        && fs::metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
 /// Classifies the file installed at a bundled skill's path.
@@ -795,7 +808,8 @@ fn remove(skill: &Skill, root: &Path, force: bool) -> Result<Removed, Error> {
 /// and leaves the target alone, so there is no empty directory left to tidy. A
 /// linked `SKILL.md` is unlinked the same way. A directory where the file belongs
 /// is removed with `remove_dir`, which is non-recursive: a directory holding
-/// anything is refused rather than emptied.
+/// anything is refused rather than emptied. Anything else occupying the skill's
+/// own directory, such as a file, is removed, since no stub can be there.
 ///
 /// Returns the path that was removed, which is the store's skill directory when
 /// that is what was linked.
@@ -803,13 +817,18 @@ fn remove_installed_stub(path: &Path) -> Result<PathBuf, Error> {
     let directory = path.parent();
 
     if let Some(directory) = directory
-        && fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        && let Ok(metadata) = fs::symlink_metadata(directory)
     {
-        fs::remove_file(directory).map_err(|source| Error::RemoveSkill {
-            path: directory.to_path_buf(),
-            source,
-        })?;
-        return Ok(directory.to_path_buf());
+        // An occupied skill directory is a link bay unlinks, or something that
+        // is not a directory at all, which only `--force` reaches because the
+        // state is unexpected.
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            fs::remove_file(directory).map_err(|source| Error::RemoveSkill {
+                path: directory.to_path_buf(),
+                source,
+            })?;
+            return Ok(directory.to_path_buf());
+        }
     }
 
     let metadata = fs::symlink_metadata(path).map_err(|source| Error::RemoveSkill {
@@ -837,17 +856,29 @@ fn remove_installed_stub(path: &Path) -> Result<PathBuf, Error> {
 }
 
 fn write_skill(path: &Path, skill: &Skill) -> Result<(), Error> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory).map_err(|source| Error::WriteSkill {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    }
-
     let write_error = |source| Error::WriteSkill {
         path: path.to_path_buf(),
         source,
     };
+
+    if let Some(directory) = path.parent() {
+        if let Ok(metadata) = fs::symlink_metadata(directory) {
+            // A link that resolves to a directory is kept, so a store managed by
+            // a dotfile tool keeps its link. A link whose target is gone, a link
+            // to something that is not a directory, and anything else occupying
+            // the path are replaced so the stub has a directory to live in. Only
+            // `install --force` reaches this, because the state is unexpected.
+            let usable = if metadata.file_type().is_symlink() {
+                fs::metadata(directory).is_ok_and(|target| target.is_dir())
+            } else {
+                metadata.is_dir()
+            };
+            if !usable {
+                fs::remove_file(directory).map_err(write_error)?;
+            }
+        }
+        fs::create_dir_all(directory).map_err(write_error)?;
+    }
 
     // A link that resolves to a regular file is written through, so a store
     // managed by a dotfile tool keeps its link. A link that resolves to nothing,
@@ -937,7 +968,7 @@ fn stale_warning(skill: &Skill, state: &State, home: Option<OsString>) -> Option
             bay_version()
         )),
         State::Unexpected { reason, .. } => Some(format!(
-            "the installed {} skill at {} is unrecognised ({reason}); run bay skills install --force to replace it",
+            "the installed {} skill at {} is unrecognised ({reason}); run bay skills install --force to replace it, or remove the path by hand when --force cannot",
             skill.name,
             abbreviate_home(state.path(), home)
         )),
@@ -1294,6 +1325,47 @@ mod tests {
             State::Unexpected { revision: None, reason, .. }
                 if reason.contains("target is missing")
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_reports_a_dangling_skill_directory_link() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
+        fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+            .expect("creates the skills directory");
+        symlink(directory.path().join("missing"), &skill_directory)
+            .expect("creates the directory link");
+
+        let reported = status(&root);
+
+        assert!(matches!(
+            &reported[0].state,
+            State::Unexpected { revision: None, reason, .. }
+                if reason.contains("skill directory is a symbolic link whose target is missing")
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_reports_a_directory_link_without_a_stub_as_missing() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let dotfiles = directory.path().join("dotfiles").join(workbay().name);
+        fs::create_dir_all(&dotfiles).expect("creates the target directory");
+        let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
+        fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+            .expect("creates the skills directory");
+        symlink(&dotfiles, &skill_directory).expect("creates the directory link");
+
+        let reported = status(&root);
+
+        assert!(matches!(reported[0].state, State::Missing { .. }));
     }
 
     #[test]
@@ -1775,6 +1847,54 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn remove_unlinks_a_dangling_skill_directory_link() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
+        fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+            .expect("creates the skills directory");
+        symlink(directory.path().join("missing"), &skill_directory)
+            .expect("creates the directory link");
+
+        let error = remove_all(&root, false).expect_err("refuses");
+        assert!(matches!(error, Error::SkillUnexpectedNotRemoved { .. }));
+
+        let removed = remove_all(&root, true).expect("removes");
+
+        assert!(removed[0].removed);
+        assert_eq!(removed[0].path, skill_directory);
+        assert!(
+            fs::symlink_metadata(&skill_directory).is_err(),
+            "the dangling directory link is still there"
+        );
+        assert!(root.join(SKILLS_DIRECTORY).is_dir());
+    }
+
+    #[test]
+    fn remove_deletes_a_file_at_the_skill_directory_with_force() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
+        fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+            .expect("creates the skills directory");
+        fs::write(&skill_directory, "not a directory")
+            .expect("writes a file at the directory path");
+
+        let error = remove_all(&root, false).expect_err("refuses");
+        assert!(matches!(error, Error::SkillUnexpectedNotRemoved { .. }));
+
+        let removed = remove_all(&root, true).expect("removes");
+
+        assert!(removed[0].removed);
+        assert_eq!(removed[0].path, skill_directory);
+        assert!(!skill_directory.exists());
+        assert!(root.join(SKILLS_DIRECTORY).is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn install_replaces_a_dangling_symlink() {
         use std::os::unix::fs::symlink;
 
@@ -1838,16 +1958,74 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn write_skill_reports_a_directory_that_cannot_be_created() {
+    fn install_replaces_a_dangling_skill_directory_link_with_force() {
+        use std::os::unix::fs::symlink;
+
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
         let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
         fs::create_dir_all(skill_directory.parent().expect("has a parent"))
             .expect("creates the skills directory");
-        fs::write(&skill_directory, "not a directory").expect("writes a file");
+        symlink(directory.path().join("missing"), &skill_directory)
+            .expect("creates the directory link");
 
-        let path = skill_directory.join(SKILL_FILE_NAME);
+        let error = install_all(&root, false).expect_err("refuses");
+        assert!(matches!(error, Error::SkillUnexpected { .. }));
+        assert!(
+            fs::symlink_metadata(&skill_directory)
+                .expect("reads the link")
+                .file_type()
+                .is_symlink(),
+            "a refused install changed the link"
+        );
+
+        let installed = install_all(&root, true).expect("installs");
+
+        assert!(installed[0].changed);
+        let metadata = fs::symlink_metadata(&skill_directory).expect("reads the directory");
+        assert!(metadata.is_dir());
+        assert!(!metadata.file_type().is_symlink());
+        assert_eq!(
+            fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
+            workbay().stub
+        );
+    }
+
+    #[test]
+    fn install_replaces_a_file_at_the_skill_directory_with_force() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
+        fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+            .expect("creates the skills directory");
+        fs::write(&skill_directory, "not a directory")
+            .expect("writes a file at the directory path");
+
+        let error = install_all(&root, false).expect_err("refuses");
+        assert!(matches!(error, Error::SkillUnexpected { .. }));
+        assert!(skill_directory.is_file());
+
+        let installed = install_all(&root, true).expect("installs");
+
+        assert!(installed[0].changed);
+        assert!(skill_directory.is_dir());
+        assert_eq!(
+            fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
+            workbay().stub
+        );
+    }
+
+    #[test]
+    fn write_skill_reports_a_directory_that_cannot_be_created() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let skills_directory = root.join(SKILLS_DIRECTORY);
+        fs::create_dir_all(&root).expect("creates the store");
+        fs::write(&skills_directory, "not a directory").expect("writes a file at the skills path");
+
+        let path = skills_directory.join(workbay().name).join(SKILL_FILE_NAME);
         let error = write_skill(&path, workbay()).expect_err("fails");
 
         assert!(matches!(error, Error::WriteSkill { .. }));

@@ -6052,7 +6052,32 @@ fn create_warns_when_the_installed_stub_is_unrecognised() {
     assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
     assert_eq!(
         stderr,
-        "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the file has no readable frontmatter); run bay skills install --force to replace it\n"
+        "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the file has no readable frontmatter); run bay skills install --force to replace it, or remove the path by hand when --force cannot\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn create_warns_when_the_skill_directory_link_is_dangling() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TempDir::new().expect("temp dir");
+    let skill_directory = directory
+        .path()
+        .join(".agents")
+        .join("skills")
+        .join(workbay().name);
+    fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+        .expect("creates the skills directory");
+    symlink(directory.path().join("missing"), &skill_directory)
+        .expect("creates the directory link");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the skill directory is a symbolic link whose target is missing); run bay skills install --force to replace it, or remove the path by hand when --force cannot\n"
     );
 }
 
@@ -6075,8 +6100,8 @@ fn create_warns_for_every_unrecognised_stub() {
     assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
     assert_eq!(
         stderr,
-        "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the file has no readable frontmatter); run bay skills install --force to replace it\n\
-         warning: the installed working-in-a-bay skill at ~/.agents/skills/working-in-a-bay/SKILL.md is unrecognised (the file records revision \"one\", which is not an integer); run bay skills install --force to replace it\n"
+        "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the file has no readable frontmatter); run bay skills install --force to replace it, or remove the path by hand when --force cannot\n\
+         warning: the installed working-in-a-bay skill at ~/.agents/skills/working-in-a-bay/SKILL.md is unrecognised (the file records revision \"one\", which is not an integer); run bay skills install --force to replace it, or remove the path by hand when --force cannot\n"
     );
 }
 
