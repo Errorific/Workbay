@@ -51,6 +51,16 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Move the shell into a bay
+    ///
+    /// This needs the shell integration, which is the line `bay shell init zsh`
+    /// prints: a command cannot change the working directory of the shell that
+    /// ran it, so the integration changes directory after the command finishes.
+    Cd {
+        /// Bay to move the shell into
+        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
+        slug: String,
+    },
     /// List the bays in the workbays root, or the archived bays
     List {
         /// List archived bays instead of live ones
@@ -257,6 +267,18 @@ impl Cli {
                         bay::abbreviate_home(source, env::var_os("HOME"))
                     );
                 }
+            }
+            Command::Cd { slug } => {
+                // A name is validated before anything else, as it is by every
+                // command that takes one.
+                let slug = bay::Slug::parse(&slug)?;
+
+                // A shell without the integration has nowhere to move, so it is
+                // reported before the configuration is read: the command cannot
+                // do what it was asked whatever the bay turns out to be.
+                let directive = completion::directive_file()?;
+                let (_, _, path) = target(Some(slug.as_str()))?;
+                completion::write_directive(&directive, &path)?;
             }
             Command::List { archived, json } => {
                 let resolved = config::load()?;

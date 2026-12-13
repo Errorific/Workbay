@@ -29,7 +29,7 @@ accepts.
 
 | Type | Completes |
 |---|---|
-| `bay status <TAB>`, `bay close <TAB>` | Live bay names |
+| `bay cd <TAB>`, `bay status <TAB>`, `bay close <TAB>` | Live bay names |
 | `bay add <TAB>` | Project names from your libraries, with the library each comes from |
 | `bay add <project> <TAB>` | Live bay names |
 | `bay restore <TAB>` | Archived bay names, including their archive date |
@@ -52,6 +52,21 @@ because that is the only way a command can change the shell's working directory.
 
 `type bay` reports the function, and `which bay` still reports the binary. If
 you want to bypass the function, `command bay` does it.
+
+`bay cd <slug>` moves the shell into a bay. The command runs, and the directory
+change happens after it finishes, which is the only way a command can move the
+shell that ran it:
+
+```console
+$ bay cd fix-retry
+$ pwd
+/Users/woba/workbays/fix-retry
+```
+
+It is silent on success, and it fails when the integration is not there,
+including for `command bay cd` and for any script or agent, because nothing
+would change directory. That is the command to use after `bay close` has left
+the shell inside the archive.
 
 ## Check it works
 

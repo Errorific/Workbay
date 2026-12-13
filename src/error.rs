@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::bay::MAX_SLUG_LENGTH;
+use crate::completion::DIRECTIVE_FILE_VAR;
 use crate::manifest::{FILE_NAME, VERSION};
 
 /// A failure that `bay` reports to the user.
@@ -110,6 +111,22 @@ pub enum Error {
     /// The bay's manifest could not be read.
     #[error("reading manifest {}: {source}", path.display())]
     ReadManifest {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A command that moves the shell was run without the shell integration,
+    /// so no directory it named would be entered.
+    #[error(
+        "no shell to move: {DIRECTIVE_FILE_VAR} is not set, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh"
+    )]
+    NoShellToMove,
+
+    /// The directory a command asked the shell to change into could not be
+    /// written for it.
+    #[error("writing the shell directive {}: {source}", path.display())]
+    WriteDirective {
         path: PathBuf,
         #[source]
         source: io::Error,

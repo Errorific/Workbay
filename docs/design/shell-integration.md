@@ -132,17 +132,21 @@ writes into a file that exists for its own run only.
 | An empty or absent file means no movement | A command that has nothing to say says nothing |
 | An unset or empty variable means no movement | The binary runs without a wrapper, and a wrapper that could not make a file exports no variable rather than an empty one |
 | One directive per run, last write wins | The wrapper acts once, after the command finishes |
-| A command must not fail because the variable is unset | The binary runs without a wrapper too, and then has no shell to move |
+| A command whose only job is to move the shell fails when the variable is unset | `bay cd` can do nothing else, so it reports the missing integration rather than succeeding without moving |
+| A command with a result of its own must not fail because the variable is unset | It still has something to report, and the shell moving is a bonus; `bay close` and `bay create` taking the shell with them must keep working without one |
 
 A file is used rather than the command's output so that `bay`'s human output and
 its `--json` records stay exactly what they are. stdout is a contract; a side
 channel for the shell is not part of it.
 
-No command writes a directive today. The wrapper reads one so that the contract
-has one implementation, and the commands that will use it -- `bay cd`, and
-`bay close` and `bay create` moving the shell instead of warning about it --
-land into a defined shape. Until then the wrapper is a pass-through that
-completes correctly.
+`bay cd` writes a directive. It is the only command that does so, and the
+wrapper's read of it is what makes the command possible. A command that has a
+result of its own and also wants to move the shell, such as `bay close` or `bay
+create` after they take the shell with them, must keep working without the
+variable, because its output is still worth having.
+
+A directive names a directory the command has already confirmed is a bay, so the
+wrapper's `cd` enters a bay rather than an arbitrary path.
 
 ## Completion
 
@@ -153,7 +157,7 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
 
 | Command line | Values offered |
 |---|---|
-| `bay status [slug]`, `bay close [slug]` | Live bay names |
+| `bay cd <slug>`, `bay status [slug]`, `bay close [slug]` | Live bay names |
 | `bay add <target> [slug]` | Live bay names, once the target is settled |
 | `bay add <target>` | Project names from the configured libraries, unless the word is written as a URL or a path |
 | `bay restore <name>` | Archive entry names, including their archive date |

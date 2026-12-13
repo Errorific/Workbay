@@ -109,11 +109,11 @@ then start a new shell:
 if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 ```
 
-The line also defines the function a command needs to change your shell's
-working directory, which is how `bay cd`, and `bay close` and `bay create`
-taking the shell with them, will work. A command that does that has not landed
-yet, so the line is worth adding for completion alone. Only zsh is supported for
-now; `bay shell init --help` lists what it accepts.
+The line also defines the function `bay cd` needs to move your shell into a
+bay, which is how `bay close` and `bay create` will move the shell themselves
+once they land. Until then the line is worth adding for completion and
+`bay cd`. Only zsh is supported for now; `bay shell init --help` lists what it
+accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
 how to check it works.
 
@@ -134,6 +134,7 @@ The initial command set:
 | `bay create <slug>` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
+| `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [slug]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name>` | Put an archived bay back in the workbays root |
@@ -222,6 +223,19 @@ git command and reports no project status. A directory that is not a bay is
 reported on stderr rather than listed, and a missing root is an empty listing
 rather than an error.
 
+Moving the shell into a bay takes its name, and needs the shell integration
+installed:
+
+```console
+$ bay cd fix-retry
+$ pwd
+/home/woba/workbays/fix-retry
+```
+
+It prints nothing, because the shell being in the bay is the report. Without the
+integration there is no shell to move, so the command fails and names the line
+to install.
+
 Closing it moves it out of the way rather than deleting it, so a mistake costs
 a restore rather than the work. It refuses while a project still holds work that
 is not stored anywhere else, naming what it found:
@@ -252,7 +266,8 @@ $ bay restore 20261117T221412Z-fix-retry
 The bay returns under the name it had before the archive date, and the command
 refuses if something already holds that name.
 
-Every command will offer `--json` output for tools and agents.
+Commands that report a result accept `--json` for tools and agents. `bay cd`
+reports no result of its own, so it has no record.
 
 ### Agent guidance
 

@@ -189,6 +189,15 @@ fn close_completes_bay_names() {
 }
 
 #[test]
+fn cd_completes_bay_names() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    create_bay(directory.path(), "beta");
+
+    assert_eq!(complete(directory.path(), &["bay", "cd", "a"]), ["alpha"]);
+}
+
+#[test]
 fn create_completes_nothing() {
     let directory = TempDir::new().expect("creates a temporary directory");
     create_bay(directory.path(), "alpha");
@@ -409,6 +418,120 @@ fn shell_init_rejects_a_shell_it_does_not_support() {
     assert!(
         reported.contains("[possible values: zsh]"),
         "expected the supported shells to be reported: {reported}"
+    );
+}
+
+#[test]
+fn cd_writes_the_bay_directory_for_the_shell() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+    let directive = directory.path().join("directive");
+    fs::write(&directive, "").expect("creates the file the wrapper makes");
+
+    let output = bay_command(directory.path())
+        .env("BAY_DIRECTIVE_FILE", &directive)
+        .args(["cd", "alpha"])
+        .output()
+        .expect("failed to run bay");
+
+    // `cd` says nothing on stdout: the shell moving is the report, and stdout
+    // stays the contract it is for every other command.
+    assert!(
+        success(&output).is_empty(),
+        "cd printed to the command's output"
+    );
+    assert_eq!(
+        PathBuf::from(fs::read_to_string(&directive).expect("reads the directive")),
+        workbays_root(directory.path()).join("alpha")
+    );
+}
+
+#[test]
+fn cd_without_the_shell_integration_reports_it() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+
+    // No bay is created, so the report proves the missing integration is decided
+    // before the bay is resolved: a shell that cannot move has no use for a
+    // configuration error or a bay that is not there.
+    let output = bay_command(directory.path())
+        .env_remove("BAY_DIRECTIVE_FILE")
+        .args(["cd", "alpha"])
+        .output()
+        .expect("failed to run bay");
+
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    assert!(
+        output.stdout.is_empty(),
+        "cd printed to the command's output"
+    );
+    let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert!(
+        reported.contains("no shell to move: BAY_DIRECTIVE_FILE is not set"),
+        "expected the missing integration to be reported: {reported}"
+    );
+    assert!(
+        reported.contains("bay shell init zsh"),
+        "expected the install line to be named: {reported}"
+    );
+}
+
+#[test]
+fn cd_validates_the_slug_before_the_shell() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+
+    let output = bay_command(directory.path())
+        .env_remove("BAY_DIRECTIVE_FILE")
+        .args(["cd", "../elsewhere"])
+        .output()
+        .expect("failed to run bay");
+
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert!(
+        reported.contains("invalid slug"),
+        "expected the slug to be reported: {reported}"
+    );
+}
+
+#[test]
+fn cd_of_a_bay_that_is_not_there_writes_no_directive() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    let directive = directory.path().join("directive");
+    fs::write(&directive, "").expect("creates the file the wrapper makes");
+
+    let output = bay_command(directory.path())
+        .env("BAY_DIRECTIVE_FILE", &directive)
+        .args(["cd", "missing"])
+        .output()
+        .expect("failed to run bay");
+
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert!(
+        reported.contains("no bay at"),
+        "expected the missing bay to be reported: {reported}"
+    );
+    assert_eq!(
+        fs::read_to_string(&directive).expect("reads the directive"),
+        "",
+        "a failed cd asked the shell to move"
+    );
+}
+
+#[test]
+fn cd_takes_no_json_record() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    // A command that only works inside the shell integration has no consumer
+    // for a record, so it accepts none and stdout stays empty.
+    let output = run_in(directory.path(), &["cd", "alpha", "--json"]);
+
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let reported = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert!(
+        reported.contains("unexpected argument '--json'"),
+        "expected --json to be refused: {reported}"
     );
 }
 
@@ -750,6 +873,42 @@ print -r -- "directory: $PWD"
     assert!(
         !Path::new(&directive).exists(),
         "the wrapper left the temporary file behind: {directive}"
+    );
+}
+
+#[test]
+fn the_wrapper_changes_directory_into_a_bay() {
+    if !have_zsh() {
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    // The command the shell moves for has to be the real one: the wrapper's
+    // stub tests cover its failure paths, and this covers the two halves of the
+    // directive contract meeting.
+    let output = run_in_zsh(
+        directory.path(),
+        r#"
+eval "$(bay shell init zsh)"
+bay cd alpha
+print -r -- "status: $?"
+print -r -- "directory: $PWD"
+"#,
+    );
+
+    let reported = success(&output);
+    assert!(
+        reported.contains("status: 0"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!(
+            "directory: {}",
+            workbays_root(directory.path()).join("alpha").display()
+        )),
+        "the shell did not move into the bay: {reported}"
     );
 }
 
