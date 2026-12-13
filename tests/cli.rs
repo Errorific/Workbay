@@ -230,6 +230,10 @@ fn success_reporting(output: &Output) -> (String, String) {
 /// The warning `bay close` prints when it leaves the caller in the archive.
 const CLOSE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was inside the bay, so it now points into the archive; run cd ~ to leave it\n";
 
+/// The start of the warning `bay create` prints when it created the bay but the
+/// shell did not move, for the bay these tests create.
+const CREATE_NOT_MOVED_WARNING: &str = "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: ";
+
 /// Reads a string field from the manifest a bay was created with.
 fn manifest_field(bay: &Path, field: &str) -> String {
     let text = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
@@ -766,7 +770,7 @@ fn create_warns_that_the_shell_did_not_move_and_which_bay_it_created() {
     assert_eq!(
         stderr,
         format!(
-            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: {}\n",
+            "{CREATE_NOT_MOVED_WARNING}{}\n",
             workbay::completion::NO_SHELL_REASON
         )
     );
@@ -792,7 +796,7 @@ fn create_warns_when_the_configuration_asked_for_a_move_it_could_not_make() {
     assert_eq!(
         stderr,
         format!(
-            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: {}\n",
+            "{CREATE_NOT_MOVED_WARNING}{}\n",
             workbay::completion::NO_SHELL_REASON
         )
     );
@@ -817,7 +821,7 @@ fn create_reports_a_directive_variable_that_names_no_usable_file() {
     assert_eq!(
         stderr,
         format!(
-            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: {}\n",
+            "{CREATE_NOT_MOVED_WARNING}{}\n",
             workbay::completion::NO_SHELL_REASON
         )
     );
@@ -851,9 +855,9 @@ fn create_warns_when_it_cannot_write_the_directive() {
 
     assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
     assert!(
-        stderr.starts_with(
-            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: writing the shell directive "
-        ),
+        stderr.starts_with(&format!(
+            "{CREATE_NOT_MOVED_WARNING}writing the shell directive "
+        )),
         "unexpected stderr: {stderr}"
     );
     assert!(
@@ -879,9 +883,7 @@ fn create_keeps_the_shell_warning_off_json_stdout() {
         "unexpected fields: {value}"
     );
     assert!(
-        stderr.starts_with(
-            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory"
-        ),
+        stderr.starts_with(CREATE_NOT_MOVED_WARNING),
         "unexpected stderr: {stderr}"
     );
 }

@@ -780,11 +780,13 @@ mod tests {
         let path = path_in(directory.path());
         seed_at(&path).expect("seeds");
 
-        // Uncommenting every example is how a person starts from the template. A
-        // key written below a table would be read as part of that table and be
+        // Uncommenting every example is how a person starts from the seeded file.
+        // A key written below a table would be read as part of that table and be
         // silently ignored, so the examples are read back as the settings they
-        // name.
-        let uncommented: String = TEMPLATE
+        // name. It transforms what seeding wrote, so the file a person starts
+        // from is the file under test.
+        let seeded = fs::read_to_string(&path).expect("reads the seeded file");
+        let uncommented: String = seeded
             .lines()
             .map(|line| match line.strip_prefix("# ") {
                 Some(setting) if is_setting(setting) => setting,
@@ -792,14 +794,24 @@ mod tests {
             })
             .map(|line| format!("{line}\n"))
             .collect();
+
+        for example in [
+            "workbays_root = \"~/workbays\"",
+            "cd_after_create = true",
+            "[[project_library]]",
+            "path = \"~/src\"",
+        ] {
+            assert!(
+                uncommented.contains(example),
+                "{example} was not uncommented, so nothing here checks it"
+            );
+        }
         write_config(&path, &uncommented);
 
         let resolved = load_from(path, home()).expect("loads");
 
-        assert_eq!(
-            resolved.config.workbays_root,
-            PathBuf::from(HOME).join("workbays")
-        );
+        // Neither of these is a default, so both prove the examples were read
+        // rather than fallen back to from a key in the wrong table.
         assert!(resolved.config.cd_after_create());
         assert_eq!(
             resolved
