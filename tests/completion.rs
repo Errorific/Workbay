@@ -1004,6 +1004,63 @@ print -r -- "stayed: $PWD"
 }
 
 #[test]
+fn the_wrapper_moves_the_shell_into_a_created_bay() {
+    if !have_zsh() {
+        return;
+    }
+
+    let directory = TempDir::new().expect("creates a temporary directory");
+    // The configuration asks for the move, so the run that stays put proves
+    // `--no-cd` overrides it, and the other two prove the flag and the
+    // configuration ask for the same thing by different means.
+    write_config(directory.path(), "cd_after_create = true\n");
+
+    let output = run_in_zsh(
+        directory.path(),
+        r#"
+eval "$(bay shell init zsh)"
+bay create alpha --cd
+print -r -- "created status: $?"
+print -r -- "moved: $PWD"
+bay create beta --no-cd
+print -r -- "stayed: $PWD"
+bay create gamma
+print -r -- "configured: $PWD"
+"#,
+    );
+
+    assert!(
+        output.status.success(),
+        "the shell script failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reported = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let root = workbays_root(directory.path());
+    let moved = root.join("alpha");
+    assert!(
+        reported.contains("created status: 0"),
+        "the command's status was not kept: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("moved: {}", moved.display())),
+        "the shell did not move into the created bay: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("stayed: {}", moved.display())),
+        "a create that declined the move moved the shell anyway: {reported}"
+    );
+    assert!(
+        reported.contains(&format!("configured: {}", root.join("gamma").display())),
+        "the configured move did not happen: {reported}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "",
+        "a create that moved the shell warned anyway"
+    );
+}
+
+#[test]
 fn turning_completion_off_runs_a_normal_command() {
     if !have_zsh() {
         return;

@@ -130,6 +130,10 @@ manifest:
 4. Write `AGENTS.md`.
 5. Write the manifest.
 
+When the shell should follow the bay into existence, a directive is written
+last, after the success line, as described under [Moving the
+shell](#moving-the-shell).
+
 The manifest is written last, so a failure or a crash before it leaves a
 directory that `bay` does not treat as a bay. If any of the contents cannot be
 written the directory is removed again, so a failed attempt does not block the
@@ -178,6 +182,35 @@ and `archived_at` are the manifest's. `slug` is the bay's name, which is the
 name of its directory, and it is rendered lossily the same way `path` is.
 Fields may be added, so consumers must ignore keys they do not recognise;
 existing fields are not renamed or removed.
+
+### Moving the shell
+
+`bay create` moves the shell into the new bay when the `cd_after_create`
+setting is true, or when `--cd` is given, and not otherwise. `--no-cd` keeps
+the shell where it is even when the setting is true. Giving both flags is a
+malformed command and is refused before the bay is created, so a run either
+asks for the move, declines it, or leaves the decision to the configuration.
+
+The default is to stay put, so an unconfigured `bay create` changes nothing
+about the shell.
+
+The move is the directive `bay cd` uses. It is decided after the bay exists, so
+a run that cannot move the shell still creates the bay and still prints its
+success line: without the shell integration there is no shell to move, so the
+command warns and succeeds rather than failing and leaving the caller unsure
+whether the bay was created:
+
+```console
+$ bay create fix-retry --cd
+✓ Created bay fix-retry at ~/workbays/fix-retry
+warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: BAY_DIRECTIVE_FILE is unset or names no usable file; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+```
+
+The warning names the bay so that a reader who sees only stderr, as an agent or
+a script capturing one stream does, still knows the bay exists. A directive file
+that the run cannot write is warned about the same way. `--json` output is
+unchanged by any of this: the record is for a tool, which has no shell to move,
+and the directive is a separate channel.
 
 ### Agent instructions
 
@@ -505,7 +538,7 @@ could not create a temporary file, is an error:
 
 ```console
 $ bay cd fix-retry
-bay: no shell to move: BAY_DIRECTIVE_FILE is unset or names no usable file, so nothing would change directory; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
+bay: no shell to move: BAY_DIRECTIVE_FILE is unset or names no usable file; install the shell integration with the line printed by bay shell init zsh, which needs a temporary file it can create
 ```
 
 The order matters: a shell that cannot be moved has no use for a configuration
@@ -830,8 +863,9 @@ behind, and the caller has to leave by hand.
 
 [Shell integration](shell-integration.md) gives a command a way to move the
 shell that ran it, so that a command can take the shell with it. `bay cd` uses
-it. `bay close` writes no such directive yet, so it warns as described here, and
-a shell pointed into the archive is left to leave it with `bay cd <slug>` or by
+it, and so does `bay create` when the configuration or `--cd` asks it to.
+`bay close` writes no such directive yet, so it warns as described here, and a
+shell pointed into the archive is left to leave it with `bay cd <slug>` or by
 hand.
 
 ## `bay restore <name>`
@@ -914,9 +948,9 @@ These are deliberately absent until something needs them:
   command that reports one will decode the bay's name from the archive
   directory name.
 - **Commands that move the caller.** The shell integration reads a directive
-  and changes the shell's directory, and `bay cd` writes one. `bay close` and
-  `bay create` taking the shell with them instead of warning are still to come.
-  See [Shell integration](shell-integration.md).
+  and changes the shell's directory, and `bay cd` and `bay create` write one.
+  `bay close` moving the shell instead of warning is still to come. See [Shell
+  integration](shell-integration.md).
 - **Per-bay files beyond the manifest and instructions.** `bay create` writes
   `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
   features that read them.

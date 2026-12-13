@@ -14,6 +14,7 @@ pub mod repo;
 mod git;
 
 use std::env;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
@@ -35,6 +36,16 @@ pub enum Command {
     Create {
         /// Name of the new bay, which becomes its directory name
         slug: String,
+        /// Move the shell into the new bay after creating it
+        ///
+        /// This needs the shell integration, which is the line `bay shell init
+        /// zsh` prints. Without it the bay is still created and the command
+        /// warns that the shell did not move.
+        #[arg(long, conflicts_with = "no_cd")]
+        cd: bool,
+        /// Leave the shell where it is, even when the configuration moves it
+        #[arg(long)]
+        no_cd: bool,
         /// Render the created bay as JSON
         #[arg(long)]
         json: bool,
@@ -217,16 +228,29 @@ impl Cli {
     /// Runs the requested command.
     pub fn run(self) -> Result<(), Error> {
         match self.command {
-            Command::Create { slug, json } => {
+            Command::Create {
+                slug,
+                cd,
+                no_cd,
+                json,
+            } => {
                 let slug = bay::Slug::parse(&slug)?;
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;
                 let home = env::var_os("HOME");
+                // Both flags together are refused, so a run either asked for the
+                // move, declined it, or left the decision to the configuration.
+                let cd = !no_cd && (cd || resolved.config.cd_after_create());
                 let created = bay::create(root, &slug)?;
+
                 if json {
                     println!("{}", created.to_json()?);
                 } else {
                     println!("{}", created.describe(home.clone()));
+                }
+
+                if cd {
+                    move_shell_into(&created, home.clone());
                 }
 
                 for warning in agent::stale_skill_warnings(home) {
@@ -449,6 +473,28 @@ impl Cli {
 
         Ok(())
     }
+}
+
+/// Moves the shell that ran `bay create` into the bay it created.
+///
+/// The bay exists by the time this runs, so nothing here fails the command. The
+/// warning names the bay as well as the problem, because someone reading only
+/// stderr cannot otherwise tell whether the bay was created.
+fn move_shell_into(created: &bay::Created, home: Option<OsString>) {
+    let reason = match completion::directive_file() {
+        Ok(directive) => match completion::write_directive(&directive, &created.path) {
+            Ok(()) => return,
+            Err(error) => error.to_string(),
+        },
+        // The shared reason is used rather than the error's own text, which is
+        // written for a command whose moving the shell is the whole job.
+        Err(_) => completion::NO_SHELL_REASON.to_owned(),
+    };
+
+    eprintln!(
+        "warning: created {}, but the shell did not change directory: {reason}",
+        created.clause(home)
+    );
 }
 
 /// Warns when a manifest records a version this binary does not write.

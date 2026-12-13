@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bay cd <slug>` moves the shell into a bay, and completes bay names. It needs
   the shell integration: without it there is no shell to move, so the command
   fails and names the line to install.
+- `bay create --cd` moves the shell into the bay it just created, and
+  `bay create --no-cd` leaves the shell where it is. The `cd_after_create`
+  setting makes the move the default and defaults to off. A create that cannot
+  move the shell still succeeds, and warns that it did not move, naming the bay
+  it created.
+- `bay config show` reports the effective configuration, including a new
+  `cd_after_create` setting.
 
 ### Changed
 
