@@ -801,8 +801,10 @@ mod tests {
             "[[project_library]]",
             "path = \"~/src\"",
         ] {
+            // The whole line, because a line that was left commented still holds
+            // the example after its `# ` prefix.
             assert!(
-                uncommented.contains(example),
+                uncommented.lines().any(|line| line == example),
                 "{example} was not uncommented, so nothing here checks it"
             );
         }
