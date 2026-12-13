@@ -73,7 +73,8 @@ not treat as a bay; a failed create removes the directory again.
   overwritten.
 - `--json` prints the bay's `path`, `version`, `slug`, and `created_at`.
 - It warns on stderr when an installed skill stub is not the bundled one. The
-  warning does not fail the create.
+  warning does not fail the create, and the `check_installed_skills` setting
+  turns it off, along with the store read behind it.
 - `--cd` moves the shell into the new bay and `--no-cd` leaves the shell where
   it is. The configuration setting `cd_after_create` decides when neither flag
   is given, and defaults to leaving the shell alone.
@@ -229,6 +230,7 @@ cd_after_create = false
 cd_after_restore = false
 cd_after_close = false
 cd_after_close_target = "~/src"
+check_installed_skills = true
 
 [[project_library]]
 path = "~/src"
@@ -248,6 +250,10 @@ path = "~/src"
   it for one run.
 - `cd_after_close_target` defaults to `~`, and names the directory
   `cd_after_close` moves the shell into. It must exist when the move happens.
+- `check_installed_skills` defaults to `true`, and makes `bay create` check the
+  stubs in the default store and warn about each one that is not the bundled
+  stub. It governs only that automatic check: the `bay skills` commands are
+  asked for directly, so they read and write the store whatever it says.
 - Each `project_library` is a directory of project checkouts. A library is a
   read-only source: `bay` never writes to one, and only its immediate children
   are searched.
@@ -290,6 +296,11 @@ integer bumped by one whenever the stub text changes. It exists only so that a
 stub written by a newer `bay` is not silently replaced by an older one; the
 installed stub is compared byte for byte against the bundled one, and the
 revision orders them only for that guard.
+
+`bay create` warns about each installed stub that is not the bundled one, and
+`check_installed_skills = false` turns that check off. It does not change what
+`bay skills status` reports: that command was asked about the store, so it
+answers whatever the setting says.
 
 A file that `bay` cannot account for means the store was changed in a way bay
 did not anticipate: no readable frontmatter, a file bay cannot read, another

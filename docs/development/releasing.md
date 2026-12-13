@@ -68,13 +68,14 @@ release that is not finished when the draft is published.
 
 GitHub cannot validate a tag as it is created. Tag protection rules can restrict
 who creates `v*` tags, but not what the tag contains, so every content check has
-to run after the tag exists. There are three, in the order they run:
+to run after the tag exists. There are four, in the order they run:
 
 | Gate | Runs | Catches |
 |---|---|---|
 | [`tests/changelog.rs`](../../tests/changelog.rs) | Every `cargo test`, including CI on each pull request | A `Cargo.toml` version with no dated changelog section |
+| [`scripts/check-stub-revisions.sh`](../../scripts/check-stub-revisions.sh), as the `stub-revisions` job in `ci.yml` | Every pull request, against the base branch | A bundled skill stub whose text changed without its revision rising |
 | `verify` job in `release.yml` | Tag push, before any build | Tag not matching `Cargo.toml`, no changelog section for the tag, tag not on `main` |
-| [`.githooks/pre-push`](../../.githooks/pre-push) | Commit or tag push, locally | A `v*` tag without a changelog section, before it leaves the machine |
+| [`.githooks/pre-push`](../../.githooks/pre-push) | Commit or tag push, locally | A `v*` tag without a changelog section, and a stub whose revision did not rise, before they leave the machine |
 
 The first gate is the one that matters: it fails on the release pull request,
 before a tag exists at all. The `verify` job is the backstop for a tag pushed
@@ -86,6 +87,28 @@ not installed automatically, because git does not version hook installation:
 ```console
 $ git config core.hooksPath .githooks
 ```
+
+### The stub revision gate
+
+A bundled skill stub records a revision, and a revision means one text: an older
+`bay` must not replace a stub a newer one wrote. The gate refuses a change that
+edits `skills/<name>/SKILL.md` without raising `metadata.version` above every
+revision it can compare against, which is what stops two changes from claiming
+the same next revision and the second one to merge from silently winning.
+
+It compares each stub against two refs: the last release tag reachable from
+`HEAD`, as `git describe --tags --abbrev=0 --match 'v*'` reports it, and the base
+branch when the pull request job passes one. A ref whose stub text is identical
+to the one at `HEAD` is not compared at all, so a change that does not edit a
+stub passes whatever the revisions are, and a ref that has no stub at that path
+is not compared either, so a stub added after the last release passes.
+
+A revision that is missing, or that is not an integer, counts as `0`. The stub
+scheme arrived after the first release, which recorded a date such as
+`2026.12.15` in that field, and a date is not a revision: treating it as `0`
+puts everything released before the scheme below the first integer revision,
+which is where it belongs. Without a base ref only the tag is compared, so
+the hook can run the check on a clone that has fetched nothing.
 
 ## Targets
 
