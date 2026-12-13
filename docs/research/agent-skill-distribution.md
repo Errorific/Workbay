@@ -71,15 +71,74 @@ Two consequences matter for Workbay:
   same question more than one answer. An `AGENTS.md` pointer to a print command
   covers the same need without the copies.
 
+## The stub pattern, checked on 2026-12-14
+
+`rex` installs a stub rather than its guidance. The installed copy at
+`~/.agents/skills/rex/SKILL.md` is:
+
+```yaml
+---
+name: rex
+description: Use the rex CLI to manage Rex sessions, ...
+metadata:
+  rex-stub: "2"
+---
+<!-- Installed by "rex skill setup". Remove it with "rex skill remove". -->
+
+Run `rex __internal skill` and follow the guide it prints. The guide comes from
+the installed Rex CLI, so it describes the commands available in that version.
+
+If the command fails, the installed Rex version predates the guide. ...
+```
+
+The whole installed file is a pointer. The guidance lives in the binary that
+prints it, so the installed copy cannot go stale in content, and the small
+integer in its frontmatter only records which stub text was written. That floor
+matters because the reverse case is real: an older binary that overwrites a
+newer stub removes the pointer a newer release installed.
+
+Workbay follows the same shape. `skills/<name>/SKILL.md` is the stub, carrying
+the skill's description and an integer `metadata.version` revision, and
+`assets/skills/<name>.md` is the guide `bay skills get` prints. The revision is
+bumped by one only when the stub text changes; it is not a date and it is not a
+claim about the guidance. `bay skills status` reports the result of comparing an
+installed stub with the bundled one, `bay skills update` refreshes an older stub
+and `bay skills remove` deletes one.
+
+### Command-output limits
+
+`bay skills get` prints the whole guide as the output of one command, so the
+guide has to fit inside the window a harness gives that output before it
+truncates or summarises it. The windows found on 2026-12-14:
+
+| Harness | Default limit | Source |
+|---|---|---|
+| Claude Code | 30,000 characters | `bashOutputMaxChars`, added in v2.1.261 on 2026-09-04, clamped between 4,000 and 128,000; output past the limit is persisted to a file |
+| Gemini CLI | 40,000 characters | `DEFAULT_TRUNCATE_TOOL_OUTPUT_THRESHOLD` in `packages/core/src/config/config.ts`; output above 20,000 tokens is also summarised |
+| OpenAI Codex | 1 MiB buffer, about 10,000 tokens model-facing | `DEFAULT_OUTPUT_BYTES_CAP`, with a token-based policy applied to what the model sees |
+| OpenCode | 2,000 lines or 50 KiB | `packages/opencode/src/tool/truncation.ts` |
+| OpenHands | 30,000 characters | Out of scope; recorded for comparison |
+| smolagents | 20,000 characters | Out of scope; recorded for comparison |
+
+These defaults move under us. Gemini CLI dropped its threshold from 4,000,000
+characters to 40,000, and Claude Code's setting itself is new in late 2026, so a
+number recorded here is a snapshot rather than a property of the ecosystem. The
+20 KiB cap on a guide is sized against the tightest default found on the date
+checked, not against any promise about the future: it sits under Claude Code's
+30,000 characters, the tightest in-scope limit, and near smolagents' 20,000
+characters, the tightest found anywhere. A unit test fails when a guide exceeds
+it, so the cap has to be revisited deliberately rather than quietly overrun.
+
 ## Implications for Workbay
 
-Workbay follows the embedded bundle model: each skill lives in `skills/`, is
-compiled into `bay`, and is installed into `~/.agents` on request. The seeded
+Workbay follows the embedded bundle model: each skill's stub lives in `skills/`
+and its guide in `assets/skills/`, and both are compiled into `bay`. The seeded
 `AGENTS.md` points every agent at `bay skills get working-in-a-bay` for the
 in-bay playbook and `bay skills get workbay` for the command reference, so a bay
-works without a prior install. Each skill records its own version, independent
-of the package version, so a point release that does not change a skill does not
-force an update; `bay create` warns once for each installed copy that differs.
+works without a prior install. Installing a skill writes only its stub, and that
+stub sends the agent back to `bay skills get`, so an installed copy cannot
+disagree with the running binary. `bay create` warns once for each installed
+stub that is not the bundled one.
 
 The multi-agent directory layout is left as a follow-up. `--dir` already covers
 the common cases, and the `AGENTS.md` pointer covers harnesses that do not read

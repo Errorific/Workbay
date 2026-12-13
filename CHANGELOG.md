@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shell, by `--cd` or by `cd_after_close` being written in the configuration,
   also reports why it could not. The `cd_after_close_target` setting and the
   seeded configuration file document both settings.
+- `bay skills status` reports the state of each bundled skill in a skill store:
+  not installed, current, older, newer, or unexpected, with the installed and
+  bundled revisions.
+- `bay skills remove` deletes the installed skill stubs, reports a skill that is
+  not installed as a success so cleanup can be scripted, and leaves a symlinked
+  `SKILL.md`'s target alone.
 
 ### Changed
 
@@ -64,6 +70,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A path setting written as a bare `~` is reported as the home directory without
   a trailing separator, in `bay config show` and in the directory a command asks
   the shell to change into.
+- An installed skill is now a stub rather than a copy of the guidance. The stub
+  tells an agent to run `bay skills get` and follow the guide that prints, and
+  the guide comes from the installed `bay`, so an installed copy can no longer
+  go stale in content.
+- A skill's `metadata.version` is a plain integer revision instead of a date.
+  It is bumped when the stub text changes and orders installed stubs only, so an
+  older `bay` does not replace a newer stub.
+- `bay skills get` prints the guide, without frontmatter. `bay skills list` is
+  the catalog of skills `bay skills get` can print, and no longer takes `--dir`.
+- `bay skills list --json` now reports only `name` and `description` for a
+  skill: both `version` and the `installed` object are gone. The state of a
+  store is reported by `bay skills status --json` instead, which reports
+  `name`, `path`, `state`, `installed_revision`, `bundled_revision`, and
+  `reason`, the explanation for an `unexpected` state and `null` otherwise.
+  `bay skills get --json` no longer reports `version`, and its `content` now
+  holds the guide rather than the whole file including frontmatter. The other
+  `bay skills` records report a `revision` in place of the string `version`,
+  which is `null` when `bay skills remove` found no integer revision, and
+  `bay skills remove` reports `removed` in place of `changed`.
+- Anything `bay` cannot account for in a skill store, such as a file with no
+  readable frontmatter, an unreadable file, or a revision it cannot compare, is
+  now refused by `bay skills update` and `bay skills remove` instead of being
+  overwritten. `bay skills install --force` replaces such a file and
+  `bay skills remove --force` deletes it, including an empty directory where the
+  stub belongs, a link that does not resolve to a regular file, or anything else
+  occupying the skill's own directory. A directory holding anything is still
+  refused, because `bay` never deletes a directory recursively. An installed
+  stub whose revision matches the bundled one but whose text differs is one of
+  the files `bay` cannot account for.
 
 ## [0.1.0] - 2026-12-02
 

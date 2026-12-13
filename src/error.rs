@@ -181,14 +181,6 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// A skill in a skill store could not be read.
-    #[error("reading skill {}: {source}", path.display())]
-    ReadSkill {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-
     /// A skill could not be written to a skill store.
     #[error("writing skill {}: {source}", path.display())]
     WriteSkill {
@@ -197,37 +189,57 @@ pub enum Error {
         source: io::Error,
     },
 
-    /// A skill file already exists with different content.
-    #[error(
-        "skill file {} already exists; run bay skills install --dir {} --force to replace it",
-        path.display(),
-        directory.display()
-    )]
-    SkillExists { path: PathBuf, directory: PathBuf },
+    /// A skill in a skill store could not be removed.
+    #[error("removing skill {}: {source}", path.display())]
+    RemoveSkill {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 
-    /// A skill file's frontmatter cannot be read.
+    /// The installed stub is an older revision than the bundled one, so
+    /// installing is refused.
     #[error(
-        "reading skill {}: no readable frontmatter; run bay skills install --dir {} --force to replace it",
+        "the {name} skill at {} is revision {installed}, older than the bundled revision {bundled}; run bay skills update --dir {} to refresh it",
         path.display(),
         directory.display()
     )]
-    SkillUnreadableFrontmatter { path: PathBuf, directory: PathBuf },
-
-    /// The file at a skill's path is not the bundled skill.
-    #[error(
-        "{} is not the bundled {name} skill; run bay skills install --dir {} --force to replace it",
-        path.display(),
-        directory.display()
-    )]
-    SkillMismatch {
+    SkillOlder {
         path: PathBuf,
         directory: PathBuf,
         name: &'static str,
+        installed: u64,
+        bundled: u64,
     },
 
-    /// The installed skill is newer than the bundled one.
+    /// The installed skill file is not something bay can account for.
     #[error(
-        "refusing to downgrade the {name} skill at {} from version {installed} to version {bundled}; run bay skills update --dir {} --force to downgrade it",
+        "{}: {reason}; run bay skills install --dir {} --force to replace it",
+        path.display(),
+        directory.display()
+    )]
+    SkillUnexpected {
+        path: PathBuf,
+        directory: PathBuf,
+        reason: String,
+    },
+
+    /// The installed skill file is not something bay can account for, so
+    /// removing it is refused.
+    #[error(
+        "{}: {reason}; run bay skills remove --dir {} --force to remove it",
+        path.display(),
+        directory.display()
+    )]
+    SkillUnexpectedNotRemoved {
+        path: PathBuf,
+        directory: PathBuf,
+        reason: String,
+    },
+
+    /// The installed stub is a newer revision than the bundled one.
+    #[error(
+        "refusing to downgrade the {name} skill at {} from revision {installed} to revision {bundled}: it was installed by a newer version of bay; run bay skills update --dir {} --force to downgrade it",
         path.display(),
         directory.display()
     )]
@@ -235,8 +247,23 @@ pub enum Error {
         path: PathBuf,
         directory: PathBuf,
         name: &'static str,
-        installed: String,
-        bundled: String,
+        installed: u64,
+        bundled: u64,
+    },
+
+    /// The installed stub is a newer revision than the bundled one, so removing
+    /// it is refused.
+    #[error(
+        "refusing to remove the {name} skill at {}: revision {installed} is newer than the bundled revision {bundled}; run bay skills remove --dir {} --force to remove it",
+        path.display(),
+        directory.display()
+    )]
+    SkillNewerNotRemoved {
+        path: PathBuf,
+        directory: PathBuf,
+        name: &'static str,
+        installed: u64,
+        bundled: u64,
     },
 
     /// A skill name given to `bay skills get` is not bundled.

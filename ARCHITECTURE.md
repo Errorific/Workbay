@@ -111,17 +111,17 @@ The major responsibilities are:
   wrapper reads one path from `BAY_DIRECTIVE_FILE` and nothing else, which keeps
   the channel narrow enough to stay predictable as commands are added.
 - **Agent guidance comes from the binary.** A bay's `AGENTS.md` points at
-  `bay skills get`, and each installed skill records its own version, so a `bay`
-  release that does not change a skill does not require an update. A bay never
-  carries its own copy of a skill, so there is one source of truth and a stale
-  installed copy is detectable.
+  `bay skills get`, and an installed skill is a stub that points at the same
+  guide, so a `bay` release does not require an update for an installed copy to
+  be current in content. A bay never carries its own copy of a skill, so there
+  is one source of truth.
 
 ## Cross-Cutting Concerns
 
 - **Distribution.** `bay` ships as a single small Rust binary with fast startup,
   since agents call commands such as `bay status` repeatedly. The binary also
   carries the agent guidance: `bay create` seeds `AGENTS.md`, and `bay skills`
-  prints or installs the bundled skills. See
+  prints the bundled skill guides or installs their stubs. See
   [Implement bay in Rust](docs/decisions/2026-11-02-implement-bay-in-rust.md).
 - **Squash merges.** Branches merged by squash, with the source branch deleted,
   look unpushed to git. The safety check also treats a branch as stored when

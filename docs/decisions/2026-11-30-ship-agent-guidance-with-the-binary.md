@@ -6,6 +6,7 @@ references:
   - ../design/agent-guidance.md
   - ../research/agent-skill-distribution.md
   - 2026-12-02-separate-the-tool-reference-from-bay-conduct.md
+  - 2026-12-14-install-a-stub-that-points-at-the-bundled-guide.md
 superseded_by: null
 ---
 
