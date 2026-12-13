@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bay skills status` reports the state of each bundled skill in a skill store:
+  not installed, current, older, newer, or unexpected, with the installed and
+  bundled revisions.
+- `bay skills remove` deletes the installed skill stubs, reports a skill that is
+  not installed as a success so cleanup can be scripted, and leaves a symlinked
+  `SKILL.md`'s target alone.
 - A Homebrew tap, `Errorific/workbay`, installs `bay` on Apple silicon macOS and
   on Homebrew for Linux with `brew install Errorific/workbay/bay`, and upgrades
   it with `brew upgrade`. The formula installs the published archives rather
@@ -47,6 +53,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An installed skill is now a stub rather than a copy of the guidance. The stub
+  tells an agent to run `bay skills get` and follow the guide that prints, and
+  the guide comes from the installed `bay`, so an installed copy can no longer
+  go stale in content.
+- A skill's `metadata.version` is a plain integer revision instead of a date.
+  It is bumped when the stub text changes and orders installed stubs only, so an
+  older `bay` does not replace a newer stub.
+- `bay skills get` prints the guide, without frontmatter. `bay skills list` is
+  the catalog of skills `bay skills get` can print, and no longer takes `--dir`.
+- `bay skills list --json` no longer reports a `version` for a skill, and
+  `bay skills get --json` no longer reports one either. The other `bay skills`
+  records report an integer `revision` in place of the string `version`, and
+  `bay skills remove` reports `removed` in place of `changed`.
+- Anything `bay` cannot account for in a skill store, such as a file with no
+  readable frontmatter or a revision it cannot compare, now needs
+  `bay skills install --force`: `bay skills update` and `bay skills remove`
+  refuse it instead of overwriting it. An installed stub whose revision matches
+  the bundled one but whose text differs is one of those cases.
 - The README installs with `curl` rather than a browser download, and the
   `xattr` step now appears only for a copy that a browser downloaded. A copy
   fetched by a browser is quarantined, which macOS responds to by killing the
