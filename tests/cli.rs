@@ -234,6 +234,18 @@ const CLOSE_LEFT_BEHIND_WARNING: &str = "warning: the working directory was insi
 /// shell did not move, for the bay these tests create.
 const CREATE_NOT_MOVED_WARNING: &str = "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: ";
 
+/// A JSON record with its creation time replaced.
+///
+/// Two creates of the same bay are a second apart or less, so their records are
+/// the same text apart from the time, which the clock alone decides.
+fn without_created_at(record: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(record).expect("stdout is not JSON");
+    let created_at = value["created_at"]
+        .as_str()
+        .expect("created_at is a string");
+    record.replace(created_at, "CREATED_AT")
+}
+
 /// Reads a string field from the manifest a bay was created with.
 fn manifest_field(bay: &Path, field: &str) -> String {
     let text = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
@@ -867,21 +879,26 @@ fn create_warns_when_it_cannot_write_the_directive() {
 }
 
 #[test]
-fn create_keeps_the_shell_warning_off_json_stdout() {
+fn create_with_cd_leaves_the_json_record_unchanged() {
     let directory = TempDir::new().expect("temp dir");
+    let bay = workbays_root(directory.path()).join("fix-retry");
 
-    let (stdout, stderr) = success_reporting(&run_in(
+    let plain = success(&run_in(
+        directory.path(),
+        &["create", "fix-retry", "--json"],
+    ));
+
+    // The same bay is created twice rather than two bays being compared, so the
+    // record is compared against itself and a second field cannot hide a
+    // difference in the first. Writing the record is not a reason to touch a
+    // directory, so the one the first run created goes.
+    fs::remove_dir_all(&bay).expect("removes the bay");
+    let (moved, stderr) = success_reporting(&run_in(
         directory.path(),
         &["create", "fix-retry", "--cd", "--json"],
     ));
 
-    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(value["slug"], serde_json::json!("fix-retry"));
-    assert_eq!(
-        value.as_object().expect("an object").len(),
-        4,
-        "unexpected fields: {value}"
-    );
+    assert_eq!(without_created_at(&plain), without_created_at(&moved));
     assert!(
         stderr.starts_with(CREATE_NOT_MOVED_WARNING),
         "unexpected stderr: {stderr}"
