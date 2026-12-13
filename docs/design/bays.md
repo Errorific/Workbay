@@ -195,10 +195,10 @@ The default is to stay put, so an unconfigured `bay create` changes nothing
 about the shell.
 
 The move is the directive `bay cd` uses. The directive is written after the
-bay exists, so a run that cannot move the shell still creates the bay and still
-prints its success line: without the shell integration there is no shell to move, so the
-command warns and succeeds rather than failing and leaving the caller unsure
-whether the bay was created:
+bay exists, so a run that cannot move the shell still creates the bay and
+still prints its success line: without the shell integration there is no shell
+to move, so the command warns and succeeds rather than failing and leaving the
+caller unsure whether the bay was created:
 
 ```console
 $ bay create fix-retry --cd
