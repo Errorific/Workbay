@@ -148,8 +148,8 @@ not export for this run would otherwise leave it succeeding with nothing to
 move.
 
 A command with a result of its own, such as `bay create` or `bay restore`,
-decides the move after the bay exists and treats a shell that cannot move as a
-warning rather than a failure. The warning names the bay it put in place, so a
+writes the directive after the bay exists and treats a shell that cannot move as
+a warning rather than a failure. The warning names the bay it put in place, so a
 reader who sees only stderr still knows the command worked. A command that still
 only has its result, such as `bay close` taking the shell with it, must keep
 working without the variable for the same reason.

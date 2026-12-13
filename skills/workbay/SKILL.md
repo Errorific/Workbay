@@ -259,8 +259,8 @@ to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init 
   `bay add`), archive entry names (`bay restore`), and project names in the
   libraries (`bay add`). Nothing completes for `bay create`, whose name is new.
 - The function changes the shell's directory when a command writes a directory
-  into the file `BAY_DIRECTIVE_FILE` names. `bay cd` and `bay create` do this;
-  `bay close` moving the shell is still to come.
+  into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create` and
+  `bay restore` do this; `bay close` moving the shell is still to come.
 - Only `zsh` is accepted; another shell is refused and the supported ones are
   listed.
 

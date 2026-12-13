@@ -194,9 +194,9 @@ asks for the move, declines it, or leaves the decision to the configuration.
 The default is to stay put, so an unconfigured `bay create` changes nothing
 about the shell.
 
-The move is the directive `bay cd` uses. It is decided after the bay exists, so
-a run that cannot move the shell still creates the bay and still prints its
-success line: without the shell integration there is no shell to move, so the
+The move is the directive `bay cd` uses. The directive is written after the
+bay exists, so a run that cannot move the shell still creates the bay and still
+prints its success line: without the shell integration there is no shell to move, so the
 command warns and succeeds rather than failing and leaving the caller unsure
 whether the bay was created:
 
@@ -931,7 +931,7 @@ malformed command and is refused before the bay is restored. The default is to
 stay put.
 
 The move works as it does for `bay create`: it is the directive `bay cd` uses,
-it is decided after the bay is in place, and a run without the shell integration
+it is written after the bay is in place, and a run without the shell integration
 restores the bay, prints its success line, and warns that the shell did not
 move:
 
@@ -970,9 +970,9 @@ These are deliberately absent until something needs them:
   command that reports one will decode the bay's name from the archive
   directory name.
 - **Commands that move the caller.** The shell integration reads a directive
-  and changes the shell's directory, and `bay cd` and `bay create` write one.
-  `bay close` moving the shell instead of warning is still to come. See [Shell
-  integration](shell-integration.md).
+  and changes the shell's directory, and `bay cd`, `bay create` and
+  `bay restore` write one. `bay close` moving the shell instead of warning is
+  still to come. See [Shell integration](shell-integration.md).
 - **Per-bay files beyond the manifest and instructions.** `bay create` writes
   `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
   features that read them.

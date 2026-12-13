@@ -110,9 +110,10 @@ if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi
 ```
 
 The line also defines the function `bay cd` needs to move your shell into a
-bay, and `bay create --cd` uses the same function to move it into the bay it
-just created. `bay close` moving the shell is still to come. Only zsh is
-supported for now; `bay shell init --help` lists what it accepts.
+bay. `bay create --cd` and `bay restore --cd` use the same function to move it
+into the bay they just put in place. `bay close` moving the shell is still to
+come. Only zsh is supported for now; `bay shell init --help` lists what it
+accepts.
 [Shell integration](docs/user/shell-integration.md) covers what it changes and
 how to check it works.
 
