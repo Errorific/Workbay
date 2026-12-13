@@ -293,13 +293,14 @@ revision orders them only for that guard.
 
 A file that `bay` cannot account for means the store was changed in a way bay
 did not anticipate: no readable frontmatter, a file bay cannot read, another
-skill's name, no integer revision, the bundled revision with different text, or
-a link whose target is missing. `bay skills install --force` replaces such a
-file and `bay skills remove --force` deletes it; `bay skills update` refuses it.
-That covers an empty directory where the file belongs and a link that does not
-resolve to a regular file. The one thing neither command does is delete a
-directory that holds anything: `bay` never removes a directory recursively, so
-clear it yourself and run the command again.
+skill's name, no integer revision, the bundled revision with different text, a
+link whose target is missing, or a file or link occupying the skill's own
+directory. `bay skills install --force` replaces such a file and `bay skills
+remove --force` deletes it; `bay skills update` refuses it. That covers an empty
+directory where the file belongs and a link that does not resolve to a regular
+file. The one thing neither command does is delete a directory that holds
+anything: `bay` never removes a directory recursively, so clear it yourself and
+run the command again.
 
 `install` writes through a symlinked `SKILL.md` that resolves to a regular file,
 so a store managed by a dotfile tool keeps its link. A link that resolves to
