@@ -138,7 +138,7 @@ command whose output is long enough for it to matter.
 
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
-`workbays_root`, of a `project_library` entry, and of `cd_after_create`. It
+`workbays_root`, of `cd_after_create`, and of a `project_library` entry. It
 creates missing directories. It refuses to overwrite an existing file and exits
 with an error that names the file.
 

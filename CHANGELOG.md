@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   setting makes the move the default and defaults to off. A create that cannot
   move the shell still succeeds, and warns that it did not move, naming the bay
   it created.
-- `bay config show` reports the effective configuration, including a new
-  `cd_after_create` setting.
+- `bay config show` reports the new `cd_after_create` setting, in both the human
+  and `--json` forms, and the seeded configuration file documents it.
 
 ### Changed
 

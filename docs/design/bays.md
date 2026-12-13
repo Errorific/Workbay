@@ -134,8 +134,8 @@ When the shell should follow the bay into existence, a directive is written
 last, after the success line, as described under [Moving the
 shell](#moving-the-shell).
 
-The manifest is written last, so a failure or a crash before it leaves a
-directory that `bay` does not treat as a bay. If any of the contents cannot be
+The manifest is written last of the bay's contents, so a failure or a crash
+before it leaves a directory that `bay` does not treat as a bay. If any of the contents cannot be
 written the directory is removed again, so a failed attempt does not block the
 next one. A process killed before the manifest is written can leave a directory
 with no manifest behind. It is not a bay and `bay` will not touch it; remove it

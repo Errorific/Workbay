@@ -48,17 +48,17 @@ const TEMPLATE: &str = "\
 # the home directory; relative paths are rejected.
 # workbays_root = \"~/workbays\"
 #
+# Whether bay create moves the shell into the new bay, which needs the shell
+# integration. Defaults to false, so the shell stays where it is. --cd and
+# --no-cd override it for one run.
+# cd_after_create = true
+#
 # Directories searched when bay add is given a project name instead of a URL.
 # Entries are searched in the order written and only their immediate children
 # are considered, so a project is found at <path>/<name>. A leading ~ expands
 # to the home directory; relative paths are rejected. Defaults to nowhere.
 # [[project_library]]
 # path = \"~/src\"
-#
-# Whether bay create moves the shell into the new bay, which needs the shell
-# integration. Defaults to false, so the shell stays where it is. --cd and
-# --no-cd override it for one run.
-# cd_after_create = true
 ";
 
 /// The user configuration with defaults applied.
@@ -753,6 +753,60 @@ mod tests {
                 "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false\n  }}\n}}",
                 path.display()
             )
+        );
+    }
+
+    /// Whether an uncommented template line is a setting rather than prose.
+    ///
+    /// The template's prose is comment lines too, so only a line that starts a
+    /// table or assigns a key can be uncommented and parsed.
+    fn is_setting(line: &str) -> bool {
+        if line.starts_with("[[") {
+            return true;
+        }
+
+        match line.split_once('=') {
+            Some((key, _)) => {
+                let key = key.trim();
+                !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            }
+            None => false,
+        }
+    }
+
+    #[test]
+    fn every_example_in_the_seeded_file_is_read_as_the_setting_it_documents() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        seed_at(&path).expect("seeds");
+
+        // Uncommenting every example is how a person starts from the template. A
+        // key written below a table would be read as part of that table and be
+        // silently ignored, so the examples are read back as the settings they
+        // name.
+        let uncommented: String = TEMPLATE
+            .lines()
+            .map(|line| match line.strip_prefix("# ") {
+                Some(setting) if is_setting(setting) => setting,
+                _ => line,
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        write_config(&path, &uncommented);
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(
+            resolved.config.workbays_root,
+            PathBuf::from(HOME).join("workbays")
+        );
+        assert!(resolved.config.cd_after_create());
+        assert_eq!(
+            resolved
+                .config
+                .absolute_project_library()
+                .expect("absolute"),
+            [PathBuf::from(HOME).join("src")]
         );
     }
 

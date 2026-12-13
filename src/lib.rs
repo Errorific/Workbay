@@ -486,9 +486,11 @@ fn move_shell_into(created: &bay::Created, home: Option<OsString>) {
             Ok(()) => return,
             Err(error) => error.to_string(),
         },
-        // The shared reason is used rather than the error's own text, which is
-        // written for a command whose moving the shell is the whole job.
-        Err(_) => completion::NO_SHELL_REASON.to_owned(),
+        // The error prefixes the shared reason with "no shell to move", which
+        // would read as the create having failed, so its own framing is dropped
+        // and the reason it shares with `bay cd` is used on its own.
+        Err(Error::NoShellToMove) => completion::NO_SHELL_REASON.to_owned(),
+        Err(error) => error.to_string(),
     };
 
     eprintln!(

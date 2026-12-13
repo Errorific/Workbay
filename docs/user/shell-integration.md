@@ -34,7 +34,8 @@ accepts.
 | `bay add <project> <TAB>` | Live bay names |
 | `bay restore <TAB>` | Archived bay names, including their archive date |
 
-Nothing completes for `bay create`, because the name is one you are inventing.
+Nothing completes for the name `bay create` takes, because that is a name you
+are inventing. Its flags complete like any other command's.
 
 The values are read from your configuration and directories at the moment you
 press TAB, so a bay you just created appears without doing anything else.
@@ -74,7 +75,7 @@ stays put by default, and `--no-cd` overrides the setting for one run:
 
 ```console
 $ bay create fix-retry --cd
-✓ Created bay fix-retry at /Users/woba/workbays/fix-retry
+✓ Created bay fix-retry at ~/workbays/fix-retry
 $ pwd
 /Users/woba/workbays/fix-retry
 ```

@@ -779,6 +779,51 @@ fn create_warns_that_the_shell_did_not_move_and_which_bay_it_created() {
     );
 }
 
+#[test]
+fn create_warns_when_the_configuration_asked_for_a_move_it_could_not_make() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_create = true\n");
+
+    // The warning is about a move that could not happen, not about who asked for
+    // it, so a configured move reports exactly what an explicit one does.
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: {}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+}
+
+#[test]
+fn create_reports_a_directive_variable_that_names_no_usable_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let missing = directory.path().join("missing");
+
+    // The wrapper creates the file before it runs the command, so a variable that
+    // names nothing means no shell is listening for this run, whatever set it.
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &missing)
+            .args(["create", "fix-retry", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        format!(
+            "warning: created bay fix-retry at ~/workbays/fix-retry, but the shell did not change directory: {}\n",
+            workbay::completion::NO_SHELL_REASON
+        )
+    );
+    assert!(!missing.exists(), "create created the directive file");
+}
+
 #[cfg(unix)]
 #[test]
 fn create_warns_when_it_cannot_write_the_directive() {
