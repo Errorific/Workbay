@@ -269,7 +269,9 @@ install writes into a skill store.
 - `get <name>` prints the guide, with no frontmatter and nothing else.
 - `install [--dir DIR] [--force]` writes every bundled stub into the store,
   defaulting to `~/.agents`, at `<store>/skills/<name>/SKILL.md`. It writes only
-  what is missing, and refuses to replace a different file without `--force`.
+  what is missing. Without `--force` it refuses anything else, and says which
+  command the state calls for: `bay skills update` for an older stub, and
+  `--force` for a newer stub or a file it cannot account for.
 - `update [--dir DIR] [--force]` refreshes installed stubs. It writes an older
   stub and leaves a current one alone. It refuses a newer stub, and refuses a
   file it cannot account for, unless `--force` is given.
@@ -290,15 +292,17 @@ installed stub is compared byte for byte against the bundled one, and the
 revision orders them only for that guard.
 
 A file that `bay` cannot account for means the store was changed in a way bay
-did not anticipate: no readable frontmatter, another skill's name, no integer
-revision, or the bundled revision with different text. `bay skills install --force`
-is the remedy for every such case, because `bay skills update` and `bay skills
-remove` refuse it.
+did not anticipate: no readable frontmatter, a file bay cannot read, another
+skill's name, no integer revision, the bundled revision with different text, or
+a link whose target is missing. `bay skills install --force` replaces such a
+file and `bay skills remove --force` deletes it; `bay skills update` refuses it.
 
-`remove` deletes a symlinked `SKILL.md` rather than the file the link names,
-which is the opposite of `install`, which writes through the link so a store
-managed by a dotfile tool keeps its link. It removes the skill's own directory
-when it is left empty, never recursively, and leaves `<store>/skills` in place.
+`remove` unlinks a symlinked `SKILL.md` or a symlinked skill directory rather
+than deleting the files the link names, so a store managed by a dotfile tool
+keeps its files. That is the opposite of `install`, which writes through a
+symlinked `SKILL.md` so the link survives an install. `remove` also deletes the
+skill's own directory when it is left empty, never recursively, and leaves
+`<store>/skills` in place.
 
 ### `bay shell init <shell>`
 

@@ -30,8 +30,8 @@ Start with these documents, each of which has a distinct responsibility:
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
 | `src/lib.rs`          | Library holding all `bay` logic          |
 | `src/main.rs`         | Thin entry point for the `bay` binary    |
-| `skills/`             | Stubs for the agent skills bundled into the binary |
-| `assets/`             | Agent instructions and skill guides bundled into the binary |
+| `skills/`             | Stubs for the bundled agent skills       |
+| `assets/`             | Agent instructions and skill guides      |
 | `tests/`              | Integration tests                        |
 | `.github/workflows/`  | GitHub Actions CI and releases           |
 | `.githooks/`          | Optional local git hooks                 |

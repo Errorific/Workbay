@@ -123,12 +123,14 @@ There are two routes:
    install and without the harness discovering `.agents`.
 
 `install` and `update` replace a regular skill file atomically with a temporary
-file and a rename. A symlinked skill file is written through the link, so a
-store managed by a dotfile tool keeps its link. `remove` deletes the file with
-`remove_file`, which unlinks a symlink rather than deleting the file it points
-at, so removing the installed stub leaves a dotfile-managed target alone. It
-then deletes the skill's own directory when that is left empty, and never
-`<store>/skills`.
+file and a rename. A symlinked `SKILL.md` is written through the link, so a
+store managed by a dotfile tool keeps its link. A store may instead link the
+whole skill directory, which is what a tool like `stow` leaves; `install` then
+writes into the linked directory. `remove` never deletes through a link: it
+unlinks a symlinked `SKILL.md`, and it unlinks a symlinked skill directory
+rather than the file inside its target, so the dotfile-managed copy survives.
+After unlinking a file it deletes the skill's own directory when that is left
+empty, and it never removes `<store>/skills`.
 
 A bay does not carry its own copy of either skill. A copy per bay would go stale
 as soon as a skill changes, and would give the same question two answers. The
@@ -147,14 +149,15 @@ so the two cannot disagree. Per skill:
 | `current` | The installed file is byte-identical to the bundled stub |
 | `older` | The installed stub records a lower revision |
 | `newer` | The installed stub records a higher revision |
-| `unexpected` | No readable frontmatter, another skill's name, no integer revision, or the bundled revision with different text |
+| `unexpected` | No readable frontmatter, a file bay cannot read, another skill's name, no integer revision, the bundled revision with different text, or a link whose target is missing |
 
 The last case matters because one revision means one text. An equal revision
 with different bytes means the file was edited outside `bay`. Anything `bay`
 cannot recognise means the store was changed in a way bay did not anticipate,
-and the user has to intervene. `bay skills install --force` is the single
-documented remedy for every such case; it replaces the file rather than trying
-to reason about it.
+and the user has to intervene. A file bay cannot read is one of those states
+rather than an error, so `status` reports it and `install --force` can replace
+it. `bay skills install --force` replaces such a file and `bay skills remove
+--force` deletes it; `bay skills update` refuses it.
 
 ## Commands
 
@@ -176,19 +179,20 @@ subcommand runs with its working directory in a bay that may later be archived.
 `~` expands against `HOME`.
 
 `install` writes a stub only when it is absent or already current. Without
-`--force`, any other file at the managed path is an error rather than being
-overwritten.
+`--force` it refuses anything else, and the refusal names the command the state
+calls for: `bay skills update` for an older stub, and `--force` for a newer
+stub or a file it cannot account for.
 
 `update` writes an older stub, writes nothing for a current one, and reports a
 missing one as not installed without changing anything. It refuses a newer stub
 without `--force`, because a newer stub was written by a newer `bay`. It refuses
-an unexpected file without `--force` as well; `bay skills install --force` is
-the remedy for that case.
+an unexpected file without `--force` as well.
 
 `remove` reports a missing stub as a success that says it is not installed, so
 cleanup can be scripted. It deletes a current or older stub and then deletes the
 skill's own directory when it is empty. It refuses a newer stub or an unexpected
-file without `--force`.
+file without `--force`; `--force` behaves as it does for `update`, and deletes
+the file rather than replacing it.
 
 `install`, `update` and `remove` work through the bundled stubs in bundle order
 and stop at the first failure. A refusal for one skill leaves the skills after it
@@ -196,11 +200,12 @@ untouched, and a stub written before the failure stays written, so a partial run
 is visible only from the error: nothing is printed for the skills that were
 reached. `--force` applies to every skill.
 
-The output is one block per skill for a person, with two-space indented detail
-below the name, and an array of records for `--json`. `get` prints the guide
-without decoration so it can be redirected or read directly. `list --json`
-reports `name` and `description`, and `get --json` adds `content`; neither
-reports a skill version, because there is none.
+The output is one block per skill for `list` and `status`, with two-space
+indented detail below the name, and one line per skill for `install`, `update`
+and `remove`. `--json` reports an array of records in every case. `get` prints
+the guide without decoration so it can be redirected or read directly, and
+`get --json` carries the same guide in `content`. `list --json` reports `name`
+and `description`; neither reports a skill version, because there is none.
 
 ## Staleness
 

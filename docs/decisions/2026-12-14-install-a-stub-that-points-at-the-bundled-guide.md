@@ -79,9 +79,11 @@ the bundled stub. The revision is used only to refuse replacing a stub written b
 a newer `bay` with an older one, and to order that comparison.
 
 Anything the running binary cannot account for is refused rather than guessed
-at: no readable frontmatter, another skill's name, no integer revision, or the
-bundled revision with different text. `bay skills install --force` is the single
-documented remedy for those, and `bay skills remove` exists to delete stubs
+at: no readable frontmatter, a file it cannot read, another skill's name, no
+integer revision, the bundled revision with different text, or a link whose
+target is missing. `bay skills update` refuses such a file, so the remedy is
+explicit: `bay skills install --force` replaces it and `bay skills remove
+--force` deletes it. `bay skills remove` exists so a store can be cleaned up
 without leaving stale pointers behind.
 
 ## Consequences
@@ -91,7 +93,8 @@ without leaving stale pointers behind.
 - Currentness is byte comparison, so a hand-edited stub is visible rather than
   being ordered as an older or newer version.
 - `bay skills remove` is a first-class command, because stubs are disposable and
-  a store should be cleanable without a manual `rm`.
+  a store should be cleanable without a manual `rm`. It unlinks a symlinked
+  `SKILL.md` or skill directory rather than deleting what the link names.
 - The automatic check `bay create` runs can be turned off with a configuration
   setting, which is implemented in a follow-up change rather than here.
 - The repository `skills/` directory is no longer the full catalog for `gh skill`

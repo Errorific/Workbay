@@ -133,7 +133,8 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List, print, install, update, or remove the agent skills bundled with bay
+    /// List, print, report, install, update, or remove the agent skills bundled
+    /// with bay
     Skills {
         #[command(subcommand)]
         command: SkillsCommand,
@@ -212,7 +213,8 @@ pub enum SkillsCommand {
         /// Root directory of the skill store, defaulting to ~/.agents
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
-        /// Replace a skill file that already exists with different content
+        /// Replace whatever is installed at a skill's path, including a newer
+        /// stub or a file bay cannot account for
         #[arg(long)]
         force: bool,
         /// Render the installations as JSON
@@ -492,7 +494,7 @@ impl Cli {
                 SkillsCommand::Status { dir, json } => {
                     let home = env::var_os("HOME");
                     let root = agent::skill_root(dir, home.clone())?;
-                    let reported = agent::status(&root)?;
+                    let reported = agent::status(&root);
 
                     if json {
                         println!("{}", agent::Inspection::to_json(&reported)?);

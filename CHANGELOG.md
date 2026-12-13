@@ -62,15 +62,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   older `bay` does not replace a newer stub.
 - `bay skills get` prints the guide, without frontmatter. `bay skills list` is
   the catalog of skills `bay skills get` can print, and no longer takes `--dir`.
-- `bay skills list --json` no longer reports a `version` for a skill, and
-  `bay skills get --json` no longer reports one either. The other `bay skills`
-  records report an integer `revision` in place of the string `version`, and
-  `bay skills remove` reports `removed` in place of `changed`.
+- `bay skills list --json` now reports only `name` and `description` for a
+  skill: both `version` and the `installed` object are gone. The state of a
+  store is reported by `bay skills status --json` instead, which reports
+  `name`, `path`, `state`, `installed_revision`, and `bundled_revision`.
+  `bay skills get --json` no longer reports `version`, and its `content` now
+  holds the guide rather than the whole file including frontmatter. The other
+  `bay skills` records report an integer `revision` in place of the string
+  `version`, and `bay skills remove` reports `removed` in place of `changed`.
 - Anything `bay` cannot account for in a skill store, such as a file with no
-  readable frontmatter or a revision it cannot compare, now needs
-  `bay skills install --force`: `bay skills update` and `bay skills remove`
-  refuse it instead of overwriting it. An installed stub whose revision matches
-  the bundled one but whose text differs is one of those cases.
+  readable frontmatter, an unreadable file, or a revision it cannot compare, is
+  now refused by `bay skills update` and `bay skills remove` instead of being
+  overwritten. `bay skills install --force` replaces such a file and
+  `bay skills remove --force` deletes it. An installed stub whose revision
+  matches the bundled one but whose text differs is one of those cases.
 - The README installs with `curl` rather than a browser download, and the
   `xattr` step now appears only for a copy that a browser downloaded. A copy
   fetched by a browser is quarantined, which macOS responds to by killing the

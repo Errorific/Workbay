@@ -5967,17 +5967,22 @@ fn update_output(store: &str, installed: Option<(&str, bool)>) -> String {
 
 /// The output `bay skills remove` prints when `removed` names the only stub
 /// present in the store.
-fn remove_output(store: &str, removed: Option<(&str, u64)>) -> String {
+fn remove_output(store: &str, removed: Option<(&str, Option<u64>)>) -> String {
     agent::Skill::all()
         .iter()
         .map(|skill| match removed {
-            Some((name, revision)) if name == skill.name => {
-                format!(
+            Some((name, revision)) if name == skill.name => match revision {
+                Some(revision) => format!(
                     "✓ Removed {} skill {revision} at {}\n",
                     skill.name,
                     skill_path(store, skill)
-                )
-            }
+                ),
+                None => format!(
+                    "✓ Removed {} skill at {}\n",
+                    skill.name,
+                    skill_path(store, skill)
+                ),
+            },
             _ => format!("{} skill is not installed under {store}\n", skill.name),
         })
         .collect()
@@ -6048,6 +6053,30 @@ fn create_warns_when_the_installed_stub_is_unrecognised() {
     assert_eq!(
         stderr,
         "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the file has no readable frontmatter); run bay skills install --force to replace it\n"
+    );
+}
+
+#[test]
+fn create_warns_for_every_unrecognised_stub() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join(".agents");
+    write_stub_at(&store, "different");
+    let other = agent::Skill::find("working-in-a-bay").expect("the conduct skill is bundled");
+    let path = store.join("skills").join(other.name).join("SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(
+        &path,
+        "---\nname: \"working-in-a-bay\"\ndescription: \"A conduct skill\"\nmetadata:\n  version: \"one\"\n---\n",
+    )
+    .expect("writes the skill");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(
+        stderr,
+        "warning: the installed workbay skill at ~/.agents/skills/workbay/SKILL.md is unrecognised (the file has no readable frontmatter); run bay skills install --force to replace it\n\
+         warning: the installed working-in-a-bay skill at ~/.agents/skills/working-in-a-bay/SKILL.md is unrecognised (the file records revision \"one\", which is not an integer); run bay skills install --force to replace it\n"
     );
 }
 
@@ -6316,7 +6345,7 @@ fn skills_install_refuses_to_replace_a_different_file() {
     assert_eq!(
         stderr,
         format!(
-            "bay: skill file {} already exists; run bay skills install --dir {} --force to replace it\n",
+            "bay: {}: the file has no readable frontmatter; run bay skills install --dir {} --force to replace it\n",
             path.display(),
             store.display()
         )
@@ -6324,6 +6353,64 @@ fn skills_install_refuses_to_replace_a_different_file() {
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
         "different"
+    );
+}
+
+#[test]
+fn skills_install_refuses_an_older_stub_without_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = write_stub_at(&store, &stub_with_revision("0"));
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: the workbay skill at {} is revision 0, older than the bundled revision {}; run bay skills update --dir {} to refresh it\n",
+            path.display(),
+            workbay().revision(),
+            store.display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(path).expect("reads the skill"),
+        stub_with_revision("0")
+    );
+}
+
+#[test]
+fn skills_install_refuses_a_newer_stub_without_force() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let path = write_stub_at(&store, &stub_with_revision("9"));
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "skills",
+            "install",
+            "--dir",
+            store.to_str().expect("a UTF-8 path"),
+        ],
+    ));
+
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: refusing to downgrade the workbay skill at {} from revision 9 to revision {}: it was installed by a newer version of bay; run bay skills update --dir {} --force to downgrade it\n",
+            path.display(),
+            workbay().revision(),
+            store.display()
+        )
     );
 }
 
@@ -6419,7 +6506,7 @@ fn skills_update_refuses_a_newer_stub_without_force() {
     assert_eq!(
         stderr,
         format!(
-            "bay: refusing to downgrade the workbay skill at {} from revision 9 to revision {}; run bay skills update --dir {} --force to downgrade it\n",
+            "bay: refusing to downgrade the workbay skill at {} from revision 9 to revision {}: it was installed by a newer version of bay; run bay skills update --dir {} --force to downgrade it\n",
             path.display(),
             workbay().revision(),
             store.display()
@@ -6586,7 +6673,7 @@ fn skills_remove_deletes_the_stub_and_its_empty_directory() {
         ],
     ));
 
-    assert_eq!(stdout, remove_output("~/store", Some(("workbay", 1))));
+    assert_eq!(stdout, remove_output("~/store", Some(("workbay", Some(1)))));
     assert!(!path.exists());
     assert!(!store.join("skills").join(workbay().name).exists());
     assert!(
@@ -6659,7 +6746,7 @@ fn skills_remove_deletes_a_newer_stub_with_force() {
         ],
     ));
 
-    assert_eq!(stdout, remove_output("~/store", Some(("workbay", 9))));
+    assert_eq!(stdout, remove_output("~/store", Some(("workbay", Some(9)))));
     assert!(!path.exists());
 }
 
@@ -6682,7 +6769,7 @@ fn skills_remove_refuses_an_unrecognised_file_without_force() {
     assert_eq!(
         stderr,
         format!(
-            "bay: {}: the file has no readable frontmatter; run bay skills install --dir {} --force to replace it\n",
+            "bay: {}: the file has no readable frontmatter; run bay skills remove --dir {} --force to remove it\n",
             path.display(),
             store.display()
         )
@@ -6707,7 +6794,7 @@ fn skills_remove_deletes_an_unrecognised_file_with_force() {
         ],
     ));
 
-    assert_eq!(stdout, remove_output("~/store", Some(("workbay", 1))));
+    assert_eq!(stdout, remove_output("~/store", Some(("workbay", None))));
     assert!(!path.exists());
 }
 
@@ -6736,7 +6823,7 @@ fn skills_remove_unlinks_a_symlinked_stub() {
         ],
     ));
 
-    assert_eq!(stdout, remove_output("~/store", Some(("workbay", 1))));
+    assert_eq!(stdout, remove_output("~/store", Some(("workbay", Some(1)))));
     assert!(
         fs::symlink_metadata(&path).is_err(),
         "the installed link is still there"
@@ -6769,6 +6856,7 @@ fn skills_remove_prints_json() {
     assert_eq!(removed[0]["removed"], serde_json::json!(true));
     assert!(removed[0].get("changed").is_none(), "{removed}");
     assert_eq!(removed[1]["removed"], serde_json::json!(false));
+    assert!(removed[1]["revision"].is_null(), "{removed}");
 }
 
 #[test]

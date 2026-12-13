@@ -447,7 +447,7 @@ impl Updated {
 #[derive(Debug)]
 pub struct Removed {
     name: String,
-    revision: u64,
+    revision: Option<u64>,
     path: PathBuf,
     removed: bool,
 }
@@ -463,12 +463,11 @@ impl Removed {
             );
         }
 
-        format!(
-            "✓ Removed {} skill {} at {}",
-            self.name,
-            self.revision,
-            abbreviate_home(&self.path, home)
-        )
+        let path = abbreviate_home(&self.path, home);
+        match self.revision {
+            Some(revision) => format!("✓ Removed {} skill {revision} at {path}", self.name),
+            None => format!("✓ Removed {} skill at {path}", self.name),
+        }
     }
 
     /// Renders the removals as JSON.
@@ -476,7 +475,7 @@ impl Removed {
         #[derive(Serialize)]
         struct View<'a> {
             name: &'a str,
-            revision: u64,
+            revision: Option<u64>,
             path: String,
             removed: bool,
         }
@@ -513,28 +512,43 @@ pub fn skill_root(directory: Option<PathBuf>, home: Option<OsString>) -> Result<
 }
 
 /// Reports each bundled stub's state under `root`.
-pub fn status(root: &Path) -> Result<Vec<Inspection>, Error> {
+pub fn status(root: &Path) -> Vec<Inspection> {
     Skill::all()
         .iter()
-        .map(|skill| {
-            let state = inspect(skill, root)?;
-            Ok(Inspection { skill, state })
+        .map(|skill| Inspection {
+            skill,
+            state: inspect(skill, root),
         })
         .collect()
 }
 
 /// Reports the state of one bundled stub under `root`.
-fn inspect(skill: &Skill, root: &Path) -> Result<State, Error> {
+///
+/// A file bay cannot read is a state rather than an error, so that `status` can
+/// report it and `install --force` can replace it.
+fn inspect(skill: &Skill, root: &Path) -> State {
     let path = skill_path(root, skill);
-    let content = match fs::read_to_string(&path) {
-        Ok(content) => content,
+    match fs::read_to_string(&path) {
+        Ok(content) => state_of(skill, &content, path),
         Err(source) if source.kind() == io::ErrorKind::NotFound => {
-            return Ok(State::Missing { path });
+            // A link whose target is gone occupies the path without holding a
+            // skill, and only `remove` can take the link away.
+            if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+                State::Unexpected {
+                    path,
+                    revision: None,
+                    reason: "the file is a symbolic link whose target is missing".to_owned(),
+                }
+            } else {
+                State::Missing { path }
+            }
         }
-        Err(source) => return Err(Error::ReadSkill { path, source }),
-    };
-
-    Ok(state_of(skill, &content, path))
+        Err(source) => State::Unexpected {
+            path,
+            revision: None,
+            reason: format!("the file could not be read: {source}"),
+        },
+    }
 }
 
 /// Classifies the file installed at a bundled skill's path.
@@ -611,7 +625,7 @@ pub fn install_all(root: &Path, force: bool) -> Result<Vec<Installed>, Error> {
 }
 
 fn install(skill: &Skill, root: &Path, force: bool) -> Result<Installed, Error> {
-    let state = inspect(skill, root)?;
+    let state = inspect(skill, root);
     let path = state.path().to_path_buf();
 
     let changed = match &state {
@@ -624,10 +638,29 @@ fn install(skill: &Skill, root: &Path, force: bool) -> Result<Installed, Error> 
             write_skill(&path, skill)?;
             true
         }
-        _ => {
-            return Err(Error::SkillExists {
+        State::Older { revision, .. } => {
+            return Err(Error::SkillOlder {
                 path,
                 directory: root.to_path_buf(),
+                name: skill.name,
+                installed: *revision,
+                bundled: skill.revision(),
+            });
+        }
+        State::Newer { revision, .. } => {
+            return Err(Error::SkillDowngrade {
+                path,
+                directory: root.to_path_buf(),
+                name: skill.name,
+                installed: *revision,
+                bundled: skill.revision(),
+            });
+        }
+        State::Unexpected { reason, .. } => {
+            return Err(Error::SkillUnexpected {
+                path,
+                directory: root.to_path_buf(),
+                reason: reason.clone(),
             });
         }
     };
@@ -649,7 +682,7 @@ pub fn update_all(root: &Path, force: bool) -> Result<Vec<Updated>, Error> {
 }
 
 fn update(skill: &Skill, root: &Path, force: bool) -> Result<Updated, Error> {
-    let state = inspect(skill, root)?;
+    let state = inspect(skill, root);
     let path = state.path().to_path_buf();
     let installed = !matches!(state, State::Missing { .. });
 
@@ -703,13 +736,13 @@ pub fn remove_all(root: &Path, force: bool) -> Result<Vec<Removed>, Error> {
 }
 
 fn remove(skill: &Skill, root: &Path, force: bool) -> Result<Removed, Error> {
-    let state = inspect(skill, root)?;
+    let state = inspect(skill, root);
     let path = state.path().to_path_buf();
 
     let removed = match &state {
         State::Missing { .. } => false,
         State::Current { .. } | State::Older { .. } => {
-            remove_skill_file(&path)?;
+            remove_installed_stub(&path)?;
             true
         }
         State::Newer { revision, .. } => {
@@ -722,37 +755,50 @@ fn remove(skill: &Skill, root: &Path, force: bool) -> Result<Removed, Error> {
                     bundled: skill.revision(),
                 });
             }
-            remove_skill_file(&path)?;
+            remove_installed_stub(&path)?;
             true
         }
         State::Unexpected { reason, .. } => {
             if !force {
-                return Err(Error::SkillUnexpected {
+                return Err(Error::SkillUnexpectedNotRemoved {
                     path,
                     directory: root.to_path_buf(),
                     reason: reason.clone(),
                 });
             }
-            remove_skill_file(&path)?;
+            remove_installed_stub(&path)?;
             true
         }
     };
 
     Ok(Removed {
         name: skill.name.to_owned(),
-        revision: state.revision().unwrap_or_else(|| skill.revision()),
+        revision: state.revision(),
         path,
         removed,
     })
 }
 
-/// Deletes an installed stub, and the skill's directory when it is left empty.
+/// Deletes an installed stub without deleting anything it links to.
 ///
-/// The file is removed with `remove_file`, which deletes a symlink rather than
-/// the file it points at. That is the opposite of `write_skill`, which writes
-/// through a symlink so a dotfile-managed store keeps its link: removing the
-/// installed copy leaves the file the link names alone.
-fn remove_skill_file(path: &Path) -> Result<(), Error> {
+/// A store may link the whole skill directory rather than `SKILL.md`, which is
+/// what a dotfile tool leaves behind; the file bay writes to then lives in the
+/// tool's repository. Unlinking the directory takes the skill out of the store
+/// and leaves the target alone, so there is no empty directory left to tidy. A
+/// linked `SKILL.md` is deleted with `remove_file`, which unlinks it rather
+/// than deleting the file it names.
+fn remove_installed_stub(path: &Path) -> Result<(), Error> {
+    let directory = path.parent();
+
+    if let Some(directory) = directory
+        && fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return fs::remove_file(directory).map_err(|source| Error::RemoveSkill {
+            path: directory.to_path_buf(),
+            source,
+        });
+    }
+
     fs::remove_file(path).map_err(|source| Error::RemoveSkill {
         path: path.to_path_buf(),
         source,
@@ -760,7 +806,7 @@ fn remove_skill_file(path: &Path) -> Result<(), Error> {
 
     // A directory holding anything else is not a leftover from this install, and
     // a failure to remove an empty one leaves nothing the stub still needs.
-    if let Some(directory) = path.parent() {
+    if let Some(directory) = directory {
         let _ = fs::remove_dir(directory);
     }
 
@@ -839,14 +885,7 @@ pub fn stale_skill_warnings(home: Option<OsString>) -> Vec<String> {
 
     Skill::all()
         .iter()
-        .filter_map(|skill| match inspect(skill, &root) {
-            Ok(state) => stale_warning(skill, &state, home.clone()),
-            Err(_) => Some(format!(
-                "the installed {} skill at {} could not be read; run bay skills install --force to replace it",
-                skill.name,
-                abbreviate_home(&skill_path(&root, skill), home.clone())
-            )),
-        })
+        .filter_map(|skill| stale_warning(skill, &inspect(skill, &root), home.clone()))
         .collect()
 }
 
@@ -911,6 +950,13 @@ mod tests {
         fs::write(path, content).expect("writes the skill");
     }
 
+    /// Writes bytes that are not valid UTF-8 at the bundled skill's path.
+    fn write_bytes(root: &Path, content: &[u8]) {
+        let path = skill_path_in(root);
+        fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the directory");
+        fs::write(path, content).expect("writes the skill");
+    }
+
     /// The bundled stub with its revision replaced.
     fn with_revision(revision: &str) -> String {
         workbay().stub.replace(
@@ -948,6 +994,20 @@ mod tests {
         assert!(names.contains(&"workbay"), "{names:?}");
         for name in names {
             assert!(Skill::find(name).is_some(), "{name} is not bundled");
+        }
+    }
+
+    #[test]
+    fn each_stub_points_at_its_own_guide() {
+        for skill in Skill::all() {
+            assert!(
+                skill
+                    .stub
+                    .contains(&format!("`bay skills get {}`", skill.name)),
+                "the {} stub does not name its own guide: {}",
+                skill.name,
+                skill.stub
+            );
         }
     }
 
@@ -1024,7 +1084,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(reported[0].state, State::Missing { .. }));
         assert_eq!(reported[0].state.revision(), None);
@@ -1036,7 +1096,7 @@ mod tests {
         let root = directory.path().join("store");
         write_installed(&root, workbay().stub);
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             reported[0].state,
@@ -1050,7 +1110,7 @@ mod tests {
         let root = directory.path().join("store");
         write_installed(&root, &with_revision("0"));
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             reported[0].state,
@@ -1064,7 +1124,7 @@ mod tests {
         let root = directory.path().join("store");
         write_installed(&root, &with_revision("9"));
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             reported[0].state,
@@ -1078,7 +1138,7 @@ mod tests {
         let root = directory.path().join("store");
         write_installed(&root, "different");
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             &reported[0].state,
@@ -1096,7 +1156,7 @@ mod tests {
             "---\nname: \"other\"\ndescription: \"Another skill\"\nmetadata:\n  version: \"1\"\n---\n",
         );
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             &reported[0].state,
@@ -1114,7 +1174,7 @@ mod tests {
             "---\nname: \"workbay\"\ndescription: \"A workbay skill\"\n---\n",
         );
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             &reported[0].state,
@@ -1129,7 +1189,7 @@ mod tests {
         let root = directory.path().join("store");
         write_installed(&root, &with_revision("one"));
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             &reported[0].state,
@@ -1145,7 +1205,7 @@ mod tests {
         let content = format!("{}\nCustom note\n", workbay().stub);
         write_installed(&root, &content);
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
 
         assert!(matches!(
             &reported[0].state,
@@ -1155,14 +1215,54 @@ mod tests {
     }
 
     #[test]
-    fn status_reports_a_skill_that_cannot_be_read() {
+    fn status_reports_a_directory_at_the_skill_path() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
         fs::create_dir_all(skill_path_in(&root)).expect("creates a directory");
 
-        let error = status(&root).expect_err("fails");
+        let reported = status(&root);
 
-        assert!(matches!(error, Error::ReadSkill { .. }));
+        assert!(matches!(
+            &reported[0].state,
+            State::Unexpected { revision: None, reason, .. }
+                if reason.starts_with("the file could not be read:")
+        ));
+    }
+
+    #[test]
+    fn status_reports_a_file_that_is_not_utf8() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        write_bytes(&root, &[0xff, 0xfe, 0x00]);
+
+        let reported = status(&root);
+
+        assert!(matches!(
+            &reported[0].state,
+            State::Unexpected { revision: None, reason, .. }
+                if reason.starts_with("the file could not be read:")
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_reports_a_dangling_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let path = skill_path_in(&root);
+        fs::create_dir_all(path.parent().expect("has a parent"))
+            .expect("creates the skill directory");
+        symlink(directory.path().join("missing/SKILL.md"), &path).expect("creates the symlink");
+
+        let reported = status(&root);
+
+        assert!(matches!(
+            &reported[0].state,
+            State::Unexpected { revision: None, reason, .. }
+                if reason.contains("target is missing")
+        ));
     }
 
     #[test]
@@ -1171,7 +1271,7 @@ mod tests {
         let root = directory.path().join("store");
         write_installed(&root, workbay().stub);
 
-        let reported = status(&root).expect("reports");
+        let reported = status(&root);
         let json = Inspection::to_json(&reported).expect("renders JSON");
         let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
 
@@ -1191,35 +1291,35 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
 
-        let missing = status(&root).expect("reports");
+        let missing = status(&root);
         assert_eq!(
             missing[0].describe(&root, home(&directory)),
             "workbay\n  not installed under ~/store"
         );
 
         write_installed(&root, workbay().stub);
-        let current = status(&root).expect("reports");
+        let current = status(&root);
         assert_eq!(
             current[0].describe(&root, home(&directory)),
             "workbay\n  current at ~/store/skills/workbay/SKILL.md, revision 1"
         );
 
         write_installed(&root, &with_revision("0"));
-        let older = status(&root).expect("reports");
+        let older = status(&root);
         assert_eq!(
             older[0].describe(&root, home(&directory)),
             "workbay\n  older at ~/store/skills/workbay/SKILL.md, revision 0 installed, revision 1 bundled"
         );
 
         write_installed(&root, &with_revision("9"));
-        let newer = status(&root).expect("reports");
+        let newer = status(&root);
         assert_eq!(
             newer[0].describe(&root, home(&directory)),
             "workbay\n  newer at ~/store/skills/workbay/SKILL.md, revision 9 installed, revision 1 bundled"
         );
 
         write_installed(&root, "different");
-        let unexpected = status(&root).expect("reports");
+        let unexpected = status(&root);
         assert_eq!(
             unexpected[0].describe(&root, home(&directory)),
             "workbay\n  unexpected at ~/store/skills/workbay/SKILL.md: the file has no readable frontmatter"
@@ -1256,17 +1356,91 @@ mod tests {
     }
 
     #[test]
-    fn install_refuses_to_replace_a_different_file_without_force() {
+    fn install_refuses_an_unexpected_file_without_force() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
         write_installed(&root, "different");
 
         let error = install_all(&root, false).expect_err("refuses");
 
-        assert!(matches!(error, Error::SkillExists { .. }));
+        assert!(matches!(error, Error::SkillUnexpected { .. }));
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
             "different"
+        );
+    }
+
+    #[test]
+    fn install_refuses_an_older_stub_without_force() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let content = with_revision("0");
+        write_installed(&root, &content);
+
+        let error = install_all(&root, false).expect_err("refuses");
+
+        assert!(matches!(
+            error,
+            Error::SkillOlder {
+                installed: 0,
+                bundled: 1,
+                ..
+            }
+        ));
+        assert_eq!(
+            fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
+            content
+        );
+    }
+
+    #[test]
+    fn install_refuses_a_newer_stub_without_force() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        write_installed(&root, &with_revision("9"));
+
+        let error = install_all(&root, false).expect_err("refuses");
+
+        assert!(matches!(
+            error,
+            Error::SkillDowngrade {
+                installed: 9,
+                bundled: 1,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn install_replaces_a_newer_stub_with_force() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        write_installed(&root, &with_revision("9"));
+
+        let installed = install_all(&root, true).expect("installs");
+
+        assert!(installed[0].changed);
+        assert_eq!(
+            fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
+            workbay().stub
+        );
+    }
+
+    #[test]
+    fn install_replaces_a_file_that_is_not_utf8_with_force() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        write_bytes(&root, &[0xff, 0xfe, 0x00]);
+
+        let error = install_all(&root, false).expect_err("refuses");
+        assert!(matches!(error, Error::SkillUnexpected { .. }));
+
+        let installed = install_all(&root, true).expect("installs");
+
+        assert!(installed[0].changed);
+        assert_eq!(
+            fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
+            workbay().stub
         );
     }
 
@@ -1393,14 +1567,14 @@ mod tests {
     }
 
     #[test]
-    fn update_reports_a_skill_that_cannot_be_read() {
+    fn update_refuses_a_file_that_is_not_utf8() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        fs::create_dir_all(skill_path_in(&root)).expect("creates a directory");
+        write_bytes(&root, &[0xff, 0xfe, 0x00]);
 
         let error = update_all(&root, false).expect_err("fails");
 
-        assert!(matches!(error, Error::ReadSkill { .. }));
+        assert!(matches!(error, Error::SkillUnexpected { .. }));
     }
 
     #[test]
@@ -1438,12 +1612,26 @@ mod tests {
     }
 
     #[test]
+    fn remove_deletes_an_older_stub() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        write_installed(&root, &with_revision("0"));
+
+        let removed = remove_all(&root, false).expect("removes");
+
+        assert!(removed[0].removed);
+        assert_eq!(removed[0].revision, Some(0));
+        assert!(!skill_path_in(&root).exists());
+    }
+
+    #[test]
     fn remove_reports_a_missing_stub_as_not_installed() {
         let directory = TempDir::new().expect("temp dir");
 
         let removed = remove_all(directory.path(), false).expect("removes");
 
         assert!(removed.iter().all(|item| !item.removed));
+        assert!(removed.iter().all(|item| item.revision.is_none()));
     }
 
     #[test]
@@ -1485,7 +1673,7 @@ mod tests {
 
         let error = remove_all(&root, false).expect_err("refuses");
 
-        assert!(matches!(error, Error::SkillUnexpected { .. }));
+        assert!(matches!(error, Error::SkillUnexpectedNotRemoved { .. }));
         assert!(skill_path_in(&root).is_file());
     }
 
@@ -1498,18 +1686,94 @@ mod tests {
         let removed = remove_all(&root, true).expect("removes");
 
         assert!(removed[0].removed);
+        assert_eq!(removed[0].revision, None);
         assert!(!skill_path_in(&root).exists());
     }
 
     #[test]
-    fn remove_reports_a_skill_that_cannot_be_read() {
+    fn remove_refuses_a_file_that_is_not_utf8() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        fs::create_dir_all(skill_path_in(&root)).expect("creates a directory");
+        write_bytes(&root, &[0xff, 0xfe, 0x00]);
 
         let error = remove_all(&root, false).expect_err("fails");
 
-        assert!(matches!(error, Error::ReadSkill { .. }));
+        assert!(matches!(error, Error::SkillUnexpectedNotRemoved { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_unlinks_a_dangling_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let path = skill_path_in(&root);
+        fs::create_dir_all(path.parent().expect("has a parent"))
+            .expect("creates the skill directory");
+        symlink(directory.path().join("missing/SKILL.md"), &path).expect("creates the symlink");
+
+        let removed = remove_all(&root, true).expect("removes");
+
+        assert!(removed[0].removed);
+        assert!(
+            fs::symlink_metadata(&path).is_err(),
+            "the dangling link is still there"
+        );
+        assert!(!root.join(SKILLS_DIRECTORY).join(workbay().name).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_writes_through_a_dangling_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let target = directory.path().join("dotfiles").join(SKILL_FILE_NAME);
+        fs::create_dir_all(target.parent().expect("has a parent"))
+            .expect("creates the target directory");
+        let path = skill_path_in(&root);
+        fs::create_dir_all(path.parent().expect("has a parent"))
+            .expect("creates the skill directory");
+        symlink(&target, &path).expect("creates the symlink");
+
+        let installed = install_all(&root, true).expect("installs");
+
+        assert!(installed[0].changed);
+        assert_eq!(
+            fs::read_to_string(&target).expect("reads the target"),
+            workbay().stub
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_unlinks_a_symlinked_skill_directory_and_keeps_its_target() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("store");
+        let dotfiles = directory.path().join("dotfiles").join(workbay().name);
+        fs::create_dir_all(&dotfiles).expect("creates the target directory");
+        fs::write(dotfiles.join(SKILL_FILE_NAME), workbay().stub).expect("writes the target");
+
+        let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
+        fs::create_dir_all(skill_directory.parent().expect("has a parent"))
+            .expect("creates the skills directory");
+        symlink(&dotfiles, &skill_directory).expect("creates the directory link");
+
+        let removed = remove_all(&root, false).expect("removes");
+
+        assert!(removed[0].removed);
+        assert!(
+            fs::symlink_metadata(&skill_directory).is_err(),
+            "the store's directory link is still there"
+        );
+        assert_eq!(
+            fs::read_to_string(dotfiles.join(SKILL_FILE_NAME)).expect("reads the target"),
+            workbay().stub
+        );
     }
 
     #[test]
@@ -1682,10 +1946,9 @@ mod tests {
     }
 
     #[test]
-    fn stale_skill_warning_reports_a_skill_that_cannot_be_read() {
+    fn stale_skill_warning_reports_a_file_that_is_not_utf8() {
         let directory = TempDir::new().expect("temp dir");
-        fs::create_dir_all(skill_path_in(&directory.path().join(".agents")))
-            .expect("creates a directory");
+        write_bytes(&directory.path().join(".agents"), &[0xff, 0xfe, 0x00]);
 
         let warnings = stale_skill_warnings(home(&directory));
         let warning = warnings.first().expect("warns");
