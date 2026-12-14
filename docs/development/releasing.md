@@ -147,8 +147,9 @@ tap either.
 
 Each target is compiled and its tests are run on a runner of the same
 architecture, so no archive is packaged without its tests having passed on that
-architecture. The musl targets need no external toolchain beyond
-`rustup target add`.
+architecture. The Linux runners install `zsh` first, because the shell
+integration tests run the emitted integration in a real zsh and refuse to skip
+on CI. The musl targets need no external toolchain beyond `rustup target add`.
 
 ## Recovering from a bad tag
 
