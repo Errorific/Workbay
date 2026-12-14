@@ -50,19 +50,30 @@ artifacts and notes can be inspected before anyone can download them.
 
 The [Homebrew tap](https://github.com/Errorific/homebrew-workbay) pins a `url`
 and `sha256` for each platform, so it serves the previous version until those
-are bumped. The tap's `brew bump` workflow runs daily and opens a pull request
-with the change. To start it immediately rather than wait for the schedule,
-dispatch it:
+are bumped. Those three pairs are what `brew bump` cannot update: it rewrites
+only the top-level `url` and then reads the version back from the `on_linux`
+block it left alone. The tap's [Bump
+formula](https://github.com/Errorific/homebrew-workbay/blob/main/.github/workflows/bump.yml)
+workflow runs daily instead, rewrites every pair from the archives the release
+published, and opens a pull request with the change. It also runs when its own
+workflow or script changes, and on a pull request that touches them, where it
+rewrites the formula without committing so the change is exercised before it
+merges.
+
+To start it immediately rather than wait for the schedule, dispatch it:
 
 ```console
-$ gh workflow run autobump.yml --repo Errorific/homebrew-workbay
+$ gh workflow run bump.yml --repo Errorific/homebrew-workbay
 ```
 
 Dispatching needs a token with the `workflow` scope, which is not part of the
-`repo` scope used for everything else here. Merge the pull request once its
-checks pass, then `brew update && brew upgrade bay` offers the new version. A
-release that nobody bumps stays out of the tap, which is the one thing about a
-release that is not finished when the draft is published.
+`repo` scope used for everything else here. The workflow opens the pull request
+with `GITHUB_TOKEN`, so the tap has to allow Actions to create pull requests in
+its own settings; without it the run pushes its branch and then fails at the
+pull request, which the next run replaces and retries. Merge the pull request
+once its checks pass, then `brew update && brew upgrade bay` offers the new
+version. A release that nobody bumps stays out of the tap, which is the one thing
+about a release that is not finished when the draft is published.
 
 ## Gates
 
