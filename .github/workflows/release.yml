@@ -80,6 +80,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
+      # The shell integration is zsh script, and its tests run the emitted
+      # integration in a real zsh. macOS runners have one; Linux runners need
+      # it installed so a skip cannot hide a broken integration.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       # A target that cannot pass its own tests must not be published.
       - run: cargo test --locked --target ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
