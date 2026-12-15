@@ -74,7 +74,8 @@ Tools learn about a bay by reading them, not by linking against `bay`.
 A directory under the root is a bay when it contains `workbay.json`. Nothing
 else records a bay's existence: no index, no database, and no daemon. A
 directory without a manifest is not a bay, and `bay` never adopts it or writes
-into it. `bay create` refuses an existing path of any kind for the same reason.
+into it. An explicit slug that names an existing path is refused for the same
+reason, and a generated name that collides is replaced with another.
 
 A bay is a real directory holding a real file. A symbolic link is not a bay,
 even when it points at one, and a manifest that is not a regular file does not
@@ -116,17 +117,19 @@ is how an archived bay comes back. Recognising an archived bay as a target is
 deferred until something needs it; the archive's location is settled in
 [Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md).
 
-## `bay create <slug>`
+## `bay create [slug]`
 
 `bay create` creates the bay directory, its agent instructions, and its
 manifest:
 
-1. Validate the slug. A name that could not be a single safe directory name is
-   rejected before anything is written.
+1. Validate the slug when one is given. A name that could not be a single safe
+   directory name is rejected before anything is written. When the slug is
+   omitted, generate one as described under [Generated slugs](#generated-slugs).
 2. Resolve the workbays root from the configuration and create it if it is
    missing.
 3. Create `<root>/<slug>` exclusively, so an existing directory or file is an
-   error that names the path.
+   error that names the path. A generated slug that collides instead causes
+   another name to be generated.
 4. Write `AGENTS.md`.
 5. Write the manifest.
 
@@ -157,11 +160,39 @@ command that targets a bay, because each identifies a directory. A bay renamed
 by hand carries whatever name its directory has, which need not be one `bay`
 would have created.
 
+### Generated slugs
+
+When no slug is given, `bay create` generates one from three random words joined
+by hyphens, drawn from the small English word lists bundled with the `petname`
+crate. Each word is 3 to 7 lowercase ASCII letters. The source lists are
+adjectives, adverbs, and nouns, and they share no words, so the three words in
+a generated slug are always distinct. The longest generated slug is 23
+characters: three 7-letter words and two hyphens.
+
+A generated slug is only required to be unique among the live paths in the
+workbays root. Creation still creates the directory exclusively, so an existing
+bay, stray directory, or file at that path makes `bay create` generate another
+name and try again, up to 32 attempts. Exhausting the attempts creates nothing
+and reports an error. Archived bays are not consulted, because their archive
+names carry a date and cannot collide with a live slug.
+
+An explicit slug keeps the existing behavior: a path that already exists is an
+error naming that path, and the 64-character limit allows a descriptive name
+longer than a generated one. See
+[Generate bay names from random words](../decisions/2026-12-15-generate-bay-names-from-random-words.md).
+
 ### Output
 
 ```console
 $ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
+```
+
+With no slug, the output names the generated bay in the same form:
+
+```console
+$ bay create
+✓ Created bay oddly-calm-dog at ~/workbays/oddly-calm-dog
 ```
 
 The path is abbreviated with `~` when it is below the home directory.

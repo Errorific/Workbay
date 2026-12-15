@@ -86,3 +86,4 @@ record.
 | 2026-12-04 | [Add a Homebrew tap](2026-12-04-add-a-homebrew-tap.md) | Accepted |
 | 2026-12-09 | [Install shell integration as a wrapper with dynamic completions](2026-12-09-install-shell-integration-as-a-wrapper.md) | Accepted |
 | 2026-12-14 | [Install a stub that points at the bundled guide](2026-12-14-install-a-stub-that-points-at-the-bundled-guide.md) | Accepted |
+| 2026-12-15 | [Generate bay names from random words](2026-12-15-generate-bay-names-from-random-words.md) | Accepted |

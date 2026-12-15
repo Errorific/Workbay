@@ -34,8 +34,9 @@ accepts.
 | `bay add <project> <TAB>` | Live bay names |
 | `bay restore <TAB>` | Archived bay names, including their archive date |
 
-Nothing completes for the name `bay create` takes, because that is a name you
-are inventing. Its flags complete like any other command's.
+Nothing completes for the slug `bay create` takes, because when supplied it is
+a name you are inventing and when omitted it is generated. Its flags complete
+like any other command's.
 
 The values are read from your configuration and directories at the moment you
 press TAB, so a bay you just created appears without doing anything else.

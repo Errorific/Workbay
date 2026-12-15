@@ -50,7 +50,7 @@ renamed or removed.
 
 | Command | Purpose |
 |---|---|
-| `bay create <slug> [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
+| `bay create [slug] [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
 | `bay add <url\|name> [slug]` | Add a project to a bay |
 | `bay list [--archived]` | List live or archived bays |
 | `bay cd <slug>` | Move the shell into a bay |
@@ -61,15 +61,20 @@ renamed or removed.
 | `bay skills list\|status\|get\|install\|update\|remove` | Manage the bundled agent skills |
 | `bay shell init <shell>` | Print the shell integration for a person to install |
 
-### `bay create <slug>`
+### `bay create [slug]`
 
 Creates `<root>/<slug>`, writes `AGENTS.md`, then writes the manifest. The
 manifest is written last, so a failure before it leaves a directory `bay` does
 not treat as a bay; a failed create removes the directory again.
 
-- A slug is lowercase ASCII letters, digits, and hyphens, starts and ends with a
-  letter or digit, and is at most 64 characters. It is rejected, not normalised.
-- An existing directory or file at that path is an error; nothing is
+- A supplied slug is lowercase ASCII letters, digits, and hyphens, starts and
+  ends with a letter or digit, and is at most 64 characters. It is rejected, not
+  normalised.
+- When the slug is omitted, `bay create` generates one from three distinct
+  random lowercase English words of 3 to 7 letters each, joined by hyphens. A
+  generated slug is at most 23 characters. A generated name that collides with
+  an existing path is replaced with another name, up to 32 attempts; a supplied
+  name that already has a directory or file at its path is an error. Nothing is
   overwritten.
 - `--json` prints the bay's `path`, `version`, `slug`, and `created_at`.
 - It warns on stderr when an installed skill stub is not the bundled one. The
@@ -334,7 +339,8 @@ function, so it changes nothing about how a script or an agent runs `bay`.
 to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi`
 - Completion covers live bay names (`bay cd`, `bay status`, `bay close`,
   `bay add`), archive entry names (`bay restore`), and project names in the
-  libraries (`bay add`). Nothing completes for `bay create`, whose name is new.
+  libraries (`bay add`). Nothing completes for `bay create`'s slug, which is new
+  when supplied and generated when omitted.
 - The function changes the shell's directory when a command writes a directory
   into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create`,
   `bay restore`, and `bay close` when it archived the bay the shell was in do

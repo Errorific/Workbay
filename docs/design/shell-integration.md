@@ -176,7 +176,7 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
 | `bay add <target>` | Project names from the configured libraries, unless the word is written as a URL or a path |
 | `bay restore <name>` | Archive entry names, including their archive date. `--cd` and `--no-cd` complete as flags |
 | `bay close [slug]` | Live bay names. `--cd` and `--no-cd` complete as flags |
-| `bay create <slug>` | Nothing, because the name is new by definition. `--cd` and `--no-cd` complete as flags |
+| `bay create [slug]` | Nothing, because the name is new when supplied and generated when omitted. `--cd` and `--no-cd` complete as flags |
 | `bay shell init <shell>` | Supported shell names |
 
 ### Where the values come from
