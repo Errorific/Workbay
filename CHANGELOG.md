@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name that collides with an existing live path is replaced with another, up to
   32 attempts. A supplied slug keeps the 64-character grammar and the error for
   an existing path.
+- Each published binary carries a build provenance attestation, verifiable
+  with `gh attestation verify` against the repository and release workflow.
 
 ## [0.2.0] - 2026-12-14
 

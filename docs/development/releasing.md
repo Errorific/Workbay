@@ -123,17 +123,19 @@ needs nothing fetched.
 It compares each stub against two refs: the last release tag reachable from the
 commit, as `git describe --tags --abbrev=0 --match 'v*'` reports it, and the
 `--since` ref when one is given. A ref whose stub text is identical to the one at
-the commit is not compared at all, so a change that does not edit a stub passes
-whatever the revisions are, and a ref that has no stub at that path is not
-compared either, so a stub added after the last release passes. A stub the change
+the commit is not compared at all, so a change that does not edit a stub needs no
+bump against that ref, and a ref that has no stub at that path is not compared
+either, so a stub added after the last release needs no bump against it. The stub
+at the commit must still record an integer revision either way. A stub the change
 removes is not checked at all: the stub list is read from the commit being
 checked, so a path that survives only in the ref is never reached.
 
-A revision that is missing, or that is not an integer, counts as `0`. The stub
-scheme arrived after the first release, which recorded a date such as
-`2026.12.02` in that field, and a date is not a revision: treating it as `0` puts
-everything released before the scheme below the first integer revision, which is
-where it belongs.
+The stub at the commit under check, and a stub at a ref it is compared against,
+must record an integer revision. A missing or non-integer value fails the check,
+naming the stub and the value it found, and the ref when one is involved. The
+first release, `v0.1.0`, recorded a date such as `2026.12.02`, so a branch whose
+nearest release is still `v0.1.0` fails and is told to rebase onto `main`, which
+records an integer revision.
 
 The comparison against the base branch is only as current as that branch. A
 branch that is behind `main` is compared against what `main` held when it was
@@ -155,6 +157,12 @@ three. The binary bundles both agent skills, so the archive is the whole
 install. The Homebrew formula installs these same archives rather than building
 anything, so a target that is not published here is not available through the
 tap either.
+
+Each build job creates a build provenance attestation for the binary it
+packages. Anyone can confirm the binary came from this repository's release
+workflow by verifying it with `gh attestation verify`, pinning the signer with
+`--signer-workflow Errorific/Workbay/.github/workflows/release.yml` alongside
+`--repo Errorific/Workbay`.
 
 Each target is compiled and its tests are run on a runner of the same
 architecture, so no archive is packaged without its tests having passed on that
