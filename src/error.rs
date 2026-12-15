@@ -88,6 +88,16 @@ pub enum Error {
     #[error("could not generate an unused slug after {attempts} attempts")]
     SlugGenerationExhausted { attempts: usize },
 
+    /// The word lists produced no usable name to generate a slug from.
+    #[error("cannot generate a bay name: the word lists produced no usable name")]
+    GeneratedSlugUnavailable,
+
+    /// A generated name does not have the shape bay generates.
+    #[error(
+        "cannot generate a bay name: {name:?} is not three distinct words of 3 to 7 lowercase letters"
+    )]
+    InvalidGeneratedSlug { name: String },
+
     /// The directory that holds bays could not be created.
     #[error("creating workbays directory {}: {source}", path.display())]
     CreateWorkbaysRoot {

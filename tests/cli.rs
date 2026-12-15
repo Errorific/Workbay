@@ -771,11 +771,8 @@ fn assert_generated_slug(slug: &str) {
     );
 }
 
-#[test]
-fn create_generates_a_slug_when_none_is_given() {
-    let directory = TempDir::new().expect("temp dir");
-
-    let stdout = success(&run_in(directory.path(), &["create"]));
+/// Checks the success line for a generated bay and returns its generated slug.
+fn created_generated_slug(stdout: &str) -> &str {
     let rest = stdout
         .strip_prefix("✓ Created bay ")
         .unwrap_or_else(|| panic!("unexpected stdout: {stdout}"));
@@ -785,9 +782,24 @@ fn create_generates_a_slug_when_none_is_given() {
 
     assert_eq!(location, format!("{slug}\n"));
     assert_generated_slug(slug);
+    slug
+}
+
+#[test]
+fn create_generates_a_slug_when_none_is_given() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stdout = success(&run_in(directory.path(), &["create"]));
+    let slug = created_generated_slug(&stdout);
     let bay = workbays_root(directory.path()).join(slug);
+
     assert!(bay.is_dir(), "the generated bay directory was not created");
     assert!(bay.join("workbay.json").is_file());
+    assert_eq!(
+        fs::read_to_string(bay.join(agent::INSTRUCTIONS_FILE_NAME))
+            .expect("reads the instructions"),
+        agent::instructions()
+    );
 }
 
 #[test]
@@ -799,12 +811,11 @@ fn create_prints_a_generated_slug_as_json() {
     let slug = value["slug"].as_str().expect("slug is a string");
 
     assert_generated_slug(slug);
-    assert_eq!(
-        value["path"],
-        serde_json::json!(workbays_root(directory.path()).join(slug))
-    );
+    let bay = workbays_root(directory.path()).join(slug);
+    assert_eq!(value["path"], serde_json::json!(bay));
     assert_eq!(value["version"], serde_json::json!(1));
     assert!(value["created_at"].is_string());
+    assert!(bay.join(agent::INSTRUCTIONS_FILE_NAME).is_file());
     assert_eq!(
         value.as_object().expect("an object").len(),
         4,
@@ -830,6 +841,27 @@ fn create_with_cd_moves_the_shell_into_the_new_bay() {
     assert_eq!(
         directive_target(&directive),
         workbays_root(directory.path()).join("fix-retry")
+    );
+}
+
+#[test]
+fn create_with_cd_and_no_slug_moves_the_shell_into_the_generated_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    let directive = directive_file(directory.path());
+
+    let (stdout, stderr) = success_reporting(
+        &bay_command(directory.path())
+            .env("BAY_DIRECTIVE_FILE", &directive)
+            .args(["create", "--cd"])
+            .output()
+            .expect("failed to run bay"),
+    );
+
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    let slug = created_generated_slug(&stdout);
+    assert_eq!(
+        directive_target(&directive),
+        workbays_root(directory.path()).join(slug)
     );
 }
 

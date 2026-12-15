@@ -542,25 +542,24 @@ pub fn create(root: &Path, slug: &Slug) -> Result<Created, Error> {
 /// another, so the created bay is unique among the live entries in the
 /// workbays root.
 pub fn create_generated(root: &Path) -> Result<Created, Error> {
-    let petnames = generated_petnames();
+    let petnames = generated_petnames()?;
     let mut rng = rand::rng();
     let namer = petnames.namer(GENERATED_WORD_COUNT, "-");
     let mut names = namer.iter(&mut rng);
 
     create_generated_with(root, || {
-        let name = names
-            .next()
-            .expect("the filtered English word lists are not empty");
-        Slug::parse(&name).expect("petname generates a valid slug")
+        let name = names.next().ok_or(Error::GeneratedSlugUnavailable)?;
+        generated_slug(&name)
     })
 }
 
 fn create_generated_with(
     root: &Path,
-    mut next_slug: impl FnMut() -> Slug,
+    mut next_slug: impl FnMut() -> Result<Slug, Error>,
 ) -> Result<Created, Error> {
     for _ in 0..MAX_GENERATED_ATTEMPTS {
-        match create(root, &next_slug()) {
+        let slug = next_slug()?;
+        match create(root, &slug) {
             Ok(created) => return Ok(created),
             Err(Error::BayExists { .. }) => continue,
             Err(error) => return Err(error),
@@ -572,6 +571,28 @@ fn create_generated_with(
     })
 }
 
+/// Validates a generated name and turns it into a slug.
+fn generated_slug(name: &str) -> Result<Slug, Error> {
+    let words: Vec<&str> = name.split('-').collect();
+    let distinct = words
+        .iter()
+        .enumerate()
+        .all(|(index, word)| !words[..index].contains(word));
+
+    if words.len() != GENERATED_WORD_COUNT as usize
+        || words.iter().any(|word| !is_generated_word(word))
+        || !distinct
+    {
+        return Err(Error::InvalidGeneratedSlug {
+            name: name.to_owned(),
+        });
+    }
+
+    Slug::parse(name).map_err(|_| Error::InvalidGeneratedSlug {
+        name: name.to_owned(),
+    })
+}
+
 /// Whether a word from a generated bay name has the shape bay generates.
 fn is_generated_word(word: &str) -> bool {
     (GENERATED_WORD_MIN_LENGTH..=GENERATED_WORD_MAX_LENGTH).contains(&word.len())
@@ -579,10 +600,23 @@ fn is_generated_word(word: &str) -> bool {
 }
 
 /// The word lists a generated bay name draws from.
-fn generated_petnames() -> Petnames<'static> {
+fn generated_petnames() -> Result<Petnames<'static>, Error> {
     let mut petnames = Petnames::small();
     petnames.retain(is_generated_word);
-    petnames
+    require_usable_generated_words(&petnames)?;
+    Ok(petnames)
+}
+
+/// Refuses word lists that cannot supply a word for every generated position.
+fn require_usable_generated_words(petnames: &Petnames<'_>) -> Result<(), Error> {
+    let empty = [&petnames.adverbs, &petnames.adjectives, &petnames.nouns]
+        .into_iter()
+        .any(|list| list.is_empty());
+    if empty {
+        Err(Error::GeneratedSlugUnavailable)
+    } else {
+        Ok(())
+    }
 }
 
 fn create_with(
@@ -1293,11 +1327,53 @@ mod tests {
         assert!(Slug::parse(name).is_ok());
         assert_eq!(created.path, root.join(name));
         assert!(created.path.join(manifest::FILE_NAME).is_file());
+        assert_eq!(
+            fs::read_to_string(created.path.join(agent::INSTRUCTIONS_FILE_NAME))
+                .expect("reads the instructions"),
+            agent::instructions()
+        );
+    }
+
+    #[test]
+    fn refuses_a_generated_name_that_does_not_have_the_expected_shape() {
+        assert_eq!(
+            generated_slug("oddly-calm-dog").expect("accepts").as_str(),
+            "oddly-calm-dog"
+        );
+
+        for value in [
+            "bad-name",
+            "oddly-calm",
+            "oddly-calm-dog-extra",
+            "Oddly-calm-dog",
+            "oddly-calm-42",
+            "a-calm-dog",
+            "oddly-calm-calm",
+        ] {
+            let error = generated_slug(value).expect_err("refuses");
+            let matches_name = matches!(
+                &error,
+                Error::InvalidGeneratedSlug { name } if name.as_str() == value
+            );
+            assert!(matches_name, "unexpected error for {value:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn refuses_to_generate_when_a_word_list_has_no_usable_words() {
+        for petnames in [
+            Petnames::new("", "", ""),
+            Petnames::new("oddly", "", "dog"),
+            Petnames::new("oddly", "calm", ""),
+        ] {
+            let error = require_usable_generated_words(&petnames).expect_err("refuses");
+            assert!(matches!(error, Error::GeneratedSlugUnavailable));
+        }
     }
 
     #[test]
     fn generated_word_lists_hold_short_distinct_words() {
-        let petnames = generated_petnames();
+        let petnames = generated_petnames().expect("generates");
         let mut words = Vec::new();
 
         for list in [&petnames.adverbs, &petnames.adjectives, &petnames.nouns] {
@@ -1319,7 +1395,7 @@ mod tests {
 
     #[test]
     fn generated_names_are_three_distinct_short_words() {
-        let petnames = generated_petnames();
+        let petnames = generated_petnames().expect("generates");
         let mut rng = rand::rng();
         let longest = GENERATED_WORD_COUNT as usize * GENERATED_WORD_MAX_LENGTH
             + (GENERATED_WORD_COUNT as usize - 1);
@@ -1354,7 +1430,7 @@ mod tests {
         fs::write(existing.join("notes.md"), "work in progress").expect("writes file");
         let mut candidates = [slug("oddly-calm-dog"), slug("luckily-able-ant")].into_iter();
 
-        let created = create_generated_with(&root, || candidates.next().expect("a candidate"))
+        let created = create_generated_with(&root, || Ok(candidates.next().expect("a candidate")))
             .expect("creates");
 
         assert_eq!(created.name, OsString::from("luckily-able-ant"));
@@ -1365,17 +1441,45 @@ mod tests {
     }
 
     #[test]
+    fn retries_a_generated_name_that_is_an_existing_file() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let existing = root.join("oddly-calm-dog");
+        fs::create_dir_all(&root).expect("creates root");
+        fs::write(&existing, "not a bay").expect("writes file");
+        let mut candidates = [slug("oddly-calm-dog"), slug("luckily-able-ant")].into_iter();
+
+        let created = create_generated_with(&root, || Ok(candidates.next().expect("a candidate")))
+            .expect("creates");
+
+        assert_eq!(created.name, OsString::from("luckily-able-ant"));
+        assert_eq!(fs::read_to_string(&existing).expect("reads"), "not a bay");
+    }
+
+    #[test]
     fn reports_when_generated_names_are_all_taken() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
-        fs::create_dir_all(root.join("fix-retry")).expect("creates directory");
+        let existing = root.join("fix-retry");
+        fs::create_dir_all(&existing).expect("creates directory");
+        fs::write(existing.join("notes.md"), "work in progress").expect("writes file");
 
-        let error = create_generated_with(&root, || slug("fix-retry")).expect_err("fails");
+        let error = create_generated_with(&root, || Ok(slug("fix-retry"))).expect_err("fails");
 
         assert!(matches!(
             error,
             Error::SlugGenerationExhausted { attempts } if attempts == MAX_GENERATED_ATTEMPTS
         ));
+        assert_eq!(
+            fs::read_to_string(existing.join("notes.md")).expect("reads"),
+            "work in progress"
+        );
+        assert!(!existing.join(manifest::FILE_NAME).exists());
+        let entries: Vec<_> = fs::read_dir(&root)
+            .expect("reads root")
+            .map(|entry| entry.expect("reads entry").file_name())
+            .collect();
+        assert_eq!(entries, vec![OsString::from("fix-retry")]);
     }
 
     #[test]

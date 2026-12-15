@@ -74,7 +74,8 @@ Tools learn about a bay by reading them, not by linking against `bay`.
 A directory under the root is a bay when it contains `workbay.json`. Nothing
 else records a bay's existence: no index, no database, and no daemon. A
 directory without a manifest is not a bay, and `bay` never adopts it or writes
-into it. `bay create` refuses an existing path of any kind for the same reason.
+into it. An explicit slug that names an existing path is refused for the same
+reason, and a generated name that collides is replaced with another.
 
 A bay is a real directory holding a real file. A symbolic link is not a bay,
 even when it points at one, and a manifest that is not a regular file does not
