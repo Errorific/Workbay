@@ -76,15 +76,17 @@ $ curl -fLO "https://github.com/Errorific/Workbay/releases/download/v${version}/
 $ curl -fLO "https://github.com/Errorific/Workbay/releases/download/v${version}/SHA256SUMS"
 $ shasum -a 256 --check --ignore-missing SHA256SUMS
 $ tar -xzf "bay-${version}-${target}.tar.gz"
+$ gh attestation verify "bay-${version}-${target}/bay" --repo Errorific/Workbay
 $ mkdir -p ~/.local/bin
 $ install -m 755 "bay-${version}-${target}/bay" ~/.local/bin/bay
 ```
 
 Set `target` to `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` for
 Linux. On GNU coreutils the checksum command is
-`sha256sum --check --ignore-missing SHA256SUMS`. The archives are not signed or
-notarised, so a copy a browser downloaded must have its attribute cleared before
-macOS will run it:
+`sha256sum --check --ignore-missing SHA256SUMS`. The `gh attestation verify`
+step needs the GitHub CLI and confirms the binary came from this repository's
+release workflow. The archives are not signed or notarised, so a copy a browser
+downloaded must have its attribute cleared before macOS will run it:
 
 ```console
 $ xattr -d com.apple.quarantine ~/.local/bin/bay

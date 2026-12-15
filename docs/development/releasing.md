@@ -157,6 +157,10 @@ install. The Homebrew formula installs these same archives rather than building
 anything, so a target that is not published here is not available through the
 tap either.
 
+Each build job creates a build provenance attestation for the binary it
+packages. Anyone can confirm the binary came from this repository's release
+workflow with `gh attestation verify ./bay --repo Errorific/Workbay`.
+
 Each target is compiled and its tests are run on a runner of the same
 architecture, so no archive is packaged without its tests having passed on that
 architecture. The Linux runners install `zsh` first, because the shell
