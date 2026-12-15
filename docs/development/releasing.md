@@ -123,9 +123,10 @@ needs nothing fetched.
 It compares each stub against two refs: the last release tag reachable from the
 commit, as `git describe --tags --abbrev=0 --match 'v*'` reports it, and the
 `--since` ref when one is given. A ref whose stub text is identical to the one at
-the commit is not compared at all, so a change that does not edit a stub passes
-whatever the revisions are, and a ref that has no stub at that path is not
-compared either, so a stub added after the last release passes. A stub the change
+the commit is not compared at all, so a change that does not edit a stub needs no
+bump against that ref, and a ref that has no stub at that path is not compared
+either, so a stub added after the last release needs no bump against it. The stub
+at the commit must still record an integer revision either way. A stub the change
 removes is not checked at all: the stub list is read from the commit being
 checked, so a path that survives only in the ref is never reached.
 
@@ -159,7 +160,9 @@ tap either.
 
 Each build job creates a build provenance attestation for the binary it
 packages. Anyone can confirm the binary came from this repository's release
-workflow with `gh attestation verify ./bay --repo Errorific/Workbay`.
+workflow by verifying it with `gh attestation verify`, pinning the signer with
+`--signer-workflow Errorific/Workbay/.github/workflows/release.yml` alongside
+`--repo Errorific/Workbay`.
 
 Each target is compiled and its tests are run on a runner of the same
 architecture, so no archive is packaged without its tests having passed on that

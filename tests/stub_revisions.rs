@@ -82,6 +82,11 @@ fn stub_without_revision(marker: &str) -> String {
     )
 }
 
+/// The text of a stub with CRLF line endings.
+fn stub_with_crlf(revision: &str, marker: &str) -> String {
+    stub(revision, marker).replace('\n', "\r\n")
+}
+
 /// Writes a bundled stub and returns its repository-relative path.
 fn write_stub(repository: &Path, text: &str) -> String {
     let relative = "skills/demo/SKILL.md";
@@ -353,6 +358,53 @@ fn a_missing_revision_at_the_commit_is_refused() {
 }
 
 #[test]
+fn a_version_outside_metadata_is_not_a_revision() {
+    let directory = repository();
+    let path = directory.path();
+    let text = "---\nname: \"demo\"\ndescription: \"A skill for the test to install\"\nversion: \"1\"\nother:\n  version: \"1\"\nmetadata:\n  note: \"not a revision\"\n---\n\nRun `bay skills get demo` and follow the guide it prints.\n";
+    let file = write_stub(path, text);
+    commit(path, "add a stub with versions outside metadata");
+
+    assert_refuses_revision(&check(path, &[]), &file, "missing");
+}
+
+#[test]
+fn a_crlf_stub_records_its_revision() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub_with_crlf("1", ""));
+    commit(path, "add a CRLF stub");
+    write_stub(path, &stub_with_crlf("1", " Now with more words."));
+    commit(path, "edit the CRLF stub without bumping it");
+
+    assert_refuses(
+        &check(path, &["--since", "HEAD~1"]),
+        "skills/demo/SKILL.md",
+        1,
+        2,
+    );
+}
+
+#[test]
+fn every_unreadable_revision_is_reported() {
+    let directory = repository();
+    let path = directory.path();
+    let first = write_stub(path, &stub("2026.12.15", ""));
+    fs::create_dir_all(path.join("skills").join("other")).expect("creates the skill directory");
+    fs::write(path.join("skills/other/SKILL.md"), stub("nope", "")).expect("writes the stub");
+    commit(path, "add two stubs with unreadable revisions");
+
+    let output = check(path, &[]);
+    assert!(!output.status.success(), "the check unexpectedly passed");
+    assert!(output.stdout.is_empty(), "unexpected stdout");
+    let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(stderr.contains(&format!("{first}: ")), "{stderr}");
+    assert!(stderr.contains("skills/other/SKILL.md: "), "{stderr}");
+    assert!(stderr.contains("2026.12.15"), "{stderr}");
+    assert!(stderr.contains("nope"), "{stderr}");
+}
+
+#[test]
 fn a_non_integer_revision_at_a_ref_is_refused() {
     let directory = repository();
     let path = directory.path();
@@ -431,6 +483,26 @@ fn a_changed_stub_compared_against_v0_1_0_says_to_rebase() {
     assert!(
         stderr.contains("Rebase onto main"),
         "the failure does not say to rebase: {stderr}"
+    );
+}
+
+#[test]
+fn a_later_release_does_not_say_to_rebase() {
+    let directory = repository();
+    let path = directory.path();
+    write_stub(path, &stub("2026.12.15", ""));
+    commit(path, "add a dated stub");
+    git_in(path, &["tag", "v0.2.0"]);
+    let file = write_stub(path, &stub("1", " Now with more words."));
+    commit(path, "move the stub onto integer revisions");
+
+    let output = check(path, &[]);
+    assert_refuses_revision(&output, &file, "2026.12.15");
+    let stderr = String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8");
+    assert!(stderr.contains("v0.2.0"), "{stderr}");
+    assert!(
+        !stderr.contains("Rebase onto main"),
+        "a later release should not suggest rebasing: {stderr}"
     );
 }
 

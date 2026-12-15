@@ -78,20 +78,51 @@ blob_at() {
 }
 
 # The revision recorded in a stub's frontmatter, as written. The value may be
-# quoted or bare, because bay's frontmatter reader accepts both.
+# quoted or bare, because bay's frontmatter reader accepts both. Only an
+# indented version inside the metadata block counts, and CRLF frontmatter is
+# read the way bay reads it.
 revision_field() {
 	printf '%s\n' "$1" | awk '
-		NR == 1 { if ($0 != "---") exit; next }
-		$0 == "---" { exit }
-		/^[[:space:]]*version:[[:space:]]*/ {
+		{
 			line = $0
-			sub(/^[[:space:]]*version:[[:space:]]*/, "", line)
-			sub(/[[:space:]]+$/, "", line)
-			if (line ~ /^".*"$/) {
-				line = substr(line, 2, length(line) - 2)
-			}
-			print line
+			sub(/\r$/, "", line)
+		}
+		NR == 1 {
+			if (line != "---") exit
+			next
+		}
+		line == "---" {
+			closed = 1
 			exit
+		}
+		{
+			trimmed = line
+			sub(/^[[:space:]]+/, "", trimmed)
+			sub(/[[:space:]]+$/, "", trimmed)
+			if (trimmed == "" || substr(trimmed, 1, 1) == "#") next
+
+			indented = (line ~ /^[[:space:]]/)
+			colon = index(trimmed, ":")
+			if (colon == 0) exit
+			key = substr(trimmed, 1, colon - 1)
+			value = substr(trimmed, colon + 1)
+			sub(/^[[:space:]]+/, "", value)
+			sub(/[[:space:]]+$/, "", value)
+
+			if (!indented) {
+				in_metadata = (key == "metadata")
+			}
+
+			if (indented && in_metadata && key == "version") {
+				if (value ~ /^".*"$/) {
+					value = substr(value, 2, length(value) - 2)
+				}
+				revision = value
+				found = 1
+			}
+		}
+		END {
+			if (closed && found) print revision
 		}
 	'
 }

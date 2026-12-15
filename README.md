@@ -76,7 +76,8 @@ $ curl -fLO "https://github.com/Errorific/Workbay/releases/download/v${version}/
 $ curl -fLO "https://github.com/Errorific/Workbay/releases/download/v${version}/SHA256SUMS"
 $ shasum -a 256 --check --ignore-missing SHA256SUMS
 $ tar -xzf "bay-${version}-${target}.tar.gz"
-$ gh attestation verify "bay-${version}-${target}/bay" --repo Errorific/Workbay
+$ gh attestation verify "bay-${version}-${target}/bay" --repo Errorific/Workbay \
+    --signer-workflow Errorific/Workbay/.github/workflows/release.yml
 $ mkdir -p ~/.local/bin
 $ install -m 755 "bay-${version}-${target}/bay" ~/.local/bin/bay
 ```
