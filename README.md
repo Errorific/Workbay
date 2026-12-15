@@ -133,7 +133,7 @@ The initial command set:
 
 | Command | Purpose |
 |---|---|
-| `bay create <slug> [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
+| `bay create [slug] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
@@ -164,6 +164,10 @@ Creating a bay:
 $ bay create fix-retry
 ✓ Created bay fix-retry at ~/workbays/fix-retry
 ```
+
+When no slug is given, `bay create` generates one from three random words,
+such as `oddly-calm-dog`, and retries when the name already exists among the
+live bays.
 
 `bay create --cd` also moves the shell into the new bay, which needs the [shell
 integration](#shell-integration). Setting `cd_after_create = true` in the

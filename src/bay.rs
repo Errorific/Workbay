@@ -6,6 +6,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::{Timestamp, tz::TimeZone};
+use petname::Petnames;
 use serde::Serialize;
 
 use crate::agent;
@@ -15,6 +16,18 @@ use crate::manifest::{self, Manifest};
 
 /// Longest bay name accepted, in characters.
 pub const MAX_SLUG_LENGTH: usize = 64;
+
+/// Number of words in a generated bay name.
+const GENERATED_WORD_COUNT: u8 = 3;
+
+/// Shortest word in a generated bay name, in characters.
+const GENERATED_WORD_MIN_LENGTH: usize = 3;
+
+/// Longest word in a generated bay name, in characters.
+const GENERATED_WORD_MAX_LENGTH: usize = 7;
+
+/// How many generated names may collide before creation gives up.
+const MAX_GENERATED_ATTEMPTS: usize = 32;
 
 /// Directory inside the workbays root that holds archived bays.
 pub const ARCHIVE_DIRECTORY: &str = ".archive";
@@ -521,6 +534,55 @@ pub fn create(root: &Path, slug: &Slug) -> Result<Created, Error> {
         agent::write_instructions(bay)?;
         manifest::write(bay, manifest)
     })
+}
+
+/// Creates a bay with a name generated from three random words.
+///
+/// A generated name that collides with an existing path is replaced with
+/// another, so the created bay is unique among the live entries in the
+/// workbays root.
+pub fn create_generated(root: &Path) -> Result<Created, Error> {
+    let petnames = generated_petnames();
+    let mut rng = rand::rng();
+    let namer = petnames.namer(GENERATED_WORD_COUNT, "-");
+    let mut names = namer.iter(&mut rng);
+
+    create_generated_with(root, || {
+        let name = names
+            .next()
+            .expect("the filtered English word lists are not empty");
+        Slug::parse(&name).expect("petname generates a valid slug")
+    })
+}
+
+fn create_generated_with(
+    root: &Path,
+    mut next_slug: impl FnMut() -> Slug,
+) -> Result<Created, Error> {
+    for _ in 0..MAX_GENERATED_ATTEMPTS {
+        match create(root, &next_slug()) {
+            Ok(created) => return Ok(created),
+            Err(Error::BayExists { .. }) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(Error::SlugGenerationExhausted {
+        attempts: MAX_GENERATED_ATTEMPTS,
+    })
+}
+
+/// Whether a word from a generated bay name has the shape bay generates.
+fn is_generated_word(word: &str) -> bool {
+    (GENERATED_WORD_MIN_LENGTH..=GENERATED_WORD_MAX_LENGTH).contains(&word.len())
+        && word.bytes().all(|byte| byte.is_ascii_lowercase())
+}
+
+/// The word lists a generated bay name draws from.
+fn generated_petnames() -> Petnames<'static> {
+    let mut petnames = Petnames::small();
+    petnames.retain(is_generated_word);
+    petnames
 }
 
 fn create_with(
@@ -1218,6 +1280,102 @@ mod tests {
         let error = create(&root, &slug("fix-retry")).expect_err("refuses");
 
         assert!(matches!(error, Error::BayExists { .. }));
+    }
+
+    #[test]
+    fn creates_a_bay_with_a_generated_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        let created = create_generated(&root).expect("creates");
+
+        let name = created.name.to_str().expect("the name is UTF-8");
+        assert!(Slug::parse(name).is_ok());
+        assert_eq!(created.path, root.join(name));
+        assert!(created.path.join(manifest::FILE_NAME).is_file());
+    }
+
+    #[test]
+    fn generated_word_lists_hold_short_distinct_words() {
+        let petnames = generated_petnames();
+        let mut words = Vec::new();
+
+        for list in [&petnames.adverbs, &petnames.adjectives, &petnames.nouns] {
+            assert!(!list.is_empty());
+            for word in list.iter() {
+                assert!(
+                    is_generated_word(word),
+                    "unexpected generated word {word:?}"
+                );
+                words.push(*word);
+            }
+        }
+
+        let total = words.len();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), total, "a word appears in more than one list");
+    }
+
+    #[test]
+    fn generated_names_are_three_distinct_short_words() {
+        let petnames = generated_petnames();
+        let mut rng = rand::rng();
+        let longest = GENERATED_WORD_COUNT as usize * GENERATED_WORD_MAX_LENGTH
+            + (GENERATED_WORD_COUNT as usize - 1);
+
+        for name in petnames
+            .namer(GENERATED_WORD_COUNT, "-")
+            .iter(&mut rng)
+            .take(200)
+        {
+            let slug = Slug::parse(&name).expect("generated name is a valid slug");
+            let words: Vec<&str> = slug.as_str().split('-').collect();
+            assert_eq!(words.len(), GENERATED_WORD_COUNT as usize);
+
+            let mut distinct = words.clone();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(distinct.len(), words.len(), "repeated word in {name}");
+
+            for word in words {
+                assert!(is_generated_word(word), "unexpected word in {name}");
+            }
+            assert!(name.len() <= longest, "generated name is too long: {name}");
+        }
+    }
+
+    #[test]
+    fn retries_a_generated_name_that_already_exists() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let existing = root.join("oddly-calm-dog");
+        fs::create_dir_all(&existing).expect("creates directory");
+        fs::write(existing.join("notes.md"), "work in progress").expect("writes file");
+        let mut candidates = [slug("oddly-calm-dog"), slug("luckily-able-ant")].into_iter();
+
+        let created = create_generated_with(&root, || candidates.next().expect("a candidate"))
+            .expect("creates");
+
+        assert_eq!(created.name, OsString::from("luckily-able-ant"));
+        assert_eq!(
+            fs::read_to_string(existing.join("notes.md")).expect("reads"),
+            "work in progress"
+        );
+    }
+
+    #[test]
+    fn reports_when_generated_names_are_all_taken() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        fs::create_dir_all(root.join("fix-retry")).expect("creates directory");
+
+        let error = create_generated_with(&root, || slug("fix-retry")).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SlugGenerationExhausted { attempts } if attempts == MAX_GENERATED_ATTEMPTS
+        ));
     }
 
     #[test]

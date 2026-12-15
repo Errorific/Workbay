@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bay create` takes an optional slug. With no slug, it generates a name from
+  three distinct random lowercase English words of 3 to 7 letters each joined by
+  hyphens, such as `oddly-calm-dog`, giving at most 23 characters. A generated
+  name that collides with an existing live path is replaced with another, up to
+  32 attempts. A supplied slug keeps the 64-character grammar and the error for
+  an existing path.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

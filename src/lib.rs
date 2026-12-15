@@ -35,7 +35,9 @@ pub enum Command {
     /// Create a bay, its manifest, and its agent instructions
     Create {
         /// Name of the new bay, which becomes its directory name
-        slug: String,
+        ///
+        /// When omitted, bay generates a name from three random words.
+        slug: Option<String>,
         /// Move the shell into the new bay after creating it
         ///
         /// This needs the shell integration, which is the line `bay shell init
@@ -278,14 +280,17 @@ impl Cli {
                 no_cd,
                 json,
             } => {
-                let slug = bay::Slug::parse(&slug)?;
+                let slug = slug.as_deref().map(bay::Slug::parse).transpose()?;
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;
                 let home = env::var_os("HOME");
                 // Both flags together are refused, so a run either asked for the
                 // move, declined it, or left the decision to the configuration.
                 let cd = !no_cd && (cd || resolved.config.cd_after_create());
-                let created = bay::create(root, &slug)?;
+                let created = match slug {
+                    Some(slug) => bay::create(root, &slug)?,
+                    None => bay::create_generated(root)?,
+                };
 
                 if json {
                     println!("{}", created.to_json()?);

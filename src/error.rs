@@ -84,6 +84,10 @@ pub enum Error {
     #[error("cannot create a bay at {}: already exists", path.display())]
     BayExists { path: PathBuf },
 
+    /// Every generated name collided with an existing path.
+    #[error("could not generate an unused slug after {attempts} attempts")]
+    SlugGenerationExhausted { attempts: usize },
+
     /// The directory that holds bays could not be created.
     #[error("creating workbays directory {}: {source}", path.display())]
     CreateWorkbaysRoot {
