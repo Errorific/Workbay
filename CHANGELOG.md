@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each published binary carries a build provenance attestation, verifiable
+  with `gh attestation verify` against the repository and release workflow.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

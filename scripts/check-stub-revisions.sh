@@ -11,12 +11,13 @@
 #
 # Rules, per stub in the commit:
 #
+# - The stub must record an integer revision.
 # - A ref whose stub text is identical to the stub at the commit is not compared:
 #   the stub did not change relative to that ref.
 # - A ref that has no stub at that path is not compared: it predates the stub.
-# - Otherwise the revision at the commit must be greater than the revision at
-#   that ref. A revision that is absent or is not an integer counts as 0, because
-#   the stub scheme arrived after the first release, which recorded a date there.
+# - Otherwise the stub at that ref must also record an integer revision, and the
+#   revision at the commit must be greater than it. A branch whose nearest release
+#   is still v0.1.0 is told to rebase onto main, which records an integer revision.
 
 set -eu
 
@@ -77,55 +78,123 @@ blob_at() {
 }
 
 # The revision recorded in a stub's frontmatter, as written. The value may be
-# quoted or bare, because bay's frontmatter reader accepts both.
+# quoted or bare, because bay's frontmatter reader accepts both. Only an
+# indented version inside the metadata block counts, and CRLF frontmatter is
+# read the way bay reads it.
 revision_field() {
 	printf '%s\n' "$1" | awk '
-		NR == 1 { if ($0 != "---") exit; next }
-		$0 == "---" { exit }
-		/^[[:space:]]*version:[[:space:]]*/ {
+		{
 			line = $0
-			sub(/^[[:space:]]*version:[[:space:]]*/, "", line)
-			sub(/[[:space:]]+$/, "", line)
-			if (line ~ /^".*"$/) {
-				line = substr(line, 2, length(line) - 2)
-			}
-			print line
+			sub(/\r$/, "", line)
+		}
+		NR == 1 {
+			if (line != "---") exit
+			next
+		}
+		line == "---" {
+			closed = 1
 			exit
+		}
+		{
+			trimmed = line
+			sub(/^[[:space:]]+/, "", trimmed)
+			sub(/[[:space:]]+$/, "", trimmed)
+			if (trimmed == "" || substr(trimmed, 1, 1) == "#") next
+
+			indented = (line ~ /^[[:space:]]/)
+			colon = index(trimmed, ":")
+			if (colon == 0) exit
+			key = substr(trimmed, 1, colon - 1)
+			value = substr(trimmed, colon + 1)
+			sub(/^[[:space:]]+/, "", value)
+			sub(/[[:space:]]+$/, "", value)
+
+			if (!indented) {
+				in_metadata = (key == "metadata")
+			}
+
+			if (indented && in_metadata && key == "version") {
+				if (value ~ /^".*"$/) {
+					value = substr(value, 2, length(value) - 2)
+				}
+				revision = value
+				found = 1
+			}
+		}
+		END {
+			if (closed && found) print revision
 		}
 	'
 }
 
-# A revision as a plain decimal. Anything that is not an integer counts as 0,
-# and leading zeros are dropped so the shell does not read the number as octal.
-as_number() {
-	digits="${1:-}"
-	case "$digits" in
-	'' | *[!0-9]*) printf '0' ;;
-	*)
-		while [ "${digits#0}" != "$digits" ]; do
-			digits="${digits#0}"
-		done
-		if [ -z "$digits" ]; then
-			digits=0
-		fi
-		printf '%s' "$digits"
-		;;
+# True when a revision is a non-empty run of decimal digits.
+is_integer() {
+	case "${1:-}" in
+	'' | *[!0-9]*) return 1 ;;
+	*) return 0 ;;
 	esac
 }
 
-# The revision a stub carries at a ref. A stub that is not there, or that has no
-# readable revision, has none.
-revision_at() {
-	as_number "$(revision_field "$(git show "$1:$2" 2>/dev/null || true)")"
+# An integer revision in decimal, with leading zeros dropped so the shell does
+# not read the number as octal.
+decimal() {
+	digits="$1"
+	while [ "${digits#0}" != "$digits" ]; do
+		digits="${digits#0}"
+	done
+	if [ -z "$digits" ]; then
+		digits=0
+	fi
+	printf '%s' "$digits"
 }
 
-# Checks one stub in the commit, reporting it when it needs a revision it does
-# not have. The ref that set the requirement is named, so the message says what
-# to bump past.
+# The first release predates integer revisions, so a branch whose nearest
+# release is still v0.1.0 has to be rebased onto main before it can be compared.
+predates_integer_revisions() {
+	[ "${1:-}" = "v0.1.0" ]
+}
+
+# Reports a stub at the commit whose revision is missing or is not an integer.
+report_bad_commit_revision() {
+	path="$1"
+	value="$2"
+	if [ -z "$value" ]; then
+		printf '%s: metadata.version is missing; expected an integer revision\n' "$path" >&2
+	else
+		printf '%s: metadata.version is "%s", which is not an integer revision\n' "$path" "$value" >&2
+	fi
+	if predates_integer_revisions "$tag"; then
+		printf 'The nearest release is %s, which predates integer revisions. Rebase onto main.\n' "$tag" >&2
+	fi
+}
+
+# Reports a stub at a ref whose revision is missing or is not an integer.
+report_bad_ref_revision() {
+	path="$1"
+	ref="$2"
+	value="$3"
+	if [ -z "$value" ]; then
+		printf '%s: %s has no metadata.version; expected an integer revision\n' "$path" "$ref" >&2
+	else
+		printf '%s: %s records revision "%s", which is not an integer revision\n' "$path" "$ref" "$value" >&2
+	fi
+	if [ "$ref" = "$tag" ] && predates_integer_revisions "$ref"; then
+		printf 'The nearest release is %s, which predates integer revisions. Rebase onto main.\n' "$ref" >&2
+	fi
+}
+
+# Checks one stub in the commit, reporting it when its revision cannot be read
+# or when it needs a revision it does not have. The ref that set the requirement
+# is named, so the message says what to bump past.
 check_stub() {
 	path="$1"
 	commit_blob="$(blob_at "$commit" "$path")"
-	commit_revision="$(revision_at "$commit" "$path")"
+	commit_value="$(revision_field "$(git show "$commit:$path")")"
+	if ! is_integer "$commit_value"; then
+		report_bad_commit_revision "$path" "$commit_value"
+		return 1
+	fi
+	commit_revision="$(decimal "$commit_value")"
 
 	required=-1
 	required_from=''
@@ -140,7 +209,12 @@ check_stub() {
 			continue
 		fi
 
-		ref_revision="$(revision_at "$ref" "$path")"
+		ref_value="$(revision_field "$(git show "$ref:$path" 2>/dev/null || true)")"
+		if ! is_integer "$ref_value"; then
+			report_bad_ref_revision "$path" "$ref" "$ref_value"
+			return 1
+		fi
+		ref_revision="$(decimal "$ref_value")"
 		if [ "$ref_revision" -gt "$required" ]; then
 			required="$ref_revision"
 			required_from="$ref"

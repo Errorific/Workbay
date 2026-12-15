@@ -4,7 +4,8 @@ on:
   push:
     tags: ["v*"]
 
-# Nothing here may write except the job that creates the release.
+# Jobs are read-only by default; the build jobs attest their binaries and the
+# release job writes the draft release.
 permissions:
   contents: read
 
@@ -72,6 +73,11 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Installs the toolchain and components pinned in rust-toolchain.toml
@@ -107,6 +113,9 @@ jobs:
           set -eu
           name="bay-${TAG#v}-${{ matrix.target }}"
           "dist/$name/bay" --version | grep -F -- "${TAG#v}"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: dist/bay-*/bay
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.target }}
