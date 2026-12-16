@@ -267,8 +267,9 @@ repository URL when it is written as one, and the name of a project in one of
 the configured libraries otherwise. A value is written as a URL when it contains
 `://`, begins with a transport helper prefix such as `ext::`, or has the scp-like
 `host:path` shape; everything else is a project name. One consequence is that a
-directory whose name contains a colon cannot be added by name, because the
-value reads as an ssh URL. Either way the project is created at `<bay>/<name>`,
+directory whose name reads as a URL, such as `foo:bar` or `foo::bar`, cannot be
+added by name, because the value is classified as a URL rather than a project
+name. Either way the project is created at `<bay>/<name>`,
 exclusively, so an existing directory or file at that path is an error that
 names the path. A process killed mid-way can leave that directory behind; the
 next `bay add` reports the collision, and removing the directory allows a retry.
@@ -454,16 +455,16 @@ reads the configuration and the libraries and runs no command that changes a
 checkout.
 
 Each library is read in the order it is written, and only its immediate children
-are considered. A library path configured more than once is read only at its
-first position, so the same checkout is never listed twice. An entry counts only
-when it passes the same checkout check `bay add` uses: it is a real directory
-whose `.git` is a real directory, whose git state is its own, and whose name
-passes the same project-name validation. A name containing a colon still passes
-that validation and is listed when it is a checkout, even though `bay add` reads
-a colon value as an scp-like URL rather than a project name and cannot add that
-checkout by name. A missing library is skipped, while a library that exists but
-cannot be read is an error naming its path. Entries that are not projects are
-not listed.
+are considered. A library path configured more than once as the same path is
+read only at its first position, so the checkouts under it are not listed twice.
+An entry counts only when it passes the same checkout check `bay add` uses: it is
+a real directory whose `.git` is a real directory, whose git state is its own,
+and whose name passes the same project-name validation. A checkout whose name
+`bay add` would classify as a URL, such as `foo:bar` or `foo::bar`, still passes
+that validation and is listed, even though `bay add` reads the value as a URL
+and cannot add that checkout by name. A missing library is skipped, while a
+library that exists but cannot be read is an error naming its path. Entries that
+are not projects are not listed.
 
 Projects are ordered by name and then by library order. Every matching checkout
 stays in the listing: when a later library holds a checkout with the same name,
