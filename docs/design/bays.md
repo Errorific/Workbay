@@ -446,6 +446,71 @@ at, and is null when it has none. `source` is the checkout the project was
 copied from, and is null when it was cloned from a URL. Fields may be added, so
 consumers must ignore keys they do not recognise.
 
+## `bay projects`
+
+`bay projects` lists the projects available from the configured project
+libraries, with the checkout path each name resolves to. It takes no arguments
+and targets no bay. It reads the configuration and the libraries and runs no
+command that changes a checkout.
+
+Each library is read in the order it is written, and only its immediate children
+are considered. An entry counts only when it passes the same checkout check
+`bay add` uses: it is a real directory whose `.git` is a real directory and
+whose git state is its own, and its name is one `bay add` would accept. A
+missing library is skipped, while a library that exists but cannot be read is an
+error naming its path. Entries that are not projects are not listed.
+
+Projects are ordered by name and then by library order. Every matching checkout
+stays in the listing: when a later library holds a checkout with the same name,
+it is marked as shadowed by the earlier library's checkout, which is the one
+`bay add <name>` copies. The unshadowed entry is the one the name resolves to.
+
+### Output
+
+```console
+$ bay projects
+  Name   Path
+  alpha  ~/src/alpha
+  beta   ~/src/beta
+  beta   ~/alt/beta (shadowed by ~/src/beta)
+
+3 projects
+```
+
+When no library is configured or no project is found, the output is one line:
+`No projects in the configured project libraries`. The summary counts every
+listed project, including shadowed ones.
+
+### JSON
+
+`--json` prints the same projects for tools:
+
+```json
+{
+  "projects": [
+    {
+      "name": "alpha",
+      "path": "/home/woba/src/alpha"
+    },
+    {
+      "name": "beta",
+      "path": "/home/woba/src/beta"
+    },
+    {
+      "name": "beta",
+      "path": "/home/woba/alt/beta",
+      "shadowed_by": "/home/woba/src/beta"
+    }
+  ]
+}
+```
+
+`name` is the project's directory name. `path` is the absolute checkout path in
+the library, rendered lossily when it is not valid UTF-8. `shadowed_by` is
+present only on a shadowed entry and holds the path of the earlier library's
+checkout that `bay add` uses. An empty listing is `{"projects": []}`. Fields may
+be added, so consumers must ignore keys they do not recognise.
+
 ## `bay list [--archived]`
 
 `bay list` reports the bays that exist, so a bay can be found without already
@@ -1049,6 +1114,12 @@ nothing else says why the shell did not follow.
 
 These are deliberately absent until something needs them:
 
+- **Searching projects.** `bay projects` takes no query argument yet, so a person
+  filters the listing themselves. Matching names or paths waits until the
+  listing is used enough to show what the filter needs to cover.
+- **Choosing a library or a shadowed project.** `bay add <name>` always copies
+  from the first library that holds the name. A shadowed checkout is listed but
+  cannot be targeted yet, and library entries have no names, only paths.
 - **Project setup, and keeping a library pristine.** `bay add` copies from a
   project library, or clones from the URL it is given, and runs no setup.
   Keeping a library up to date and pristine, with something like ghorg, is left

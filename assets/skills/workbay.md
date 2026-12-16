@@ -52,6 +52,7 @@ renamed or removed.
 |---|---|
 | `bay create [slug] [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
 | `bay add <url\|name> [slug]` | Add a project to a bay |
+| `bay projects` | List the projects in the configured project libraries |
 | `bay list [--archived]` | List live or archived bays |
 | `bay cd <slug>` | Move the shell into a bay |
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
@@ -109,6 +110,14 @@ the name of a project in a configured library.
   project's own instructions say.
 - A copied project whose source had no remote keeps no `origin` of its own,
   and the command warns that nothing is stored on a server.
+
+### `bay projects`
+
+Lists each library's projects and paths by name then library order. Missing
+libraries are skipped; unreadable ones are errors. Entries pass the same
+checkout check `bay add` uses. A later duplicate is kept, marked
+`(shadowed by <path>)` with the path `bay add` copies. `--json` reports
+`projects` entries with `name`, `path`, and `shadowed_by` when shadowed.
 
 ### `bay list [--archived]`
 

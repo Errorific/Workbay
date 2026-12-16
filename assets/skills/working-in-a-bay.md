@@ -29,8 +29,10 @@ with them.
 - A project belongs in the bay if the task will read or change it.
 - Add it as soon as you know. Do not work in a checkout outside the bay.
 - Project names are the immediate children of the configured project libraries.
-  `bay config show` prints the library paths; list one to see the projects it
-  holds. Libraries are read-only sources, never workspaces.
+  `bay projects` lists them with their checkout paths. When two libraries hold
+  the same name, `bay add` copies from the first; the other entry is marked
+  shadowed. `bay config show` reports the configured libraries. Libraries are
+  read-only sources, never workspaces.
 - If the project is not in a library, add it by URL. Only `https://`, `ssh://`,
   and the scp-like `[user@]host:path` form are accepted. Local paths,
   `file://`, `git://`, and `ext::` are rejected.

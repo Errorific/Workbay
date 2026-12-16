@@ -456,6 +456,14 @@ pub enum Error {
     )]
     ProjectLibraryEmpty { name: String, path: PathBuf },
 
+    /// A configured project library exists but could not be read.
+    #[error("reading project library {}: {source}", path.display())]
+    ReadProjectLibrary {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
     /// The repository a project would be copied from is being modified.
     #[error(
         "cannot copy {}: it is in the middle of an operation ({marker}); finish or stop it and retry",

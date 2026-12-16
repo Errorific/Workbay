@@ -30,7 +30,7 @@ configuration.
 | Setting | Default | Meaning |
 |---|---|---|
 | `workbays_root` | `~/workbays` | The directory that holds bays |
-| `project_library` | empty | Project libraries searched when `bay add` is given a project name |
+| `project_library` | empty | Project libraries searched by `bay add` and listed by `bay projects` |
 | `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
 | `cd_after_restore` | `false` | Whether `bay restore` moves a shell that is not inside the archive entry into the bay it restored |
 | `cd_after_close` | `true` | Whether `bay close` moves the shell out of a bay it archived from under it |
@@ -65,16 +65,19 @@ Each entry names one project library, a directory of checkouts. A library can
 be a working area kept by hand, as `~/src` usually is, or one maintained
 pristine by other tooling; both are read the same way. `bay add <name>` looks
 for `<path>/<name>` in each library in turn and takes the first that is a
-repository, so only one level below each library is considered. A library that
-does not exist is skipped, which lets one configuration work on a machine where
-not every library is present.
+repository, so only one level below each library is considered. `bay projects`
+lists every checkout in those libraries, marking a later library's checkout of
+the same name as shadowed by the earlier one. A library that does not exist is
+skipped, which lets one configuration work on a machine where not every library
+is present.
 
 An entry is a table rather than a bare path because each library gains
 properties of its own as features land. Today the only property is `path`, and
 an entry without one is an error that names its position.
 
 The default is no libraries at all, so `bay add <name>` reports that none is
-configured rather than searching anywhere.
+configured rather than searching anywhere, and `bay projects` reports an empty
+listing.
 
 ### `cd_after_create`
 

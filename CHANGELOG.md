@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bay projects` lists every checkout in the configured project libraries with
+  its path, ordered by name and then by library order. A later library's
+  checkout of the same name is kept and described as shadowed by the earlier
+  path. `--json` reports each project's `name`, `path`, and `shadowed_by` when
+  shadowed.
 - `bay create` takes an optional slug. With no slug, it generates a name from
   three distinct random lowercase English words of 3 to 7 letters each joined by
   hyphens, such as `oddly-calm-dog`, giving at most 23 characters. A generated
