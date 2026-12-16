@@ -64,6 +64,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List the projects available from the configured project libraries
+    Projects {
+        /// Render the projects as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Move the shell into a bay
     ///
     /// This needs the shell integration, which is the line `bay shell init zsh`
@@ -347,6 +353,17 @@ impl Cli {
                         "warning: {} has no remote, so the project's only remote is the checkout it came from",
                         bay::abbreviate_home(source, env::var_os("HOME"))
                     );
+                }
+            }
+            Command::Projects { json } => {
+                let resolved = config::load()?;
+                let libraries = resolved.config.absolute_project_library()?;
+                let listing = library::list(libraries)?;
+
+                if json {
+                    println!("{}", listing.to_json()?);
+                } else {
+                    println!("{}", listing.describe(env::var_os("HOME")));
                 }
             }
             Command::Cd { slug } => {

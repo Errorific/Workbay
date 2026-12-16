@@ -61,10 +61,10 @@ The major responsibilities are:
   [Configuration](docs/design/configuration.md).
 - **Project** -- validates a repository URL, derives the directory name from
   it, and clones the repository into a bay.
-- **Project library** -- finds a project by name in the configured libraries,
-  checks that git agrees it is a checkout of its own, and copies it into a bay
-  without the source's branches, stashes, or ignored files. See
-  [Bays](docs/design/bays.md#adding-by-name).
+- **Project library** -- finds a project by name in the configured libraries or
+  lists the projects they hold, checks that git agrees an entry is a checkout of
+  its own, and copies a project into a bay without the source's branches,
+  stashes, or ignored files. See [Bays](docs/design/bays.md).
 - **Bay** -- a task's directory, with operations to create it, list the bays,
   report one, add projects to it, archive it, and restore it. The commands that
   act on one bay target it by slug or by the working directory. See

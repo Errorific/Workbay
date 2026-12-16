@@ -3,8 +3,8 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
-command targets a bay, and how `bay create`, `bay add`, `bay list`, `bay cd`,
-`bay status`, `bay close` and `bay restore` work.
+command targets a bay, and how `bay create`, `bay add`, `bay projects`,
+`bay list`, `bay cd`, `bay status`, `bay close` and `bay restore` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -267,8 +267,9 @@ repository URL when it is written as one, and the name of a project in one of
 the configured libraries otherwise. A value is written as a URL when it contains
 `://`, begins with a transport helper prefix such as `ext::`, or has the scp-like
 `host:path` shape; everything else is a project name. One consequence is that a
-directory whose name contains a colon cannot be added by name, because the
-value reads as an ssh URL. Either way the project is created at `<bay>/<name>`,
+directory whose name reads as a URL, such as `foo:bar` or `foo::bar`, cannot be
+added by name, because the value is classified as a URL rather than a project
+name. Either way the project is created at `<bay>/<name>`,
 exclusively, so an existing directory or file at that path is an error that
 names the path. A process killed mid-way can leave that directory behind; the
 next `bay add` reports the collision, and removing the directory allows a retry.
@@ -445,6 +446,76 @@ project's directory name. `url` is the URL the project's `origin` remote points
 at, and is null when it has none. `source` is the checkout the project was
 copied from, and is null when it was cloned from a URL. Fields may be added, so
 consumers must ignore keys they do not recognise.
+
+## `bay projects`
+
+`bay projects` lists the projects in the configured project libraries, with the
+checkout path each is stored at. It takes no arguments and targets no bay. It
+reads the configuration and the libraries and runs no command that changes a
+checkout.
+
+Each library is read in the order it is written, and only its immediate children
+are considered. A library path configured more than once as the same path is
+read only at its first position, so the checkouts under it are not listed twice.
+An entry counts only when it passes the same checkout check `bay add` uses: it is
+a real directory whose `.git` is a real directory, whose git state is its own,
+and whose name passes the same project-name validation. A checkout whose name
+`bay add` would classify as a URL, such as `foo:bar` or `foo::bar`, still passes
+that validation and is listed, even though `bay add` reads the value as a URL
+and cannot add that checkout by name. A missing library is skipped, while a
+library that exists but cannot be read is an error naming its path. Entries that
+are not projects are not listed.
+
+Projects are ordered by name and then by library order. Every matching checkout
+stays in the listing: when a later library holds a checkout with the same name,
+it is marked as shadowed by the earlier library's checkout, which `bay add` uses
+when it resolves that name. The unshadowed entry is the first one.
+
+### Output
+
+```console
+$ bay projects
+  Name   Path
+  alpha  ~/src/alpha
+  beta   ~/src/beta
+  beta   ~/alt/beta (shadowed by ~/src/beta)
+
+3 projects
+```
+
+When no library is configured or no project is found, the output is one line:
+`No projects in the configured project libraries`. The summary counts every
+listed project, including shadowed ones.
+
+### JSON
+
+`--json` prints the same projects for tools:
+
+```json
+{
+  "projects": [
+    {
+      "name": "alpha",
+      "path": "/home/woba/src/alpha"
+    },
+    {
+      "name": "beta",
+      "path": "/home/woba/src/beta"
+    },
+    {
+      "name": "beta",
+      "path": "/home/woba/alt/beta",
+      "shadowed_by": "/home/woba/src/beta"
+    }
+  ]
+}
+```
+
+`name` is the project's directory name. `path` is the absolute checkout path in
+the library, rendered lossily when it is not valid UTF-8. `shadowed_by` is
+present only on a shadowed entry and holds the path of the earlier library's
+checkout that `bay add` uses. An empty listing is `{"projects": []}`. Fields may
+be added, so consumers must ignore keys they do not recognise.
 
 ## `bay list [--archived]`
 
@@ -1049,6 +1120,12 @@ nothing else says why the shell did not follow.
 
 These are deliberately absent until something needs them:
 
+- **Searching projects.** `bay projects` takes no query argument yet, so a person
+  filters the listing themselves. Matching names or paths waits until the
+  listing is used enough to show what the filter needs to cover.
+- **Choosing a library or a shadowed project.** `bay add <name>` always copies
+  from the first library that holds the name. A shadowed checkout is listed but
+  cannot be targeted yet, and library entries have no names, only paths.
 - **Project setup, and keeping a library pristine.** `bay add` copies from a
   project library, or clones from the URL it is given, and runs no setup.
   Keeping a library up to date and pristine, with something like ghorg, is left

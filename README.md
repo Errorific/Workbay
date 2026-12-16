@@ -138,6 +138,7 @@ The initial command set:
 |---|---|
 | `bay create [slug] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
+| `bay projects` | List the projects in the configured project libraries |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
@@ -152,7 +153,9 @@ The initial command set:
 | `bay shell init <shell>` | Print the shell integration that completes bay names and enables directory changes |
 
 The command set is landing one command at a time. `bay list` reports the bays
-that exist, so a bay can be found without already knowing its name. `bay add`
+that exist, so a bay can be found without already knowing its name. `bay projects`
+lists the checkouts in the configured project libraries, so a project name for
+`bay add` can be found without listing those directories by hand. `bay add`
 either clones from the URL it is given or copies a checkout from a project
 library; keeping a library pristine and running a project's setup are not
 implemented yet. `bay status` reports the bay it targets, its manifest, and what
@@ -211,6 +214,22 @@ The copy shares its file data with that checkout, starts on the project's
 default branch with nothing uncommitted, and keeps the checkout's `origin` while
 adding a `local` remote that points back at it. Only the immediate children of
 each configured library are searched.
+
+`bay projects` lists every checkout in the configured libraries and where it
+lives. Rows are ordered by name and then by library order, so the row `bay add`
+uses comes first. A later library's checkout with the same name stays in the
+listing, marked as shadowed by the earlier path. Entries that are not checkouts
+of their own are left out, and missing libraries are skipped:
+
+```console
+$ bay projects
+  Name   Path
+  alpha  ~/src/alpha
+  beta   ~/src/beta
+  beta   ~/alt/beta (shadowed by ~/src/beta)
+
+3 projects
+```
 
 Listing the bays takes no name. The `@` marks the bay the working directory is
 in, and the date is when the bay was created:

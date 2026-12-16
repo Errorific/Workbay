@@ -5,7 +5,7 @@
 //! shares its file data with the original through the filesystem's
 //! copy-on-write support and costs almost no disk.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -14,6 +14,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use serde::Serialize;
+
+use crate::bay;
 use crate::error::Error;
 use crate::git;
 
@@ -87,6 +90,162 @@ pub struct Project {
     pub path: PathBuf,
     /// The project's name, which is the directory it occupies in a bay.
     pub name: String,
+}
+
+/// A project found in a library by a listing.
+#[derive(Debug)]
+pub struct Listed {
+    /// The project's name, which is the directory it occupies in a bay.
+    pub name: String,
+    /// The checkout's path in the library.
+    pub path: PathBuf,
+    /// The earlier library's checkout with the same name, when one shadows it.
+    pub shadowed_by: Option<PathBuf>,
+}
+
+/// The projects found across the configured libraries.
+#[derive(Debug)]
+pub struct Listing {
+    /// Every project found, ordered by name and then by library order.
+    pub projects: Vec<Listed>,
+}
+
+impl Listing {
+    /// Renders the listing for a person, abbreviating paths below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        if self.projects.is_empty() {
+            return "No projects in the configured project libraries".to_owned();
+        }
+
+        let width = self
+            .projects
+            .iter()
+            .map(|project| project.name.chars().count())
+            .chain(std::iter::once("Name".len()))
+            .max()
+            .unwrap_or("Name".len());
+
+        let mut out = format!("  {:<width$}  Path\n", "Name");
+        for project in &self.projects {
+            let path = bay::abbreviate_home(&project.path, home.clone());
+            out.push_str(&format!("  {:<width$}  {path}", project.name));
+            if let Some(winner) = &project.shadowed_by {
+                out.push_str(&format!(
+                    " (shadowed by {})",
+                    bay::abbreviate_home(winner, home.clone())
+                ));
+            }
+            out.push('\n');
+        }
+        out.push('\n');
+
+        let count = self.projects.len();
+        let noun = if count == 1 { "project" } else { "projects" };
+        out.push_str(&format!("{count} {noun}"));
+        out
+    }
+
+    /// Renders the listing as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        #[derive(Serialize)]
+        struct ProjectView {
+            name: String,
+            path: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            shadowed_by: Option<String>,
+        }
+
+        #[derive(Serialize)]
+        struct View {
+            projects: Vec<ProjectView>,
+        }
+
+        let projects = self
+            .projects
+            .iter()
+            .map(|project| ProjectView {
+                name: project.name.clone(),
+                path: project.path.to_string_lossy().into_owned(),
+                shadowed_by: project
+                    .shadowed_by
+                    .as_ref()
+                    .map(|winner| winner.to_string_lossy().into_owned()),
+            })
+            .collect();
+
+        Ok(serde_json::to_string_pretty(&View { projects })?)
+    }
+}
+
+/// Lists the projects in the configured libraries.
+///
+/// Only immediate children of each library are considered, and an entry counts
+/// only when it passes the same checkout check `bay add` uses. Missing
+/// libraries are skipped, while a library that exists but cannot be read is an
+/// error. The same library path configured more than once is read once, at its
+/// first position. Projects are ordered by name and then by the order of the
+/// libraries, with a later checkout of the same name marked as shadowed by the
+/// first.
+pub fn list(libraries: &[PathBuf]) -> Result<Listing, Error> {
+    let mut projects = Vec::new();
+    let mut seen_libraries = BTreeSet::new();
+
+    for library in libraries {
+        if !seen_libraries.insert(library.as_path()) {
+            continue;
+        }
+
+        let entries = match fs::read_dir(library) {
+            Ok(entries) => entries,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => {
+                return Err(Error::ReadProjectLibrary {
+                    path: library.clone(),
+                    source,
+                });
+            }
+        };
+
+        for entry in entries {
+            let entry = entry.map_err(|source| Error::ReadProjectLibrary {
+                path: library.clone(),
+                source,
+            })?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !is_usable_directory_name(&name) {
+                continue;
+            }
+
+            let path = entry.path();
+            if !git::is_real_directory(&path)
+                || !git::is_real_directory(&path.join(".git"))
+                || !git::is_checkout(&path)
+            {
+                continue;
+            }
+
+            projects.push(Listed {
+                name,
+                path,
+                shadowed_by: None,
+            });
+        }
+    }
+
+    projects.sort_by(|left, right| left.name.cmp(&right.name));
+
+    let mut winners: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for project in &mut projects {
+        if let Some(winner) = winners.get(&project.name) {
+            project.shadowed_by = Some(winner.clone());
+        } else {
+            winners.insert(project.name.clone(), project.path.clone());
+        }
+    }
+
+    Ok(Listing { projects })
 }
 
 /// Finds the first library that holds a repository by this name.
@@ -728,5 +887,81 @@ mod tests {
             find(&[library], &name("repo"), &write_config(directory.path())).expect_err("fails");
 
         assert!(matches!(error, Error::ProjectNotFound { .. }));
+    }
+
+    #[test]
+    fn an_empty_listing_says_there_are_no_projects() {
+        let listing = Listing {
+            projects: Vec::new(),
+        };
+
+        assert_eq!(
+            listing.describe(None),
+            "No projects in the configured project libraries"
+        );
+        assert_eq!(
+            listing.to_json().expect("renders"),
+            "{\n  \"projects\": []\n}"
+        );
+    }
+
+    #[test]
+    fn a_listing_marks_only_the_shadowed_project_and_abbreviates_paths() {
+        let home = Some(OsString::from("/home/woba"));
+        let listing = Listing {
+            projects: vec![
+                Listed {
+                    name: "alpha".to_owned(),
+                    path: PathBuf::from("/home/woba/first/alpha"),
+                    shadowed_by: None,
+                },
+                Listed {
+                    name: "alpha".to_owned(),
+                    path: PathBuf::from("/home/woba/second/alpha"),
+                    shadowed_by: Some(PathBuf::from("/home/woba/first/alpha")),
+                },
+            ],
+        };
+
+        assert_eq!(
+            listing.describe(home),
+            "  Name   Path\n  alpha  ~/first/alpha\n  alpha  ~/second/alpha (shadowed by ~/first/alpha)\n\n2 projects"
+        );
+
+        let value: serde_json::Value =
+            serde_json::from_str(&listing.to_json().expect("renders")).expect("parses");
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "projects": [
+                    {
+                        "name": "alpha",
+                        "path": "/home/woba/first/alpha",
+                    },
+                    {
+                        "name": "alpha",
+                        "path": "/home/woba/second/alpha",
+                        "shadowed_by": "/home/woba/first/alpha",
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn listing_ignores_missing_libraries_and_reports_unreadable_ones() {
+        let directory = TempDir::new().expect("temp dir");
+        let missing = directory.path().join("missing");
+
+        let listing = list(&[missing]).expect("missing libraries are skipped");
+        assert!(listing.projects.is_empty());
+
+        let file = directory.path().join("not-a-directory");
+        fs::write(&file, "not a library\n").expect("writes the file");
+        let error = list(std::slice::from_ref(&file)).expect_err("a file cannot be a library");
+        assert!(matches!(
+            error,
+            Error::ReadProjectLibrary { path, .. } if path == file
+        ));
     }
 }
