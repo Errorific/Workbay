@@ -182,12 +182,19 @@ impl Listing {
 /// Only immediate children of each library are considered, and an entry counts
 /// only when it passes the same checkout check `bay add` uses. Missing
 /// libraries are skipped, while a library that exists but cannot be read is an
-/// error. Projects are ordered by name and then by the order of the libraries,
-/// with a later checkout of the same name marked as shadowed by the first.
+/// error. A library path configured more than once is read once, at its first
+/// position. Projects are ordered by name and then by the order of the
+/// libraries, with a later checkout of the same name marked as shadowed by the
+/// first.
 pub fn list(libraries: &[PathBuf]) -> Result<Listing, Error> {
     let mut projects = Vec::new();
+    let mut seen_libraries = BTreeSet::new();
 
     for library in libraries {
+        if !seen_libraries.insert(library.as_path()) {
+            continue;
+        }
+
         let entries = match fs::read_dir(library) {
             Ok(entries) => entries,
             Err(source) if source.kind() == io::ErrorKind::NotFound => continue,

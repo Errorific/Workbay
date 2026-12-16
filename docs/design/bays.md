@@ -3,8 +3,8 @@
 A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
-command targets a bay, and how `bay create`, `bay add`, `bay list`, `bay cd`,
-`bay status`, `bay close` and `bay restore` work.
+command targets a bay, and how `bay create`, `bay add`, `bay projects`,
+`bay list`, `bay cd`, `bay status`, `bay close` and `bay restore` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -448,22 +448,27 @@ consumers must ignore keys they do not recognise.
 
 ## `bay projects`
 
-`bay projects` lists the projects available from the configured project
-libraries, with the checkout path each name resolves to. It takes no arguments
-and targets no bay. It reads the configuration and the libraries and runs no
-command that changes a checkout.
+`bay projects` lists the projects in the configured project libraries, with the
+checkout path each is stored at. It takes no arguments and targets no bay. It
+reads the configuration and the libraries and runs no command that changes a
+checkout.
 
 Each library is read in the order it is written, and only its immediate children
-are considered. An entry counts only when it passes the same checkout check
-`bay add` uses: it is a real directory whose `.git` is a real directory and
-whose git state is its own, and its name is one `bay add` would accept. A
-missing library is skipped, while a library that exists but cannot be read is an
-error naming its path. Entries that are not projects are not listed.
+are considered. A library path configured more than once is read only at its
+first position, so the same checkout is never listed twice. An entry counts only
+when it passes the same checkout check `bay add` uses: it is a real directory
+whose `.git` is a real directory, whose git state is its own, and whose name
+passes the same project-name validation. A name containing a colon still passes
+that validation and is listed when it is a checkout, even though `bay add` reads
+a colon value as an scp-like URL rather than a project name and cannot add that
+checkout by name. A missing library is skipped, while a library that exists but
+cannot be read is an error naming its path. Entries that are not projects are
+not listed.
 
 Projects are ordered by name and then by library order. Every matching checkout
 stays in the listing: when a later library holds a checkout with the same name,
-it is marked as shadowed by the earlier library's checkout, which is the one
-`bay add <name>` copies. The unshadowed entry is the one the name resolves to.
+it is marked as shadowed by the earlier library's checkout, which `bay add` uses
+when it resolves that name. The unshadowed entry is the first one.
 
 ### Output
 

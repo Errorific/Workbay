@@ -1587,6 +1587,29 @@ fn projects_lists_checkouts_from_each_library_in_name_order() {
 }
 
 #[test]
+fn projects_lists_a_checkout_once_when_its_library_is_configured_twice() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    create_repo(&library.join("alpha"));
+    write_library_config(directory.path(), &[&library, &library]);
+
+    let stdout = success(&run_in(directory.path(), &["projects"]));
+    assert_eq!(stdout, "  Name   Path\n  alpha  ~/src/alpha\n\n1 project\n");
+
+    let stdout = success(&run_in(directory.path(), &["projects", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "projects": [{
+                "name": "alpha",
+                "path": library.join("alpha"),
+            }],
+        })
+    );
+}
+
+#[test]
 fn projects_marks_a_shadowed_checkout_and_keeps_it_in_the_listing() {
     let directory = TempDir::new().expect("temp dir");
     let first = directory.path().join("first");
