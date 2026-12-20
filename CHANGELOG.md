@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each published binary carries a build provenance attestation, verifiable
   with `gh attestation verify` against the repository and release workflow.
 
+### Changed
+
+- The command reference is split so the `workbay` guide stays under the 20 KiB
+  output cap. Setup and maintenance commands (`bay config`, `bay skills`, `bay
+  shell init`, and `bay cd`) move to a guide-only `workbay-admin` skill, reached
+  with `bay skills get workbay-admin` from the command table in `workbay`.
+  `bay skills list` and `get` include the new guide; `bay skills install`,
+  `status`, `update`, `remove`, and `bay create` warnings continue to cover
+  only the two stubbed skills.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

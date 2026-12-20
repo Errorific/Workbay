@@ -97,13 +97,17 @@ integer in its frontmatter only records which stub text was written. That floor
 matters because the reverse case is real: an older binary that overwrites a
 newer stub removes the pointer a newer release installed.
 
-Workbay follows the same shape. `skills/<name>/SKILL.md` is the stub, carrying
-the skill's description and an integer `metadata.version` revision, and
-`assets/skills/<name>.md` is the guide `bay skills get` prints. The revision is
-bumped by one only when the stub text changes; it is not a date and it is not a
-claim about the guidance. `bay skills status` reports the result of comparing an
-installed stub with the bundled one, `bay skills update` refreshes an older stub
-and `bay skills remove` deletes one.
+Workbay follows the same shape for installable skills.
+`skills/<name>/SKILL.md` is the stub, carrying the skill's description and an
+integer `metadata.version` revision, and `assets/skills/<name>.md` is the guide
+`bay skills get` prints. The revision is bumped by one only when the stub text
+changes; it is not a date and it is not a claim about the guidance. `bay skills
+status` reports the result of comparing an installed stub with the bundled one,
+`bay skills update` refreshes an older stub and `bay skills remove` deletes one.
+A guide can also exist without a stub: `assets/skills/workbay-admin.md` is listed
+by `bay skills list` and printed by `bay skills get`, is not installed into a
+store, and is reached from the `workbay` guide with `bay skills get
+workbay-admin`.
 
 ### Command-output limits
 
@@ -131,14 +135,15 @@ it, so the cap has to be revisited deliberately rather than quietly overrun.
 
 ## Implications for Workbay
 
-Workbay follows the embedded bundle model: each skill's stub lives in `skills/`
-and its guide in `assets/skills/`, and both are compiled into `bay`. The seeded
-`AGENTS.md` points every agent at `bay skills get working-in-a-bay` for the
-in-bay playbook and `bay skills get workbay` for the command reference, so a bay
-works without a prior install. Installing a skill writes only its stub, and that
-stub sends the agent back to `bay skills get`, so an installed copy cannot
-disagree with the running binary. `bay create` warns once for each installed
-stub that is not the bundled one.
+Workbay follows the embedded bundle model: each installable skill's stub lives in
+`skills/`, each guide lives in `assets/skills/`, and all are compiled into
+`bay`. The seeded `AGENTS.md` points every agent at `bay skills get
+working-in-a-bay` for the in-bay playbook and `bay skills get workbay` for the
+command reference, and `workbay` points at `bay skills get workbay-admin` for
+setup and maintenance, so a bay works without a prior install. Installing a
+skill writes only its stub, and that stub sends the agent back to `bay skills
+get`, so an installed copy cannot disagree with the running binary. `bay create`
+warns once for each installed stub that is not the bundled one.
 
 The multi-agent directory layout is left as a follow-up. `--dir` already covers
 the common cases, and the `AGENTS.md` pointer covers harnesses that do not read

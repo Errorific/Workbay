@@ -127,8 +127,9 @@ how to check it works.
 `bay` has no runtime dependencies beyond `git` 2.38 or newer, which is what the
 status check needs to merge a branch in memory. The Homebrew formula declares
 that dependency, so Homebrew provides a git new enough for it. Each bundled agent
-skill is a stub and a guide, both compiled into the binary, so the binary is the
-whole install, and `bay skills install` writes the stubs into `~/.agents`.
+skill guide and each installable skill stub are compiled into the binary, so the
+binary is the whole install, and `bay skills install` writes the stubs into
+`~/.agents`.
 
 ## Usage
 
@@ -145,7 +146,7 @@ The initial command set:
 | `bay close [slug] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back in the workbays root |
 | `bay skills list` | List every bundled agent skill and what it covers |
-| `bay skills status` | Report whether each bundled skill is installed, and how current |
+| `bay skills status` | Report whether each installable skill is installed, and how current |
 | `bay skills get <name>` | Print a bundled agent skill's guide |
 | `bay skills install` | Install the bundled agent skill stubs into `~/.agents` |
 | `bay skills update` | Refresh installed agent skill stubs |
@@ -330,17 +331,21 @@ write, that it should load the `working-in-a-bay` skill before adding projects,
 and that creating or closing bays is not its decision. The text is built in for
 now and will become configurable.
 
-`bay` bundles two skills. `workbay` is the reference for the whole command
-surface and the rules behind it. `working-in-a-bay` is the conduct playbook for
-doing a task inside one, and it assumes the reference. What `bay skills install`
-writes into a store is a stub for each skill: a short file that tells an agent to
-run `bay skills get <name>` and follow the guide it prints. The guide is compiled
+`bay` bundles three skills. `workbay` is the reference for the commands used to
+operate a bay and the rules behind them. `working-in-a-bay` is the conduct
+playbook for doing a task inside one, and it assumes the reference.
+`workbay-admin` is a guide-only skill for setup and maintenance commands
+(`bay config`, `bay skills` management, `bay shell init`, and `bay cd`); it has
+no stub, so it is not installed and is reached from `workbay` with
+`bay skills get workbay-admin`. What `bay skills install` writes into a store is
+a stub for each installable skill: a short file that tells an agent to run
+`bay skills get <name>` and follow the guide it prints. The guide is compiled
 into the binary, so an installed copy cannot go stale in content and the binary
 is the only source of guidance.
 
 ```console
 $ bay skills install
-✓ Installed workbay skill 1 to ~/.agents/skills/workbay/SKILL.md
+✓ Installed workbay skill 2 to ~/.agents/skills/workbay/SKILL.md
 ✓ Installed working-in-a-bay skill 1 to ~/.agents/skills/working-in-a-bay/SKILL.md
 ```
 
@@ -359,10 +364,10 @@ installed. `check_installed_skills = false` in the configuration turns that chec
 off, along with the store read behind it; it changes nothing about `bay skills
 status`, which reports the store when it is asked.
 
-A bay does not need either skill to be installed: its `AGENTS.md` loads the
-guides bundled in the binary with `bay skills get working-in-a-bay` and
-`bay skills get workbay`. `bay skills list` is the catalog of skills those
-commands print.
+A bay does not need a skill to be installed: its `AGENTS.md` loads the guides
+bundled in the binary with `bay skills get working-in-a-bay` and `bay skills get
+workbay`, and `workbay` points at `bay skills get workbay-admin`. `bay skills
+list` is the catalog of skills those commands print.
 
 ### Configuration
 

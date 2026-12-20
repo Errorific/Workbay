@@ -13,9 +13,10 @@ with them.
   scratch work. `AGENTS.md` and `workbay.json` hold agent guidance and bay
   state; leave them to `bay`.
 - `bay skills get working-in-a-bay` prints this guide, and `bay skills get workbay`
-  prints the reference for every command and flag. Both come from the installed
-  `bay`, so they describe the commands that version has. This guide is about how
-  to behave in the bay, and it assumes that reference.
+  prints the reference for the commands used to operate a bay. Setup and
+  maintenance commands are in `bay skills get workbay-admin`. All come from the
+  installed `bay`, so they describe the commands that version has. This guide is
+  about how to behave in the bay, and it assumes that reference.
 - `bay config show` reports the workbays root and the configured project
   libraries.
 - The bay's `AGENTS.md` applies everywhere in the bay. A project's own

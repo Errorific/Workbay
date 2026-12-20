@@ -6159,7 +6159,7 @@ fn workbay() -> &'static agent::Skill {
 
 /// The bundled stub with its revision replaced.
 fn stub_with_revision(revision: &str) -> String {
-    workbay().stub.replace(
+    workbay().stub().replace(
         &format!("version: \"{}\"", workbay().revision()),
         &format!("version: \"{revision}\""),
     )
@@ -6186,10 +6186,7 @@ fn status_block(skill: &agent::Skill, detail: &str) -> String {
 /// `detail` and no other skill is installed.
 fn status_output(store: &str, detail: &str) -> String {
     let mut out = status_block(workbay(), detail);
-    for skill in agent::Skill::all()
-        .iter()
-        .filter(|skill| skill.name != workbay().name)
-    {
+    for skill in agent::Skill::stubbed().filter(|skill| skill.name != workbay().name) {
         out.push('\n');
         out.push_str(&status_block(
             skill,
@@ -6212,8 +6209,7 @@ fn catalog_output() -> String {
 
 /// The output `bay skills install` prints for every bundled skill.
 fn install_output(store: &str, changed: bool) -> String {
-    agent::Skill::all()
-        .iter()
+    agent::Skill::stubbed()
         .map(|skill| {
             let path = skill_path(store, skill);
             if changed {
@@ -6236,8 +6232,7 @@ fn install_output(store: &str, changed: bool) -> String {
 /// The output `bay skills update` prints when `installed` names the only stub
 /// present in the store.
 fn update_output(store: &str, installed: Option<(&str, bool)>) -> String {
-    agent::Skill::all()
-        .iter()
+    agent::Skill::stubbed()
         .map(|skill| match installed {
             Some((name, changed)) if name == skill.name => {
                 let path = skill_path(store, skill);
@@ -6266,8 +6261,7 @@ fn update_output(store: &str, installed: Option<(&str, bool)>) -> String {
 /// The output `bay skills remove` prints when `removed` names the only stub
 /// present in the store.
 fn remove_output(store: &str, removed: Option<(&str, Option<u64>)>) -> String {
-    agent::Skill::all()
-        .iter()
+    agent::Skill::stubbed()
         .map(|skill| match removed {
             Some((name, revision)) if name == skill.name => match revision {
                 Some(revision) => format!(
@@ -6380,6 +6374,24 @@ fn create_warns_when_the_skill_directory_link_is_dangling() {
 }
 
 #[test]
+fn create_ignores_a_stray_stub_for_the_guide_without_one() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = directory
+        .path()
+        .join(".agents")
+        .join("skills")
+        .join("workbay-admin")
+        .join("SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(&path, "different").expect("writes the skill");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(stderr, "");
+}
+
+#[test]
 fn create_warns_for_every_unrecognised_stub() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join(".agents");
@@ -6424,7 +6436,7 @@ fn create_keeps_the_stale_skill_warning_off_json_stdout() {
 #[test]
 fn create_is_quiet_when_the_installed_stub_is_current() {
     let directory = TempDir::new().expect("temp dir");
-    write_stub_at(&directory.path().join(".agents"), workbay().stub);
+    write_stub_at(&directory.path().join(".agents"), workbay().stub());
 
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 }
@@ -6624,6 +6636,73 @@ fn skills_get_rejects_an_unknown_skill() {
 }
 
 #[test]
+fn guide_without_a_stub_is_listed_and_printed_but_not_installed_or_checked() {
+    let directory = TempDir::new().expect("temp dir");
+    let store = directory.path().join("store");
+    let store_arg = store.to_str().expect("a UTF-8 path");
+    let admin = agent::Skill::find("workbay-admin").expect("the workbay-admin guide is bundled");
+
+    let listed = success(&run_in(directory.path(), &["skills", "list", "--json"]));
+    let listed: serde_json::Value = serde_json::from_str(&listed).expect("stdout is not JSON");
+    assert!(
+        listed
+            .as_array()
+            .expect("an array")
+            .iter()
+            .any(|entry| entry["name"] == "workbay-admin"),
+        "{listed}"
+    );
+
+    let guide = success(&run_in(
+        directory.path(),
+        &["skills", "get", "workbay-admin"],
+    ));
+    assert_eq!(guide, admin.guide);
+
+    let guide_json = success(&run_in(
+        directory.path(),
+        &["skills", "get", "workbay-admin", "--json"],
+    ));
+    let guide_json: serde_json::Value =
+        serde_json::from_str(&guide_json).expect("stdout is not JSON");
+    assert_eq!(guide_json["name"], serde_json::json!("workbay-admin"));
+    assert_eq!(
+        guide_json["description"],
+        serde_json::json!(admin.description())
+    );
+    assert_eq!(guide_json["content"], serde_json::json!(admin.guide));
+    assert!(guide_json.get("version").is_none(), "{guide_json}");
+
+    success(&run_in(
+        directory.path(),
+        &["skills", "install", "--dir", store_arg],
+    ));
+    assert!(!store.join("skills").join("workbay-admin").exists());
+
+    let status = success(&run_in(
+        directory.path(),
+        &["skills", "status", "--dir", store_arg],
+    ));
+    assert!(!status.contains("workbay-admin"), "{status}");
+
+    for command in ["update", "remove"] {
+        let output = success(&run_in(
+            directory.path(),
+            &["skills", command, "--dir", store_arg, "--json"],
+        ));
+        let entries: serde_json::Value = serde_json::from_str(&output).expect("stdout is not JSON");
+        assert!(
+            entries
+                .as_array()
+                .expect("an array")
+                .iter()
+                .all(|entry| entry["name"] != "workbay-admin"),
+            "{entries}"
+        );
+    }
+}
+
+#[test]
 fn skills_status_reports_every_state() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join("store");
@@ -6639,14 +6718,14 @@ fn skills_status_reports_every_state() {
         status_output("~/store", "not installed under ~/store")
     );
 
-    write_stub_at(&store, workbay().stub);
+    write_stub_at(&store, workbay().stub());
     let stdout = success(&run_in(
         directory.path(),
         &["skills", "status", "--dir", store_arg],
     ));
     assert_eq!(
         stdout,
-        status_output("~/store", &format!("current at {path}, revision 1"))
+        status_output("~/store", &format!("current at {path}, revision 2"))
     );
 
     write_stub_at(&store, &stub_with_revision("0"));
@@ -6658,7 +6737,7 @@ fn skills_status_reports_every_state() {
         stdout,
         status_output(
             "~/store",
-            &format!("older at {path}, revision 0 installed, revision 1 bundled")
+            &format!("older at {path}, revision 0 installed, revision 2 bundled")
         )
     );
 
@@ -6671,7 +6750,7 @@ fn skills_status_reports_every_state() {
         stdout,
         status_output(
             "~/store",
-            &format!("newer at {path}, revision 9 installed, revision 1 bundled")
+            &format!("newer at {path}, revision 9 installed, revision 2 bundled")
         )
     );
 
@@ -6694,7 +6773,7 @@ fn skills_status_prints_json() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join("store");
     let store_arg = store.to_str().expect("a UTF-8 path");
-    write_stub_at(&store, workbay().stub);
+    write_stub_at(&store, workbay().stub());
 
     let stdout = success(&run_in(
         directory.path(),
@@ -6708,15 +6787,25 @@ fn skills_status_prints_json() {
         serde_json::json!(skill_path(store_arg, workbay()))
     );
     assert_eq!(reported[0]["state"], serde_json::json!("current"));
-    assert_eq!(reported[0]["installed_revision"], serde_json::json!(1));
-    assert_eq!(reported[0]["bundled_revision"], serde_json::json!(1));
+    assert_eq!(
+        reported[0]["installed_revision"],
+        serde_json::json!(workbay().revision())
+    );
+    assert_eq!(
+        reported[0]["bundled_revision"],
+        serde_json::json!(workbay().revision())
+    );
     assert!(reported[0]["reason"].is_null(), "{reported}");
     assert_eq!(reported[1]["state"], serde_json::json!("not_installed"));
     assert!(reported[1]["installed_revision"].is_null(), "{reported}");
     assert!(reported[1]["reason"].is_null(), "{reported}");
     assert_eq!(
         reported[1]["bundled_revision"],
-        serde_json::json!(workbay().revision())
+        serde_json::json!(
+            agent::Skill::find("working-in-a-bay")
+                .expect("the conduct skill is bundled")
+                .revision()
+        )
     );
 
     write_stub_at(&store, "different");
@@ -6744,13 +6833,17 @@ fn skills_install_writes_the_stubs_and_is_idempotent() {
         &["skills", "install", "--dir", store_arg],
     ));
     assert_eq!(stdout, install_output("~/store", true));
-    for skill in agent::Skill::all() {
+    for skill in agent::Skill::stubbed() {
         assert_eq!(
             fs::read_to_string(store.join("skills").join(skill.name).join("SKILL.md"))
                 .expect("reads the skill"),
-            skill.stub
+            skill.stub()
         );
     }
+    assert!(
+        !store.join("skills").join("workbay-admin").exists(),
+        "the guide with no stub was installed"
+    );
 
     let stdout = success(&run_in(
         directory.path(),
@@ -6869,7 +6962,7 @@ fn skills_install_replaces_an_empty_directory_with_force() {
     assert!(path.is_file());
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
-        workbay().stub
+        workbay().stub()
     );
 }
 
@@ -6903,7 +6996,7 @@ fn skills_install_replaces_a_dangling_link_with_force() {
     assert_eq!(stdout, install_output("~/store", true));
     assert_eq!(
         fs::read_to_string(&path).expect("reads the skill"),
-        workbay().stub
+        workbay().stub()
     );
     assert!(
         fs::symlink_metadata(&path)
@@ -6965,7 +7058,7 @@ fn skills_install_replaces_a_different_file_with_force() {
     assert_eq!(stdout, install_output("~/store", true));
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
-        workbay().stub
+        workbay().stub()
     );
 }
 
@@ -6985,7 +7078,7 @@ fn skills_install_prints_json() {
         .as_array()
         .expect("an array")
         .iter()
-        .zip(agent::Skill::all())
+        .zip(agent::Skill::stubbed())
     {
         assert_eq!(entry["name"], serde_json::json!(skill.name));
         assert_eq!(entry["revision"], serde_json::json!(skill.revision()));
@@ -7008,7 +7101,7 @@ fn skills_update_refreshes_an_older_stub() {
     assert_eq!(stdout, update_output("~/store", Some(("workbay", true))));
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
-        workbay().stub
+        workbay().stub()
     );
 
     let stdout = success(&run_in(
@@ -7064,7 +7157,7 @@ fn skills_update_replaces_a_newer_stub_with_force() {
     assert_eq!(stdout, update_output("~/store", Some(("workbay", true))));
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
-        workbay().stub
+        workbay().stub()
     );
 }
 
@@ -7109,7 +7202,7 @@ fn skills_update_replaces_an_unrecognised_file_with_force() {
     assert_eq!(stdout, update_output("~/store", Some(("workbay", true))));
     assert_eq!(
         fs::read_to_string(path).expect("reads the skill"),
-        workbay().stub
+        workbay().stub()
     );
 }
 
@@ -7147,7 +7240,7 @@ fn skills_update_prints_json() {
         .as_array()
         .expect("an array")
         .iter()
-        .zip(agent::Skill::all())
+        .zip(agent::Skill::stubbed())
     {
         assert_eq!(entry["name"], serde_json::json!(skill.name));
         assert_eq!(entry["revision"], serde_json::json!(skill.revision()));
@@ -7192,7 +7285,7 @@ fn skills_update_prints_json() {
 fn skills_remove_deletes_the_stub_and_its_empty_directory() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join("store");
-    let path = write_stub_at(&store, workbay().stub);
+    let path = write_stub_at(&store, workbay().stub());
 
     let stdout = success(&run_in(
         directory.path(),
@@ -7204,7 +7297,10 @@ fn skills_remove_deletes_the_stub_and_its_empty_directory() {
         ],
     ));
 
-    assert_eq!(stdout, remove_output("~/store", Some(("workbay", Some(1)))));
+    assert_eq!(
+        stdout,
+        remove_output("~/store", Some(("workbay", Some(workbay().revision()))))
+    );
     assert!(!path.exists());
     assert!(!store.join("skills").join(workbay().name).exists());
     assert!(
@@ -7369,7 +7465,7 @@ fn skills_remove_reports_the_linked_directory_it_removed() {
     let store_arg = store.to_str().expect("a UTF-8 path");
     let dotfiles = directory.path().join("dotfiles").join(workbay().name);
     fs::create_dir_all(&dotfiles).expect("creates the target directory");
-    fs::write(dotfiles.join("SKILL.md"), workbay().stub).expect("writes the target");
+    fs::write(dotfiles.join("SKILL.md"), workbay().stub()).expect("writes the target");
 
     let skill_directory = store.join("skills").join(workbay().name);
     fs::create_dir_all(skill_directory.parent().expect("has a parent"))
@@ -7394,7 +7490,7 @@ fn skills_remove_reports_the_linked_directory_it_removed() {
     );
     assert_eq!(
         fs::read_to_string(dotfiles.join("SKILL.md")).expect("reads the target"),
-        workbay().stub
+        workbay().stub()
     );
 
     symlink(&dotfiles, &skill_directory).expect("creates the directory link again");
@@ -7441,7 +7537,7 @@ fn skills_remove_unlinks_a_symlinked_stub() {
     let store = directory.path().join("store");
     let target = directory.path().join("dotfiles").join("SKILL.md");
     fs::create_dir_all(target.parent().expect("has a parent")).expect("creates the target");
-    fs::write(&target, workbay().stub).expect("writes the target");
+    fs::write(&target, workbay().stub()).expect("writes the target");
 
     let path = store.join("skills").join(workbay().name).join("SKILL.md");
     fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
@@ -7457,14 +7553,17 @@ fn skills_remove_unlinks_a_symlinked_stub() {
         ],
     ));
 
-    assert_eq!(stdout, remove_output("~/store", Some(("workbay", Some(1)))));
+    assert_eq!(
+        stdout,
+        remove_output("~/store", Some(("workbay", Some(workbay().revision()))))
+    );
     assert!(
         fs::symlink_metadata(&path).is_err(),
         "the installed link is still there"
     );
     assert_eq!(
         fs::read_to_string(&target).expect("reads the target"),
-        workbay().stub
+        workbay().stub()
     );
 }
 
@@ -7473,7 +7572,7 @@ fn skills_remove_prints_json() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join("store");
     let store_arg = store.to_str().expect("a UTF-8 path");
-    write_stub_at(&store, workbay().stub);
+    write_stub_at(&store, workbay().stub());
 
     let stdout = success(&run_in(
         directory.path(),
@@ -7482,7 +7581,10 @@ fn skills_remove_prints_json() {
     let removed: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
 
     assert_eq!(removed[0]["name"], serde_json::json!("workbay"));
-    assert_eq!(removed[0]["revision"], serde_json::json!(1));
+    assert_eq!(
+        removed[0]["revision"],
+        serde_json::json!(workbay().revision())
+    );
     assert_eq!(
         removed[0]["path"],
         serde_json::json!(skill_path(store_arg, workbay()))

@@ -6,6 +6,7 @@ references:
   - 2026-11-30-ship-agent-guidance-with-the-binary.md
   - ../design/agent-guidance.md
   - 2026-12-14-install-a-stub-that-points-at-the-bundled-guide.md
+  - 2026-12-20-split-setup-and-maintenance-guidance-into-a-guide-only-skill.md
 superseded_by: null
 ---
 

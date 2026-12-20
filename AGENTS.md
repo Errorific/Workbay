@@ -42,10 +42,14 @@ subdirectory.
 - The skills in `skills/` are agent-facing stubs, and the guidance they point
   at is in `assets/skills/`. `skills/<name>/SKILL.md` is the stub `bay skills
   install` writes and `assets/skills/<name>.md` is the guide `bay skills get`
-  prints. Change a command, flag, or behavior and the matching guide changes
-  with it: update `assets/skills/workbay.md` always, and
-  `assets/skills/working-in-a-bay.md` when the change affects how an agent works
-  in a bay. The stub's `metadata.version` is an integer revision, bumped by one
+  prints. `workbay-admin` is guide-only: it has no stub under `skills/`, and its
+  description lives in the bundled skill list in `src/agent.rs`. Change a
+  command, flag, or behavior and the matching guide changes with it: update
+  `assets/skills/workbay.md` when the command table or operating-bay guidance
+  changes, `assets/skills/working-in-a-bay.md` when the change affects how an
+  agent works in a bay, and `assets/skills/workbay-admin.md` when the change
+  affects `bay config`, `bay skills` management, `bay shell init`, or `bay cd`.
+  The stub's `metadata.version` is an integer revision, bumped by one
   whenever the stub text changes and left alone for revisions made while the
   change is under review. `scripts/check-stub-revisions.sh` enforces it, run as
   `--since origin/<base>` on every pull request and with `--commit <sha>` from

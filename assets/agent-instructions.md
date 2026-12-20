@@ -12,8 +12,9 @@ this directory.
   project.
 - The `working-in-a-bay` skill is the playbook for working here. Read it with
   `bay skills get working-in-a-bay` before you add a project or move between
-  projects. The `workbay` skill covers every command; `bay skills get workbay`
-  prints it.
+  projects. The `workbay` skill covers the commands used to operate a bay;
+  `bay skills get workbay` prints it, and `bay skills get workbay-admin` prints
+  the setup and maintenance reference.
 
 ## Working safely
 
