@@ -6374,6 +6374,24 @@ fn create_warns_when_the_skill_directory_link_is_dangling() {
 }
 
 #[test]
+fn create_ignores_a_stray_stub_for_the_guide_without_one() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = directory
+        .path()
+        .join(".agents")
+        .join("skills")
+        .join("workbay-admin")
+        .join("SKILL.md");
+    fs::create_dir_all(path.parent().expect("has a parent")).expect("creates the skill directory");
+    fs::write(&path, "different").expect("writes the skill");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    assert_eq!(stdout, "✓ Created bay fix-retry at ~/workbays/fix-retry\n");
+    assert_eq!(stderr, "");
+}
+
+#[test]
 fn create_warns_for_every_unrecognised_stub() {
     let directory = TempDir::new().expect("temp dir");
     let store = directory.path().join(".agents");
@@ -6641,6 +6659,20 @@ fn guide_without_a_stub_is_listed_and_printed_but_not_installed_or_checked() {
     ));
     assert_eq!(guide, admin.guide);
 
+    let guide_json = success(&run_in(
+        directory.path(),
+        &["skills", "get", "workbay-admin", "--json"],
+    ));
+    let guide_json: serde_json::Value =
+        serde_json::from_str(&guide_json).expect("stdout is not JSON");
+    assert_eq!(guide_json["name"], serde_json::json!("workbay-admin"));
+    assert_eq!(
+        guide_json["description"],
+        serde_json::json!(admin.description())
+    );
+    assert_eq!(guide_json["content"], serde_json::json!(admin.guide));
+    assert!(guide_json.get("version").is_none(), "{guide_json}");
+
     success(&run_in(
         directory.path(),
         &["skills", "install", "--dir", store_arg],
@@ -6652,6 +6684,22 @@ fn guide_without_a_stub_is_listed_and_printed_but_not_installed_or_checked() {
         &["skills", "status", "--dir", store_arg],
     ));
     assert!(!status.contains("workbay-admin"), "{status}");
+
+    for command in ["update", "remove"] {
+        let output = success(&run_in(
+            directory.path(),
+            &["skills", command, "--dir", store_arg, "--json"],
+        ));
+        let entries: serde_json::Value = serde_json::from_str(&output).expect("stdout is not JSON");
+        assert!(
+            entries
+                .as_array()
+                .expect("an array")
+                .iter()
+                .all(|entry| entry["name"] != "workbay-admin"),
+            "{entries}"
+        );
+    }
 }
 
 #[test]

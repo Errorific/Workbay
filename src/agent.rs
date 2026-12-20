@@ -141,7 +141,7 @@ impl Skill {
             .unwrap_or_else(|| panic!("bundled skill {} has unreadable frontmatter", self.name))
     }
 
-    /// Renders the guide as JSON, with the description the stub records.
+    /// Renders the guide as JSON, with the skill's description.
     pub fn to_json(&self) -> Result<String, Error> {
         #[derive(Serialize)]
         struct View<'a> {
@@ -318,7 +318,7 @@ impl State {
     }
 }
 
-/// A bundled skill and the state of its stub in a skill store.
+/// A bundled skill that has a stub, and the state of its stub in a skill store.
 #[derive(Debug)]
 pub struct Inspection {
     skill: &'static Skill,

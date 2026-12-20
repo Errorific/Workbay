@@ -7,6 +7,7 @@ references:
   - ../research/agent-skill-distribution.md
   - 2026-11-30-ship-agent-guidance-with-the-binary.md
   - 2026-12-02-separate-the-tool-reference-from-bay-conduct.md
+  - 2026-12-20-split-setup-and-maintenance-guidance-into-a-guide-only-skill.md
 superseded_by: null
 ---
 

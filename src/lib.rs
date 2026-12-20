@@ -199,7 +199,7 @@ pub enum SkillsCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Report each bundled skill's installed state in a skill store
+    /// Report each installable skill's installed state in a skill store
     Status {
         /// Root directory of the skill store, defaulting to ~/.agents
         #[arg(long, value_name = "DIR")]
