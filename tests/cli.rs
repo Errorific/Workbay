@@ -395,7 +395,7 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             path.display(),
             workbays_root(directory.path()).display(),
             directory.path().display()
@@ -457,6 +457,7 @@ fn config_show_reports_the_resolved_file_as_json() {
             "set": [],
             "config": {
                 "workbays_root": workbays_root(directory.path()),
+                "archive_retention_days": 30,
                 "project_library": [],
                 "cd_after_create": false,
                 "cd_after_restore": false,
@@ -478,7 +479,7 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "config file: {}\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             path.display(),
             workbays_root(directory.path()).display(),
             directory.path().display()
@@ -495,6 +496,7 @@ fn config_show_reports_a_present_file() {
             "set": [],
             "config": {
                 "workbays_root": workbays_root(directory.path()),
+                "archive_retention_days": 30,
                 "project_library": [],
                 "cd_after_create": false,
                 "cd_after_restore": false,
@@ -515,7 +517,7 @@ fn config_show_reports_a_configured_root() {
 
     assert!(
         stdout.ends_with(&format!(
-            "workbays_root (set): /mnt/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "workbays_root (set): /mnt/workbays\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             directory.path().display()
         )),
         "unexpected stdout: {stdout}"
@@ -532,7 +534,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\ncheck_installed_skills (default): true\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\ncheck_installed_skills (default): true\n",
             path.display()
         )
     );
@@ -550,6 +552,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
             "set": [],
             "config": {
                 "workbays_root": "~/workbays",
+                "archive_retention_days": 30,
                 "project_library": [],
                 "cd_after_create": false,
                 "cd_after_restore": false,
@@ -575,7 +578,7 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             directory
                 .path()
                 .join(".config")
