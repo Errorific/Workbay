@@ -7823,6 +7823,86 @@ fn prune_requires_a_positive_number_of_days() {
 }
 
 #[test]
+fn prune_rejects_a_negative_number_of_days() {
+    let directory = TempDir::new().expect("temp dir");
+    let old = write_archived_bay(directory.path(), "old-bay", &timestamp_days_ago(40));
+
+    let stderr = failure(&run_in(directory.path(), &["prune", "--days=-1"]));
+
+    assert!(
+        stderr.contains("not a whole number of days"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(old.exists(), "the refused run removed an archive entry");
+}
+
+#[test]
+fn prune_warns_about_a_manifest_version_before_removing_it() {
+    let directory = TempDir::new().expect("temp dir");
+    let archived_at = timestamp_days_ago(40);
+    let entry_name = format!("{}-old-bay", archive_stamp(&archived_at));
+    let manifest = format!(
+        "{{\"version\": 99, \"created_at\": \"2026-01-01T00:00:00Z\", \"archived_at\": \"{archived_at}\"}}"
+    );
+    let old = write_archived_entry(directory.path(), &entry_name, Some(&manifest));
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["prune"]));
+
+    assert!(
+        stdout.contains("✓ Pruned archived bay old-bay"),
+        "unexpected stdout: {stdout}"
+    );
+    assert!(!old.exists(), "the old archive entry was left behind");
+    assert!(
+        stderr.contains("manifest version 99") && stderr.contains("understands version 1"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn prune_json_reports_a_real_run_and_its_warnings() {
+    let directory = TempDir::new().expect("temp dir");
+    let archived_at = timestamp_days_ago(40);
+    let old = write_archived_bay(directory.path(), "old-bay", &archived_at);
+    let no_date = write_archived_entry(
+        directory.path(),
+        "20200101T000000Z-no-date",
+        Some(r#"{"version": 1, "created_at": "2026-01-01T00:00:00Z"}"#),
+    );
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["prune", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(value["dry_run"], serde_json::json!(false));
+    assert_eq!(value["days"], serde_json::json!(30));
+    assert_eq!(
+        value["bays"],
+        serde_json::json!([{
+            "path": old,
+            "version": 1,
+            "slug": "old-bay",
+            "created_at": "2026-01-01T00:00:00Z",
+            "archived_at": archived_at,
+        }])
+    );
+    assert_eq!(value["warnings"].as_array().map(Vec::len), Some(1));
+    assert!(
+        value["warnings"][0]
+            .as_str()
+            .expect("a warning")
+            .contains("records no archive date"),
+        "unexpected warnings: {}",
+        value["warnings"]
+    );
+    assert!(!old.exists(), "the old archive entry was left behind");
+    assert!(no_date.exists(), "the undated entry was removed");
+    assert!(
+        stderr.contains("records no archive date"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
 fn prune_rejects_a_zero_configured_retention() {
     let directory = TempDir::new().expect("temp dir");
     write_config(directory.path(), "archive_retention_days = 0\n");
@@ -7906,6 +7986,55 @@ fn prune_warns_when_the_shell_is_inside_a_candidate() {
     assert!(
         stderr.contains("warning: the working directory is inside archived bay old-bay at")
             && stderr.contains("pruning removes the directory the shell holds"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_aborts_when_it_cannot_remove_an_archived_bay() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().expect("temp dir");
+    let archived_at = timestamp_days_ago(40);
+    let first = write_archived_bay(directory.path(), "first-bay", &archived_at);
+    let second = write_archived_bay(directory.path(), "second-bay", &archived_at);
+    let first_entry = first
+        .file_name()
+        .expect("an archive entry name")
+        .to_string_lossy()
+        .into_owned();
+    fs::set_permissions(&second, fs::Permissions::from_mode(0o555))
+        .expect("makes the second archived bay read-only");
+
+    // A process that bypasses the permission, which includes root, would remove
+    // the read-only directory too, so the test would fail for an unrelated reason.
+    let probe = second.join("probe");
+    if fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .is_ok()
+    {
+        let _ = fs::remove_file(&probe);
+        fs::set_permissions(&second, fs::Permissions::from_mode(0o755))
+            .expect("restores write permission");
+        eprintln!("skipping: this process can write into a read-only directory");
+        return;
+    }
+
+    let stderr = failure(&run_in(directory.path(), &["prune"]));
+
+    fs::set_permissions(&second, fs::Permissions::from_mode(0o755))
+        .expect("restores write permission");
+    assert!(!first.exists(), "the first archive entry was left behind");
+    assert!(second.exists(), "the failing archive entry was removed");
+    assert!(
+        stderr.contains(&format!("removing archived bay {}", second.display())),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("removed before the failure: {first_entry}")),
         "unexpected stderr: {stderr}"
     );
 }

@@ -184,8 +184,8 @@ it. `bay skills install --force` replaces such a file and
 `bay skills remove --force` deletes it; `bay skills update` refuses it. Both
 handle an empty directory where the file belongs and a link that does not
 resolve to a regular file. The one case both refuse is a directory that holds
-anything, because bay never deletes a directory recursively; the user clears it
-and runs the command again.
+anything, because the `bay skills` commands never delete a directory
+recursively; the user clears it and runs the command again.
 
 ## Commands
 
