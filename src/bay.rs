@@ -771,7 +771,7 @@ pub fn plan_prune(
         }
     }
 
-    bays.sort_by(|left, right| bay_name(&left.path).cmp(&bay_name(&right.path)));
+    bays.sort_by_key(|bay| bay_name(&bay.path));
     warnings.sort();
 
     if let Some(from) = from
