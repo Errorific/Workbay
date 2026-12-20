@@ -7,6 +7,7 @@ references:
   - 2026-11-16-locate-bays-by-a-manifest-in-each-bay.md
   - 2026-11-18-name-bays-by-their-directory.md
   - 2026-11-30-restore-an-archived-bay.md
+  - 2026-12-20-prune-archived-bays-by-the-manifest-archive-date.md
 superseded_by: null
 ---
 

@@ -4,7 +4,8 @@ A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
 command targets a bay, and how `bay create`, `bay add`, `bay projects`,
-`bay list`, `bay cd`, `bay status`, `bay close` and `bay restore` work.
+`bay list`, `bay cd`, `bay status`, `bay close`, `bay restore` and `bay prune`
+work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -933,13 +934,15 @@ and so that one setting configures both. A scan of the root for live bays
 excludes `.archive` by name.
 
 The timestamp is UTC to the second, written so that lexical order is
-chronological, which is what retention will read. The archive date is the only
-part of the name `bay` chooses: the rest is the live directory name, whatever
-it is, so nothing inside a bay can decide where that bay moves. `archived_at`
-in the manifest is the record of when the bay was archived; the directory name
-is a convenience for sorting and collision avoidance. See
-[Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md)
-and [Name bays by their directory](../decisions/2026-11-18-name-bays-by-their-directory.md).
+chronological, which sorts the archive and names the directory `bay restore`
+takes. The archive date is the only part of the name `bay` chooses: the rest is
+the live directory name, whatever it is, so nothing inside a bay can decide
+where that bay moves. `archived_at` in the manifest is the record of when the
+bay was archived and the only value `bay prune` uses to age it; the directory
+name is a convenience for sorting and collision avoidance. See
+[Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md),
+[Name bays by their directory](../decisions/2026-11-18-name-bays-by-their-directory.md)
+and [Prune archived bays by the manifest archive date](../decisions/2026-12-20-prune-archived-bays-by-the-manifest-archive-date.md).
 
 A symbolic link at `.archive` is followed, so the archive may be a directory
 reached through a link, which is how the root itself may be set up. An archive
@@ -1117,6 +1120,97 @@ because the default there is a preference over where to go next. A restore that
 follows the bay was not asked for, so its warning carries the reason as well:
 nothing else says why the shell did not follow.
 
+## `bay prune [--days <N>] [--dry-run]`
+
+`bay prune` permanently removes archived bays that have been in the archive
+longer than the retention period. It scans `<root>/.archive`, and a missing
+archive is an empty run that creates nothing.
+
+```console
+$ bay prune --dry-run
+Would prune archived bay fix-retry at ~/workbays/.archive/20261117T221412Z-fix-retry
+Would prune 1 archived bay older than 30 days from ~/workbays/.archive
+
+$ bay prune
+✓ Pruned archived bay fix-retry at ~/workbays/.archive/20261117T221412Z-fix-retry
+Pruned 1 archived bay older than 30 days from ~/workbays/.archive
+```
+
+The retention is `archive_retention_days` from the configuration, 30 days by
+default, and `--days <N>` overrides it for one run. The number must be a
+positive whole number of days. The command calculates one UTC cutoff from the
+instant the run starts, `now - N days`, once per run. Every entry is judged
+against that same cutoff.
+
+Only an entry that is an archived bay with a valid manifest is a candidate. Its
+age is the manifest's `archived_at`, and it is a candidate when that instant is
+strictly before the cutoff; an entry archived exactly at the cutoff is kept.
+The archive directory timestamp is never used to age an entry. Entries that are
+not real bays, such as a symbolic link, a stray file, or a directory without a
+manifest, are left in place and reported on stderr. A manifest that cannot be
+read, that records no `archived_at`, or whose `archived_at` is not a valid
+timestamp is reported and left in place, so a bay whose archive date is missing
+or corrupt is never deleted. A manifest version this binary does not write is
+reported before deletion.
+
+`--dry-run` computes and reports the same candidates a real run would remove,
+without changing anything. A real run removes the candidates in archive
+directory-name order. The first removal error aborts the run: the error names
+the entry that failed and the entries that were removed before it, and earlier
+removals are not undone. A failed recursive removal can leave the failed entry
+partially deleted, which cannot be undone either. Removal is a
+recursive delete, so a pruned bay cannot be brought back with `bay restore`.
+
+When the working directory is inside a candidate, the command warns on stderr
+before removing anything:
+
+```console
+$ bay prune
+warning: the working directory is inside archived bay fix-retry at /home/woba/workbays/.archive/20261117T221412Z-fix-retry; pruning removes the directory the shell holds
+✓ Pruned archived bay fix-retry at ~/workbays/.archive/20261117T221412Z-fix-retry
+Pruned 1 archived bay older than 30 days from ~/workbays/.archive
+```
+
+The command proceeds after warning, so the shell is left holding a directory
+that no longer exists. When there are no candidates, the output is:
+
+```console
+$ bay prune
+No archived bays older than 30 days in ~/workbays/.archive
+```
+
+`--json` prints the result for tools:
+
+```json
+{
+  "dry_run": false,
+  "days": 30,
+  "cutoff": "2026-11-20T12:00:00.123456789Z",
+  "archive": "/home/woba/workbays/.archive",
+  "bays": [
+    {
+      "path": "/home/woba/workbays/.archive/20261117T221412Z-fix-retry",
+      "version": 1,
+      "slug": "fix-retry",
+      "created_at": "2026-11-16T05:12:34Z",
+      "archived_at": "2026-11-17T22:14:12Z"
+    }
+  ],
+  "warnings": []
+}
+```
+
+`bays` holds the entries the run removed, or would remove for a dry run, with
+the same bay fields as `bay list --archived`: `path` is the archive entry and
+`slug` is the name before the archive date. `warnings` is what the run reported
+on stderr. `cutoff` is the calculated UTC instant, and `archive` is the archive
+directory. Fields may be added, so consumers must ignore keys they do not
+recognise.
+
+`bay prune` is explicit: no other command runs it. Ageing by the manifest
+narrows the archive decision, which left directory-name ageing to retention; see
+[Prune archived bays by the manifest archive date](../decisions/2026-12-20-prune-archived-bays-by-the-manifest-archive-date.md).
+
 ## Deferred
 
 These are deliberately absent until something needs them:
@@ -1142,8 +1236,8 @@ These are deliberately absent until something needs them:
   is a checkout made in a bay by hand rather than one bay added. Nothing in it can be
   stored anywhere else, so it is reported and `bay close` refuses until
   `--force`.
-- **Archive retention.** What purges an archive, and after how long, is not
-  decided. The directory names are written to make it a lexical comparison.
+- **Automatic pruning.** `bay prune` is explicit; no other command runs it, and
+  whether or how pruning becomes automatic is undecided.
 - **Archived bays as targets.** Recognising an archived bay as the bay a
   command targets, including from a path that is not the configured root. A
   command that reports one will decode the bay's name from the archive

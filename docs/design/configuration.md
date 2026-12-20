@@ -30,6 +30,7 @@ configuration.
 | Setting | Default | Meaning |
 |---|---|---|
 | `workbays_root` | `~/workbays` | The directory that holds bays |
+| `archive_retention_days` | `30` | How many days `bay prune` keeps archived bays |
 | `project_library` | empty | Project libraries searched by `bay add` and listed by `bay projects` |
 | `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
 | `cd_after_restore` | `false` | Whether `bay restore` moves a shell that is not inside the archive entry into the bay it restored |
@@ -46,8 +47,27 @@ A setting can also govern less than its name suggests, and `bay config show`
 reports the value rather than the scope: `check_installed_skills` is about the
 automatic check `bay create` makes, not about the `bay skills` commands, which
 work on the store whether it is set or not.
-Settings are added as features need them: per-library properties, and archive
-retention with archive purging.
+Settings are added as features need them: per-library properties are one
+anticipated example.
+
+### `archive_retention_days`
+
+How many days `bay prune` keeps archived bays before removing them:
+
+```toml
+archive_retention_days = 30
+```
+
+The value must be a positive whole number of days; zero is rejected with an
+error naming the setting, and a negative or non-integer value is a TOML parse
+failure. The default is 30, and `bay prune --days <N>` overrides the setting for
+one run.
+
+Only `bay prune` reads the setting. No other command prunes archived bays
+automatically, and changing the setting deletes nothing until `bay prune` runs.
+Age comes from each archived bay's manifest `archived_at`, not from the archive
+directory name; `bay prune` reports and keeps entries whose manifest records no
+valid archive date.
 
 ### `project_library`
 
@@ -232,6 +252,7 @@ resolving against its working directory.
 | Path setting is relative | Error naming the setting and the path |
 | Path setting uses `~user` | Error explaining that only a leading `~` is supported |
 | Library entry without a path | Error naming the setting and the entry's position |
+| `archive_retention_days` is zero | Error naming the setting |
 | Path setting uses `~`, `HOME` unusable | Kept as written; commands that need a directory fail naming the setting |
 
 `bay` does not create the configuration file on first run. Reading a command
@@ -251,10 +272,11 @@ command whose output is long enough for it to matter.
 
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
-`workbays_root`, of `cd_after_create`, of `cd_after_restore`, of
-`cd_after_close`, of `cd_after_close_target`, of `check_installed_skills`, and
-of a `project_library` entry. It creates missing directories. It refuses to
-overwrite an existing file and exits with an error that names the file.
+`workbays_root`, of `archive_retention_days`, of `cd_after_create`, of
+`cd_after_restore`, of `cd_after_close`, of `cd_after_close_target`, of
+`check_installed_skills`, and of a `project_library` entry. It creates missing
+directories. It refuses to overwrite an existing file and exits with an error
+that names the file.
 
 `--json` prints the path it created:
 
@@ -276,6 +298,7 @@ absolute path)`.
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root (default): /home/woba/workbays
+archive_retention_days (default): 30
 project_library (default): (none)
 cd_after_create (default): false
 cd_after_restore (default): false
@@ -290,6 +313,7 @@ With libraries configured, each is listed in the order it is searched:
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml
 workbays_root (default): /home/woba/workbays
+archive_retention_days (default): 30
 project_library (set):
   - /home/woba/src
   - /home/woba/src/z
@@ -306,6 +330,7 @@ When the home directory is unusable, the setting is shown as written:
 $ bay config show
 config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)
+archive_retention_days (default): 30
 project_library (default): (none)
 cd_after_create (default): false
 cd_after_restore (default): false
@@ -325,6 +350,7 @@ check_installed_skills (default): true
   ],
   "config": {
     "workbays_root": "/home/woba/workbays",
+    "archive_retention_days": 30,
     "project_library": [
       "/home/woba/src"
     ],

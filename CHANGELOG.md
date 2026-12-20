@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bay prune [--days <N>] [--dry-run]` permanently removes archived bays that
+  were archived more than the retention period ago. Retention comes from the
+  `archive_retention_days` setting, which defaults to 30 days and is reported by
+  `bay config show` and documented in the seeded configuration file; `--days`
+  overrides it for one run. Age is read only from the manifest's `archived_at`.
+  Entries without a valid archive date, or that are not bays, are reported and
+  kept. `--dry-run` reports the same candidates without removing anything, the
+  command warns before removing a directory the shell is inside, and the first
+  removal failure aborts the run naming what was already removed. `--json`
+  reports `dry_run`, `days`, `cutoff`, `archive`, `bays`, and `warnings`.
 - `bay projects` lists every checkout in the configured project libraries with
   its path, ordered by name and then by library order. A later library's
   checkout of the same name is kept and described as shadowed by the earlier
