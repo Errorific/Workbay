@@ -46,17 +46,21 @@ pub fn write_instructions(bay: &Path) -> Result<(), Error> {
 
 /// A skill bundled into the binary.
 ///
-/// A skill has two halves. The stub is the whole of what
+/// An installable skill has two halves. The stub is the whole of what
 /// `bay skills install` writes: it tells an agent to run `bay skills get`, so
 /// an installed copy cannot carry guidance that a later `bay` has replaced. The
 /// guide is what `bay skills get` prints, and it is the only copy of the
-/// guidance the skill holds.
+/// guidance the skill holds. A guide with no stub is not installed; it is
+/// reached from another bundled guide with `bay skills get`.
 #[derive(Debug)]
 pub struct Skill {
     /// The skill's name, which is also its directory name.
     pub name: &'static str,
-    /// The stub written into a skill store.
-    pub stub: &'static str,
+    /// The stub written into a skill store, when the skill has one.
+    stub: Option<&'static str>,
+    /// The description of a guide with no stub. A stubbed skill records its
+    /// description in the stub's frontmatter.
+    description: Option<&'static str>,
     /// The guide `bay skills get` prints.
     pub guide: &'static str,
 }
@@ -64,20 +68,35 @@ pub struct Skill {
 const BUNDLED: &[Skill] = &[
     Skill {
         name: "workbay",
-        stub: include_str!("../skills/workbay/SKILL.md"),
+        stub: Some(include_str!("../skills/workbay/SKILL.md")),
+        description: None,
         guide: include_str!("../assets/skills/workbay.md"),
     },
     Skill {
         name: "working-in-a-bay",
-        stub: include_str!("../skills/working-in-a-bay/SKILL.md"),
+        stub: Some(include_str!("../skills/working-in-a-bay/SKILL.md")),
+        description: None,
         guide: include_str!("../assets/skills/working-in-a-bay.md"),
+    },
+    Skill {
+        name: "workbay-admin",
+        stub: None,
+        description: Some(
+            "Setup and maintenance reference for Workbay: the user configuration, the bundled agent skills, shell integration, and moving the shell into a bay. Load it from `workbay` with `bay skills get workbay-admin` when you need to configure `bay`, manage installed skills, or set up shell integration.",
+        ),
+        guide: include_str!("../assets/skills/workbay-admin.md"),
     },
 ];
 
 impl Skill {
-    /// Every skill bundled into the binary, in the order they are installed.
+    /// Every bundled skill, in bundle order.
     pub fn all() -> &'static [Skill] {
         BUNDLED
+    }
+
+    /// The bundled skills that have a stub, in the order they are installed.
+    pub fn stubbed() -> impl Iterator<Item = &'static Skill> {
+        BUNDLED.iter().filter(|skill| skill.stub.is_some())
     }
 
     /// Finds a bundled skill by name.
@@ -85,9 +104,23 @@ impl Skill {
         BUNDLED.iter().find(|skill| skill.name == name)
     }
 
+    /// The stub written into a skill store.
+    ///
+    /// Only a skill with a stub can be installed, checked, updated, or removed.
+    pub fn stub(&self) -> &'static str {
+        self.stub
+            .expect("a bundled guide with no stub has no stub text")
+    }
+
     /// The skill's description, which tells an agent when to load it.
     pub fn description(&self) -> String {
-        self.frontmatter().description.into_owned()
+        match self.stub {
+            Some(_) => self.frontmatter().description.into_owned(),
+            None => self
+                .description
+                .expect("a bundled guide with no stub records a description")
+                .to_owned(),
+        }
     }
 
     /// The stub's revision.
@@ -104,7 +137,7 @@ impl Skill {
     }
 
     fn frontmatter(&self) -> Frontmatter<'static> {
-        Frontmatter::parse(self.stub)
+        Frontmatter::parse(self.stub())
             .unwrap_or_else(|| panic!("bundled skill {} has unreadable frontmatter", self.name))
     }
 
@@ -523,8 +556,7 @@ pub fn skill_root(directory: Option<PathBuf>, home: Option<OsString>) -> Result<
 
 /// Reports each bundled stub's state under `root`.
 pub fn status(root: &Path) -> Vec<Inspection> {
-    Skill::all()
-        .iter()
+    Skill::stubbed()
         .map(|skill| Inspection {
             skill,
             state: inspect(skill, root),
@@ -612,7 +644,7 @@ fn state_of(skill: &Skill, content: &str, path: PathBuf) -> State {
         };
     };
 
-    if content == skill.stub {
+    if content == skill.stub() {
         State::Current {
             revision: installed,
             path,
@@ -641,8 +673,7 @@ fn state_of(skill: &Skill, content: &str, path: PathBuf) -> State {
 
 /// Installs every bundled stub under `root`.
 pub fn install_all(root: &Path, force: bool) -> Result<Vec<Installed>, Error> {
-    Skill::all()
-        .iter()
+    Skill::stubbed()
         .map(|skill| install(skill, root, force))
         .collect()
 }
@@ -698,8 +729,7 @@ fn install(skill: &Skill, root: &Path, force: bool) -> Result<Installed, Error> 
 
 /// Updates every bundled stub already installed under `root`.
 pub fn update_all(root: &Path, force: bool) -> Result<Vec<Updated>, Error> {
-    Skill::all()
-        .iter()
+    Skill::stubbed()
         .map(|skill| update(skill, root, force))
         .collect()
 }
@@ -752,8 +782,7 @@ fn update(skill: &Skill, root: &Path, force: bool) -> Result<Updated, Error> {
 
 /// Removes every bundled stub installed under `root`.
 pub fn remove_all(root: &Path, force: bool) -> Result<Vec<Removed>, Error> {
-    Skill::all()
-        .iter()
+    Skill::stubbed()
         .map(|skill| remove(skill, root, force))
         .collect()
 }
@@ -887,7 +916,7 @@ fn write_skill(path: &Path, skill: &Skill) -> Result<(), Error> {
     if let Ok(metadata) = fs::symlink_metadata(path) {
         if metadata.file_type().is_symlink() {
             if fs::metadata(path).is_ok_and(|target| target.is_file()) {
-                return fs::write(path, skill.stub).map_err(write_error);
+                return fs::write(path, skill.stub()).map_err(write_error);
             }
             fs::remove_file(path).map_err(write_error)?;
         } else if metadata.is_dir() {
@@ -898,7 +927,7 @@ fn write_skill(path: &Path, skill: &Skill) -> Result<(), Error> {
     }
 
     let temp = path.with_file_name(SKILL_TEMP_FILE_NAME);
-    let result = write_replacing(&temp, path, skill.stub);
+    let result = write_replacing(&temp, path, skill.stub());
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -945,8 +974,7 @@ pub fn stale_skill_warnings(home: Option<OsString>) -> Vec<String> {
         return Vec::new();
     };
 
-    Skill::all()
-        .iter()
+    Skill::stubbed()
         .filter_map(|skill| stale_warning(skill, &inspect(skill, &root), home.clone()))
         .collect()
 }
@@ -1021,18 +1049,19 @@ mod tests {
 
     /// The bundled stub with its revision replaced.
     fn with_revision(revision: &str) -> String {
-        workbay().stub.replace(
+        workbay().stub().replace(
             &format!("version: \"{}\"", workbay().revision()),
             &format!("version: \"{revision}\""),
         )
     }
 
     #[test]
-    fn instructions_point_at_the_bundled_skill() {
+    fn instructions_point_at_the_bundled_skills() {
         let text = instructions();
 
         assert!(text.contains("bay skills get working-in-a-bay"));
         assert!(text.contains("bay skills get workbay"));
+        assert!(text.contains("bay skills get workbay-admin"));
         assert!(text.contains("bay add"));
         assert!(text.contains("bay close"));
         assert!(text.contains("workbay.json"));
@@ -1061,21 +1090,19 @@ mod tests {
 
     #[test]
     fn each_stub_points_at_its_own_guide() {
-        for skill in Skill::all() {
+        for skill in Skill::stubbed() {
+            let stub = skill.stub();
             assert!(
-                skill
-                    .stub
-                    .contains(&format!("`bay skills get {}`", skill.name)),
-                "the {} stub does not name its own guide: {}",
+                stub.contains(&format!("`bay skills get {}`", skill.name)),
+                "the {} stub does not name its own guide: {stub}",
                 skill.name,
-                skill.stub
             );
         }
     }
 
     #[test]
-    fn bundled_skills_have_matching_frontmatter() {
-        for skill in Skill::all() {
+    fn stubbed_skills_have_matching_frontmatter() {
+        for skill in Skill::stubbed() {
             let frontmatter = skill.frontmatter();
 
             assert_eq!(frontmatter.name.as_ref(), skill.name);
@@ -1090,6 +1117,26 @@ mod tests {
                 skill.name
             );
         }
+    }
+
+    #[test]
+    fn guides_without_a_stub_are_bundled_with_a_description() {
+        let admin = Skill::find("workbay-admin").expect("the workbay-admin guide is bundled");
+
+        assert!(!Skill::stubbed().any(|skill| skill.name == admin.name));
+        assert!(!admin.description().trim().is_empty());
+        assert!(!admin.guide.starts_with("---"));
+    }
+
+    #[test]
+    fn workbay_guide_indexes_the_admin_guide() {
+        let guide = workbay().guide;
+
+        for command in ["bay config init", "bay shell init <shell>", "bay cd <slug>"] {
+            assert!(guide.contains(command), "the guide does not name {command}");
+        }
+        assert!(guide.contains("bay skills get <name>"));
+        assert!(guide.contains("bay skills get workbay-admin"));
     }
 
     #[test]
@@ -1156,7 +1203,7 @@ mod tests {
     fn status_reports_a_current_stub() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        write_installed(&root, workbay().stub);
+        write_installed(&root, workbay().stub());
 
         let reported = status(&root);
 
@@ -1264,15 +1311,16 @@ mod tests {
     fn status_reports_different_text_at_the_bundled_revision() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        let content = format!("{}\nCustom note\n", workbay().stub);
+        let content = format!("{}\nCustom note\n", workbay().stub());
         write_installed(&root, &content);
 
         let reported = status(&root);
 
         assert!(matches!(
             &reported[0].state,
-            State::Unexpected { revision: Some(1), reason, .. }
-                if reason.contains("differs from the stub")
+            State::Unexpected { revision, reason, .. }
+                if *revision == Some(workbay().revision())
+                    && reason.contains("differs from the stub")
         ));
     }
 
@@ -1372,7 +1420,7 @@ mod tests {
     fn status_prints_json() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        write_installed(&root, workbay().stub);
+        write_installed(&root, workbay().stub());
 
         let reported = status(&root);
         let json = Inspection::to_json(&reported).expect("renders JSON");
@@ -1383,8 +1431,14 @@ mod tests {
             serde_json::json!(skill_path_in(&root).to_string_lossy())
         );
         assert_eq!(value[0]["state"], serde_json::json!("current"));
-        assert_eq!(value[0]["installed_revision"], serde_json::json!(1));
-        assert_eq!(value[0]["bundled_revision"], serde_json::json!(1));
+        assert_eq!(
+            value[0]["installed_revision"],
+            serde_json::json!(workbay().revision())
+        );
+        assert_eq!(
+            value[0]["bundled_revision"],
+            serde_json::json!(workbay().revision())
+        );
         assert!(value[0]["reason"].is_null(), "{value}");
         assert_eq!(value[1]["state"], serde_json::json!("not_installed"));
         assert!(value[1]["installed_revision"].is_null(), "{value}");
@@ -1419,25 +1473,25 @@ mod tests {
             "workbay\n  not installed under ~/store"
         );
 
-        write_installed(&root, workbay().stub);
+        write_installed(&root, workbay().stub());
         let current = status(&root);
         assert_eq!(
             current[0].describe(&root, home(&directory)),
-            "workbay\n  current at ~/store/skills/workbay/SKILL.md, revision 1"
+            "workbay\n  current at ~/store/skills/workbay/SKILL.md, revision 2"
         );
 
         write_installed(&root, &with_revision("0"));
         let older = status(&root);
         assert_eq!(
             older[0].describe(&root, home(&directory)),
-            "workbay\n  older at ~/store/skills/workbay/SKILL.md, revision 0 installed, revision 1 bundled"
+            "workbay\n  older at ~/store/skills/workbay/SKILL.md, revision 0 installed, revision 2 bundled"
         );
 
         write_installed(&root, &with_revision("9"));
         let newer = status(&root);
         assert_eq!(
             newer[0].describe(&root, home(&directory)),
-            "workbay\n  newer at ~/store/skills/workbay/SKILL.md, revision 9 installed, revision 1 bundled"
+            "workbay\n  newer at ~/store/skills/workbay/SKILL.md, revision 9 installed, revision 2 bundled"
         );
 
         write_installed(&root, "different");
@@ -1454,14 +1508,15 @@ mod tests {
         let root = directory.path().join("store");
 
         let installed = install_all(&root, false).expect("installs");
+        let skills: Vec<&Skill> = Skill::stubbed().collect();
 
-        assert_eq!(installed.len(), Skill::all().len());
-        for (item, skill) in installed.iter().zip(Skill::all()) {
+        assert_eq!(installed.len(), skills.len());
+        for (item, skill) in installed.iter().zip(skills) {
             assert!(item.changed);
             assert_eq!(item.revision, skill.revision());
             assert_eq!(
                 fs::read_to_string(skill_path(&root, skill)).expect("reads the skill"),
-                skill.stub
+                skill.stub()
             );
         }
     }
@@ -1505,9 +1560,9 @@ mod tests {
             error,
             Error::SkillOlder {
                 installed: 0,
-                bundled: 1,
+                bundled,
                 ..
-            }
+            } if bundled == workbay().revision()
         ));
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
@@ -1527,9 +1582,9 @@ mod tests {
             error,
             Error::SkillDowngrade {
                 installed: 9,
-                bundled: 1,
+                bundled,
                 ..
-            }
+            } if bundled == workbay().revision()
         ));
     }
 
@@ -1544,7 +1599,7 @@ mod tests {
         assert!(installed[0].changed);
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1562,7 +1617,7 @@ mod tests {
         assert!(installed[0].changed);
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1577,7 +1632,7 @@ mod tests {
         assert!(installed[0].changed);
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1593,7 +1648,7 @@ mod tests {
         assert!(updated[0].changed);
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1632,9 +1687,9 @@ mod tests {
             error,
             Error::SkillDowngrade {
                 installed: 9,
-                bundled: 1,
+                bundled,
                 ..
-            }
+            } if bundled == workbay().revision()
         ));
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
@@ -1654,7 +1709,7 @@ mod tests {
         assert!(updated[0].changed);
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1684,7 +1739,7 @@ mod tests {
         assert!(updated[0].changed);
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1703,7 +1758,7 @@ mod tests {
     fn remove_deletes_an_installed_stub_and_its_empty_directory() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        write_installed(&root, workbay().stub);
+        write_installed(&root, workbay().stub());
 
         let removed = remove_all(&root, false).expect("removes");
 
@@ -1720,7 +1775,7 @@ mod tests {
     fn remove_leaves_a_directory_that_holds_something_else() {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("store");
-        write_installed(&root, workbay().stub);
+        write_installed(&root, workbay().stub());
         let notes = root
             .join(SKILLS_DIRECTORY)
             .join(workbay().name)
@@ -1768,9 +1823,9 @@ mod tests {
             error,
             Error::SkillNewerNotRemoved {
                 installed: 9,
-                bundled: 1,
+                bundled,
                 ..
-            }
+            } if bundled == workbay().revision()
         ));
         assert!(skill_path_in(&root).is_file());
     }
@@ -1913,7 +1968,7 @@ mod tests {
         assert!(installed[0].changed);
         assert_eq!(
             fs::read_to_string(&path).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
         assert!(
             fs::symlink_metadata(&path)
@@ -1937,7 +1992,7 @@ mod tests {
         let root = directory.path().join("store");
         let dotfiles = directory.path().join("dotfiles").join(workbay().name);
         fs::create_dir_all(&dotfiles).expect("creates the target directory");
-        fs::write(dotfiles.join(SKILL_FILE_NAME), workbay().stub).expect("writes the target");
+        fs::write(dotfiles.join(SKILL_FILE_NAME), workbay().stub()).expect("writes the target");
 
         let skill_directory = root.join(SKILLS_DIRECTORY).join(workbay().name);
         fs::create_dir_all(skill_directory.parent().expect("has a parent"))
@@ -1954,7 +2009,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(dotfiles.join(SKILL_FILE_NAME)).expect("reads the target"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -1989,7 +2044,7 @@ mod tests {
         assert!(!metadata.file_type().is_symlink());
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -2013,7 +2068,7 @@ mod tests {
         assert!(skill_directory.is_dir());
         assert_eq!(
             fs::read_to_string(skill_path_in(&root)).expect("reads the skill"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -2082,7 +2137,7 @@ mod tests {
         assert!(installed[0].changed);
         assert_eq!(
             fs::read_to_string(&target).expect("reads the target"),
-            workbay().stub
+            workbay().stub()
         );
         assert!(
             fs::symlink_metadata(&path)
@@ -2102,7 +2157,7 @@ mod tests {
         let target = directory.path().join("dotfiles").join(SKILL_FILE_NAME);
         fs::create_dir_all(target.parent().expect("has a parent"))
             .expect("creates the target directory");
-        fs::write(&target, workbay().stub).expect("writes the target");
+        fs::write(&target, workbay().stub()).expect("writes the target");
 
         let path = skill_path_in(&root);
         fs::create_dir_all(path.parent().expect("has a parent"))
@@ -2118,7 +2173,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(&target).expect("reads the target"),
-            workbay().stub
+            workbay().stub()
         );
     }
 
@@ -2133,11 +2188,12 @@ mod tests {
     fn stale_skill_warnings_report_every_installed_stub() {
         let directory = TempDir::new().expect("temp dir");
         let store = directory.path().join(".agents");
-        for skill in Skill::all() {
+        let skills: Vec<&Skill> = Skill::stubbed().collect();
+        for skill in &skills {
             let path = skill_path(&store, skill);
             fs::create_dir_all(path.parent().expect("has a parent"))
                 .expect("creates the skill directory");
-            let content = skill.stub.replace(
+            let content = skill.stub().replace(
                 &format!("version: \"{}\"", skill.revision()),
                 "version: \"0\"",
             );
@@ -2146,8 +2202,8 @@ mod tests {
 
         let warnings = stale_skill_warnings(home(&directory));
 
-        assert_eq!(warnings.len(), Skill::all().len());
-        for (warning, skill) in warnings.iter().zip(Skill::all()) {
+        assert_eq!(warnings.len(), skills.len());
+        for (warning, skill) in warnings.iter().zip(skills) {
             assert!(warning.contains(skill.name), "{warning}");
             assert!(warning.contains("revision 0"), "{warning}");
         }
@@ -2215,7 +2271,7 @@ mod tests {
             ),
             (with_revision("one"), "not an integer"),
             (
-                format!("{}\nCustom note\n", workbay().stub),
+                format!("{}\nCustom note\n", workbay().stub()),
                 "differs from the stub",
             ),
         ];
@@ -2237,7 +2293,7 @@ mod tests {
     #[test]
     fn stale_skill_warning_is_quiet_for_the_current_stub() {
         let directory = TempDir::new().expect("temp dir");
-        write_installed(&directory.path().join(".agents"), workbay().stub);
+        write_installed(&directory.path().join(".agents"), workbay().stub());
 
         assert!(stale_skill_warnings(home(&directory)).is_empty());
     }

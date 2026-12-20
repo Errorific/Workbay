@@ -153,10 +153,10 @@ before merging.
 | `bay-<version>-aarch64-apple-darwin.tar.gz` | `macos-15` | Apple silicon only; Intel macOS is not built |
 
 Each archive holds the `bay` binary and `LICENSE`. `SHA256SUMS` covers all
-three. The binary bundles both agent skills, so the archive is the whole
-install. The Homebrew formula installs these same archives rather than building
-anything, so a target that is not published here is not available through the
-tap either.
+three. The binary bundles every agent skill guide and stub, so the archive is
+the whole install. The Homebrew formula installs these same archives rather than
+building anything, so a target that is not published here is not available
+through the tap either.
 
 Each build job creates a build provenance attestation for the binary it
 packages. Anyone can confirm the binary came from this repository's release

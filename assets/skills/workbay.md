@@ -11,9 +11,8 @@ Closing a bay moves its directory into `<root>/.archive`.
 
 ## How this skill fits
 
-This is the reference for the `bay` command. It describes the tool, not a role,
-so it applies to every invocation: setting up a bay, checking one, closing one,
-or asking for the status of the bay you are standing in.
+This is the reference for the `bay` commands used to operate a bay: creating
+one, adding projects, checking status, and closing or restoring it.
 
 `working-in-a-bay` is a separate skill about conduct inside a bay: which
 projects the task needs, how to add them, and what not to do to the bay you are
@@ -24,6 +23,12 @@ doing a task in a bay.
 That conduct skill still needs this one. An agent working in a bay runs `bay add`
 and `bay status` there, and the reference is what answers those. What the conduct
 skill adds is which of the commands are yours to run against the bay you are in.
+
+Setup and maintenance commands are in the `workbay-admin` guide: `bay config`,
+`bay shell init`, `bay cd`, and the parts of `bay skills` that inspect, install,
+update, or remove installed skills. Load it with `bay skills get workbay-admin`
+when you need to configure the tool, manage installed skills, or set up shell
+integration.
 
 `bay --help` and `bay <command> --help` print the flags. `--json` is on every
 command except `bay cd` and `bay shell init`, and is the integration contract, so
@@ -54,13 +59,30 @@ renamed or removed.
 | `bay add <url\|name> [slug]` | Add a project to a bay |
 | `bay projects` | List the projects in the configured project libraries |
 | `bay list [--archived]` | List live or archived bays |
-| `bay cd <slug>` | Move the shell into a bay |
+| `bay cd <slug>` | Move the shell into a bay (see `workbay-admin`) |
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
 | `bay close [slug] [--force] [--cd\|--no-cd]` | Archive a bay |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back |
-| `bay config init\|show` | Write or report the user configuration |
-| `bay skills list\|status\|get\|install\|update\|remove` | Manage the bundled agent skills |
-| `bay shell init <shell>` | Print the shell integration for a person to install |
+| `bay config init\|show` | Write or report the user configuration (see `workbay-admin`) |
+| `bay skills list\|status\|get\|install\|update\|remove` | Manage the bundled agent skills (see `bay skills get` below) |
+| `bay shell init <shell>` | Print the shell integration for a person to install (see `workbay-admin`) |
+
+### `bay skills get <name>`
+
+`bay skills get <name>` prints the guide for one bundled skill with no
+frontmatter and nothing else. The guides are `workbay` (this one),
+`working-in-a-bay` (conduct inside a bay), and `workbay-admin` (setup and
+maintenance: configuration, installed skills, shell integration, and `bay cd`).
+`bay skills list` names them with their descriptions.
+
+To read the setup and maintenance reference, run:
+
+```console
+bay skills get workbay-admin
+```
+
+The remaining `bay skills` subcommands, which inspect, install, update, or
+remove installed stubs, are documented in that guide.
 
 ### `bay create [slug]`
 
@@ -219,143 +241,6 @@ something already holds that name.
   An agent passes `--no-cd`, because nothing of its own reads a directive, and
   it should `cd` out of the archive first if it is standing there.
 - `--cd` and `--no-cd` together are refused as a malformed command.
-
-### `bay cd <slug>`
-
-Moves the shell into a live bay. This is for a person at an interactive shell
-with the shell integration installed, not for an agent: the command changes
-directory by writing to the file the integration changes into afterwards, which
-no child process can do by itself. Without the integration it fails and names
-the line to install.
-
-- The slug is required, and is validated like every other bay name.
-- It prints nothing on success, and it has no `--json` record.
-- It is one way out of the archive if `bay close --no-cd` left the shell there.
-- An agent cannot use it: run `cd` in its place.
-
-### `bay config init|show`
-
-The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
-`~/.config/workbay/config.toml` when `XDG_CONFIG_HOME` is unset or not absolute.
-
-```toml
-workbays_root = "~/workbays"
-cd_after_create = false
-cd_after_restore = false
-cd_after_close = false
-cd_after_close_target = "~/src"
-check_installed_skills = true
-
-[[project_library]]
-path = "~/src"
-```
-
-- `workbays_root` defaults to `~/workbays`.
-- `cd_after_create` defaults to `false`, and makes `bay create` move the shell
-  into the new bay. `--cd` asks for the move for one run and `--no-cd` declines
-  it, whatever the setting says.
-- `cd_after_restore` defaults to `false`, and does the same for `bay restore`
-  with the bay it restored.
-- `cd_after_close` defaults to `true`, and moves the shell out of a bay
-  `bay close` archived from under it. Writing it in the file, even as `true`,
-  also makes the command report a shell it could not move; the default stays
-  quiet about that, because an unconfigured close has always warned only that
-  the working directory points into the archive. `--cd` and `--no-cd` override
-  it for one run.
-- `cd_after_close_target` defaults to `~`, and names the directory
-  `cd_after_close` moves the shell into. It must exist when the move happens.
-- `check_installed_skills` defaults to `true`, and makes `bay create` check the
-  stubs in the default store and warn about each one that is not the bundled
-  stub. It governs only that automatic check: the `bay skills` commands are
-  asked for directly, so they read and write the store whatever it says.
-- Each `project_library` is a directory of project checkouts. A library is a
-  read-only source: `bay` never writes to one, and only its immediate children
-  are searched.
-- `init` writes a commented starter file and refuses when one already exists.
-- `show` reports the effective configuration and the file it came from, marking
-  every setting `(set)` when the file named it and `(default)` when it did not.
-  That marker is what tells a configured `cd_after_close` from the default one,
-  which differ in what the command reports about a shell it could not move.
-
-### `bay skills list|status|get|install|update|remove`
-
-`bay` bundles two skills, `workbay` and `working-in-a-bay`. Each one has a guide,
-which is the text you are reading, and a stub, which is the whole of what an
-install writes into a skill store.
-
-- `list` is the catalog: every skill `bay skills get` can print, with the
-  description that tells an agent when to load it. It reads no skill store.
-- `status [--dir DIR]` reports the state of each bundled stub in the store.
-- `get <name>` prints the guide, with no frontmatter and nothing else.
-- `install [--dir DIR] [--force]` writes every bundled stub into the store,
-  defaulting to `~/.agents`, at `<store>/skills/<name>/SKILL.md`. It writes only
-  what is missing. Without `--force` it refuses anything else, and says which
-  command the state calls for: `bay skills update` for an older stub, and
-  `--force` for a newer stub or a file it cannot account for.
-- `update [--dir DIR] [--force]` refreshes installed stubs. It writes an older
-  stub and leaves a current one alone. It refuses a newer stub, and refuses a
-  file it cannot account for, unless `--force` is given.
-- `remove [--dir DIR] [--force]` deletes installed stubs. A skill that is not
-  installed is a success that says so, so a cleanup script can run it without
-  checking first. It refuses a newer stub, and refuses a file it cannot account
-  for, unless `--force` is given.
-- `--dir` is the store root, not the `skills` directory inside it, and must be
-  absolute or start with `~`. A relative path is rejected, because a subcommand
-  runs with its working directory in a bay that may later be archived.
-
-The stub tells an agent to run `bay skills get <name>` and follow the guide it
-prints. The guide lives in the running `bay`, so an installed copy cannot carry
-guidance that a later release has replaced. The stub records a revision, a plain
-integer bumped by one whenever the stub text changes. It exists only so that a
-stub written by a newer `bay` is not silently replaced by an older one; the
-installed stub is compared byte for byte against the bundled one, and the
-revision orders them only for that guard.
-
-`bay create` warns about each installed stub that is not the bundled one, and
-`check_installed_skills = false` turns that check off. It does not change what
-`bay skills status` reports: that command was asked about the store, so it
-answers whatever the setting says.
-
-A file that `bay` cannot account for means the store was changed in a way bay
-did not anticipate: no readable frontmatter, a file bay cannot read, another
-skill's name, no integer revision, the bundled revision with different text, a
-link whose target is missing, or a file or link occupying the skill's own
-directory. `bay skills install --force` replaces such a file and `bay skills
-remove --force` deletes it; `bay skills update` refuses it. That covers an empty
-directory where the file belongs and a link that does not resolve to a regular
-file. The one thing neither command does is delete a directory that holds
-anything: `bay` never removes a directory recursively, so clear it yourself and
-run the command again.
-
-`install` writes through a symlinked `SKILL.md` that resolves to a regular file,
-so a store managed by a dotfile tool keeps its link. A link that resolves to
-nothing, or to something that is not a regular file, is unlinked and replaced
-with a regular file.
-
-`remove` unlinks a symlinked `SKILL.md` or a symlinked skill directory rather
-than deleting the files the link names, so a store managed by a dotfile tool
-keeps its files. It reports the path it removed, which is the skill directory
-when that is what was linked. `remove` also deletes the skill's own directory
-when it is left empty, never recursively, and leaves `<store>/skills` in place.
-
-### `bay shell init <shell>`
-
-Prints the shell integration for the shell named, which is `zsh`. It is for a
-person setting up their own completion, not for an agent: it defines a shell
-function, so it changes nothing about how a script or an agent runs `bay`.
-
-- The output is the code a startup file evaluates, and its header names the line
-to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi`
-- Completion covers live bay names (`bay cd`, `bay status`, `bay close`,
-  `bay add`), archive entry names (`bay restore`), and project names in the
-  libraries (`bay add`). Nothing completes for `bay create`'s slug, which is new
-  when supplied and generated when omitted.
-- The function changes the shell's directory when a command writes a directory
-  into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create`,
-  `bay restore`, and `bay close` when it archived the bay the shell was in do
-  this.
-- Only `zsh` is accepted; another shell is refused and the supported ones are
-  listed.
 
 ## Rules that keep work safe
 

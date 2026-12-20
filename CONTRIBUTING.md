@@ -86,13 +86,15 @@ cargo build --release                        # Size-tuned release binary
 ## Testing
 
 - Every change ships with tests covering its behavior.
-- Each bundled skill has a stub at `skills/<name>/SKILL.md`, which is what
+- Each installable skill has a stub at `skills/<name>/SKILL.md`, which is what
   `bay skills install` writes, and a guide at `assets/skills/<name>.md`, which is
-  what `bay skills get` prints. The stub's `metadata.version` is a plain integer
-  revision: bump it by one whenever the stub text changes, and leave it alone
-  for revisions made while the change is under review. It exists only so a stub
-  written by a newer `bay` is not overwritten by an older one. A change to a
-  command or a flag edits the guide, not the stub.
+  what `bay skills get` prints. A guide with no stub, such as `workbay-admin`,
+  exists only at `assets/skills/<name>.md`, and its description lives in the skill
+  bundle. The stub's `metadata.version` is a plain integer revision: bump it by
+  one whenever the stub text changes, and leave it alone for revisions made
+  while the change is under review. It exists only so a stub written by a newer
+  `bay` is not overwritten by an older one. A change to a command or a flag
+  edits the guide, not the stub.
 - Tests exercise real `git` against repositories created in temporary
   directories. They never read or write a real project library, bay, or archive.
 - The shell integration's tests run the integration `bay shell init` prints in a

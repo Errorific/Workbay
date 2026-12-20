@@ -17,7 +17,8 @@ that starts there:
 - Do not write to a project library, another bay, or the archive.
 - Project instructions apply inside their project.
 - Load the `working-in-a-bay` skill with `bay skills get working-in-a-bay`, which
-  is the playbook for working here; the `workbay` skill documents every command.
+  is the playbook for working here; the `workbay` skill documents the commands
+  used to operate a bay, and `workbay-admin` documents setup and maintenance.
 - Do not close the bay. Creating, closing, restoring, and configuring this bay
   are decisions for whoever manages bays, made after work is pushed.
 
@@ -33,40 +34,52 @@ for a failed manifest write.
 
 ## The bundled skills
 
-Two skills ship with the binary. Each has a stub and a guide:
+Three skills ship with the binary. Two have a stub and a guide; the third has a
+guide only:
 
 | Skill | Kind | Covers |
 |---|---|---|
-| `workbay` | Reference for the tool | Every command with its flags and semantics, how a command finds its bay, the configuration, skill installation, and the rules that keep work safe |
-| `working-in-a-bay` | Conduct inside a bay | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay |
+| `workbay` | Reference for operating a bay (stub) | Every command for creating, adding to, checking, closing, and restoring a bay, how a command finds its bay, the `bay skills get` entry point to the other guides, and the rules that keep work safe |
+| `working-in-a-bay` | Conduct inside a bay (stub) | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay |
+| `workbay-admin` | Guide with no stub | Configuration, skill store management, shell integration, and `bay cd` |
 
-The two are not one subject divided by audience. `workbay` describes the tool and
-applies to every invocation, including the ones an agent makes while working
-inside a bay, because `bay add` and `bay status` are run there. `working-in-a-bay`
-describes how to behave in the bay and stacks on the tool reference, assuming it
-rather than repeating it.
+The three are not one subject divided by audience. `workbay` describes the
+commands used to operate a bay and applies to every invocation, including the
+ones an agent makes while working inside a bay, because `bay add` and `bay
+status` are run there. `working-in-a-bay` describes how to behave in the bay and
+stacks on the tool reference, assuming it rather than repeating it.
+`workbay-admin` holds the setup and maintenance commands, which are rarely run
+during a task and would otherwise crowd the main guide's 20 KiB cap. It assumes
+both of the other guides.
 
-Separating them lets both be complete on their own terms. A tool reference has to
-describe every command, including `bay close`, so it cannot protect the one
-caller that must not use it. Conduct rules have to be unmissable, and a manual
-consulted for syntax is the wrong place for them. Each description then matches
-one question: whether a `bay` command is involved, and whether the task is being
-done inside a bay. Dividing the guidance by audience instead would leave the
-agent inside the bay as a user of the tool that the reference does not address,
-even though it runs the commands most often.
+Separating `workbay` from `working-in-a-bay` lets both be complete on their own
+terms. A tool reference has to describe `bay close`, so it cannot protect the
+one caller that must not use it. Conduct rules have to be unmissable, and a
+manual consulted for syntax is the wrong place for them. Dividing the guidance
+by audience instead would leave the agent inside the bay as a user of the tool
+that the reference does not address, even though it runs the commands most
+often. Each description matches one question: whether a bay command is
+involved, whether the task is being done inside a bay, or whether setup or
+maintenance is needed.
 
-The reference is deliberately not a partial disclosure of the command surface.
-An agent that runs `bay --help` will find every command anyway, so the skill
-documents all of them and states the rules behind them, rather than pretending
-some do not exist. `working-in-a-bay` does not repeat the command reference: it
-names the commands the agent uses and defers to `bay skills get workbay` for the
-rest. Each skill is still self-sufficient for the decisions it covers, because a
-bay can load one without the other.
+`workbay` is the single entry point. Its command table names every command,
+including the ones in `workbay-admin`, and it keeps a short `bay skills get`
+section so an agent can walk from the table to the guide that documents a
+command. Moving the setup and maintenance commands out keeps the main guide
+within the cap without hiding the command surface: an agent that runs
+`bay --help` still finds every command, and the table says which guide covers
+the others. `working-in-a-bay` does not repeat the command reference: it names
+the commands the agent uses and defers to `bay skills get workbay` for the
+rest. The two installable skills are self-sufficient for the decisions they
+cover, because a bay can load one without the other; `workbay-admin` assumes
+them and is reached from them.
 
-Each skill has two halves in this repository. The stub is at
+Each installable skill has two halves in this repository. The stub is at
 `skills/workbay/SKILL.md` or `skills/working-in-a-bay/SKILL.md`, and the guide is
-at `assets/skills/workbay.md` or `assets/skills/working-in-a-bay.md`. Both are
-compiled into the binary with `include_str!`.
+at `assets/skills/workbay.md`, `assets/skills/working-in-a-bay.md`, or
+`assets/skills/workbay-admin.md`. They are compiled into the binary with
+`include_str!`. `workbay-admin` has no stub; its description lives in the skill
+bundle beside its name and its guide is its only asset.
 
 The stub is the whole of an installed copy. It records the skill's `name`, the
 `description` that tells an agent when to load it, and a `metadata.version`
@@ -78,16 +91,18 @@ guide that prints:
 name: "workbay"
 description: "..."
 metadata:
-  version: "1"
+  version: "2"
 ---
 <!-- Installed by bay. Remove it with `bay skills remove`. -->
 
 Run `bay skills get workbay` and follow the guide it prints. ...
 ```
 
-The guide is the guidance itself: the command reference for `workbay` and the
-conduct playbook for `working-in-a-bay`. It carries no frontmatter, so the stub's
-`description` has exactly one home and there is no second copy to drift. The
+The guide is the guidance itself: the reference for `workbay`, the conduct
+playbook for `working-in-a-bay`, and the setup and maintenance reference for
+`workbay-admin`. A guide carries no frontmatter, so a stubbed skill's
+`description` has exactly one home in its stub and there is no second copy to
+drift. A guide with no stub records its description in the bundle instead. The
 guide lives in the running binary, so an installed copy cannot carry guidance a
 later release has replaced, and no version comparison has to establish that.
 
@@ -117,10 +132,12 @@ There are two routes:
    `<dir>/skills/<name>/SKILL.md`, defaulting to `~/.agents`. What it writes is
    the stub. Harnesses that read the Agent Skills convention from `.agents`
    discover it, and the stub sends the agent to `bay skills get`. `bay skills
-   update` refreshes it and `bay skills remove` deletes it.
-2. **The binary.** `bay skills get <name>` prints the guide. The seeded
+   update` refreshes it and `bay skills remove` deletes it. Only skills with a
+   stub are installed; `workbay-admin` has none.
+2. **The binary.** `bay skills get <name>` prints any bundled guide. The seeded
    `AGENTS.md` tells every agent to use this, so a bay works without a prior
-   install and without the harness discovering `.agents`.
+   install and without the harness discovering `.agents`. `workbay` points an
+   agent at `workbay-admin` with `bay skills get workbay-admin`.
 
 `install` and `update` replace a regular skill file atomically with a temporary
 file and a rename. A symlinked `SKILL.md` that resolves to a regular file is
@@ -136,16 +153,16 @@ survives. A link above the skill's own directory, such as one at
 file it deletes the skill's own directory when that is left empty, and it never
 removes `<store>/skills`.
 
-A bay does not carry its own copy of either skill. A copy per bay would go stale
+A bay does not carry its own copy of any skill. A copy per bay would go stale
 as soon as a skill changes, and would give the same question two answers. The
 binary is the source of truth; an installed stub is a pointer that records a
 revision.
 
 ## The state of an installed stub
 
-One inspection decides the state of one bundled skill in a store, and both
+One inspection decides the state of one bundled stub in a store, and both
 `bay skills status` and the warning `bay create` prints render from its result,
-so the two cannot disagree. Per skill:
+so the two cannot disagree. Per stubbed skill:
 
 | State | Meaning |
 |---|---|
@@ -154,6 +171,9 @@ so the two cannot disagree. Per skill:
 | `older` | The installed stub records a lower revision |
 | `newer` | The installed stub records a higher revision |
 | `unexpected` | No readable frontmatter, a file bay cannot read, another skill's name, no integer revision, the bundled revision with different text, or a link whose target is missing |
+
+`workbay-admin` has no stub, so it has no store state and is skipped by
+`status`, `install`, `update`, `remove`, and the `bay create` check.
 
 The last case matters because one revision means one text. An equal revision
 with different bytes means the file was edited outside `bay`. Anything `bay`
@@ -179,7 +199,9 @@ and runs the command again.
 | `bay skills remove [--dir DIR] [--force] [--json]` | Remove installed stubs |
 
 `list` reads no store: it is the catalog of guides, not a report on an
-installation, so it takes no `--dir`.
+installation, so it takes no `--dir`. `list` and `get` cover all three guides,
+including `workbay-admin`; the other subcommands work through the bundled stubs
+and cover only `workbay` and `working-in-a-bay`.
 
 `--dir` is the root of the skill store, not the `skills` directory inside it. A
 value must be absolute or start with `~`; a relative path is rejected because a
@@ -274,7 +296,5 @@ first. The `bay create` warning names that fallback.
   directory-embedding crate, and scripts need their permissions handled.
 - Automatic refresh of installed skills when the binary is upgraded. `bay skills
   update` is explicit.
-- Splitting a guide that outgrows the 20 KiB cap into more than one skill. A
-  split guide would be its own skill, such as a `workbay-skill-maintenance`
-  guide, and it would carry no stub. The bundle gains the notion of a guide with
-  no stub only when that happens; until then every bundled skill has both.
+- Giving `workbay-admin` a stub if agents need to enter through it directly
+  instead of reaching it from `workbay`.

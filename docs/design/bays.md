@@ -250,7 +250,8 @@ starts there: that the directory is a workbay, where notes and scratch output
 belong, that the project checkouts are separate from that scratch space, that a
 project's own instructions apply inside it, that the agent should load the
 `working-in-a-bay` skill with `bay skills get working-in-a-bay` before adding
-projects, and that the `workbay` skill covers every command.
+projects, that the `workbay` skill covers the commands used to operate a bay,
+and that `workbay-admin` covers setup and maintenance.
 
 The text is one embedded asset and does not name the bay, so it is the same in
 every bay. It is written before the manifest, which is the point at which the
