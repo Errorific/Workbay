@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use petname::Petnames;
 use serde::Serialize;
 
@@ -520,6 +520,277 @@ impl Listing {
 
         Ok(serde_json::to_string_pretty(&View { bays })?)
     }
+}
+
+/// An archived bay old enough for `bay prune` to remove.
+#[derive(Debug)]
+pub struct PrunableBay {
+    /// The bay's directory below the archive.
+    pub path: PathBuf,
+    /// The name the bay had before it was archived.
+    pub name: OsString,
+    /// The manifest read from it.
+    pub manifest: Manifest,
+}
+
+/// The archived bays a prune run would remove, and what it could not inspect.
+#[derive(Debug)]
+pub struct PrunePlan {
+    /// The archive directory that was scanned.
+    pub archive: PathBuf,
+    /// The retention period in days the cutoff came from.
+    pub days: u64,
+    /// Archived bays archived before this instant are candidates.
+    pub cutoff: Timestamp,
+    /// The bays old enough to prune, in archive directory-name order.
+    pub bays: Vec<PrunableBay>,
+    /// What was left in place and why, as a clause each.
+    pub warnings: Vec<String>,
+}
+
+impl PrunePlan {
+    /// Removes the planned bays, or leaves them in place for a dry run.
+    ///
+    /// Bays are removed in plan order and the first failure aborts the run,
+    /// naming what was removed before the failure and what could not be.
+    pub fn execute(self, dry_run: bool) -> Result<Pruned, Error> {
+        if !dry_run {
+            let mut removed = Vec::new();
+            for bay in &self.bays {
+                if let Err(source) = fs::remove_dir_all(&bay.path) {
+                    return Err(Error::RemoveArchivedBay {
+                        path: bay.path.clone(),
+                        removed: if removed.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            removed.join(", ")
+                        },
+                        source,
+                    });
+                }
+                removed.push(bay_name(&bay.path).to_string_lossy().into_owned());
+            }
+        }
+
+        Ok(Pruned {
+            archive: self.archive,
+            days: self.days,
+            cutoff: self.cutoff,
+            dry_run,
+            bays: self.bays,
+            warnings: self.warnings,
+        })
+    }
+}
+
+/// The result of a prune run, real or dry.
+#[derive(Debug)]
+pub struct Pruned {
+    /// The archive directory that was pruned.
+    pub archive: PathBuf,
+    /// The retention period in days the cutoff came from.
+    pub days: u64,
+    /// Archived bays archived before this instant were candidates.
+    pub cutoff: Timestamp,
+    /// Whether the run reported what it would remove without removing it.
+    pub dry_run: bool,
+    /// The bays the run removed, or would remove.
+    pub bays: Vec<PrunableBay>,
+    /// What was left in place and why, as a clause each.
+    pub warnings: Vec<String>,
+}
+
+impl Pruned {
+    /// Renders the prune result for a person, abbreviating paths below `home`.
+    pub fn describe(&self, home: Option<OsString>) -> String {
+        let archive = abbreviate_home(&self.archive, home.clone());
+        let unit = if self.days == 1 { "day" } else { "days" };
+
+        if self.bays.is_empty() {
+            return format!(
+                "No archived bays older than {} {unit} in {archive}",
+                self.days
+            );
+        }
+
+        let mut out = String::new();
+        for bay in &self.bays {
+            let action = if self.dry_run {
+                "Would prune"
+            } else {
+                "✓ Pruned"
+            };
+            out.push_str(&format!(
+                "{action} archived bay {} at {}\n",
+                bay.name.to_string_lossy(),
+                abbreviate_home(&bay.path, home.clone())
+            ));
+        }
+
+        let count = self.bays.len();
+        let noun = if count == 1 {
+            "archived bay"
+        } else {
+            "archived bays"
+        };
+        let verb = if self.dry_run {
+            "Would prune"
+        } else {
+            "Pruned"
+        };
+        out.push_str(&format!(
+            "{verb} {count} {noun} older than {} {unit} from {archive}",
+            self.days
+        ));
+
+        out
+    }
+
+    /// Renders the prune result as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        #[derive(Serialize)]
+        struct View<'a> {
+            dry_run: bool,
+            days: u64,
+            cutoff: Timestamp,
+            archive: String,
+            bays: Vec<BayView>,
+            warnings: &'a [String],
+        }
+
+        let bays = self
+            .bays
+            .iter()
+            .map(|bay| bay_view(&bay.path, &bay.name, &bay.manifest))
+            .collect();
+        let view = View {
+            dry_run: self.dry_run,
+            days: self.days,
+            cutoff: self.cutoff,
+            archive: self.archive.to_string_lossy().into_owned(),
+            bays,
+            warnings: &self.warnings,
+        };
+
+        Ok(serde_json::to_string_pretty(&view)?)
+    }
+}
+
+/// The cutoff before which archived bays are older than `days`.
+///
+/// The cutoff is calculated once from the UTC instant the run started, so
+/// every entry is judged against the same moment. A span too large for a
+/// timestamp puts the cutoff before any archive date, so nothing is pruned.
+pub fn prune_cutoff(now: Timestamp, days: u64) -> Timestamp {
+    let seconds = i128::from(days) * 86_400;
+    let Ok(seconds) = i64::try_from(seconds) else {
+        return Timestamp::MIN;
+    };
+
+    now.saturating_sub(SignedDuration::from_secs(seconds))
+        .unwrap_or(Timestamp::MIN)
+}
+
+/// Plans which archived bays are old enough to prune.
+///
+/// Only real archived bays whose manifest records an `archived_at` before
+/// `cutoff` are candidates. Entries that are not bays, whose manifest cannot
+/// be read, or whose manifest records no archive date are left in place and
+/// reported. `from` is the directory the command ran from, used to warn when
+/// pruning removes the directory a shell holds.
+pub fn plan_prune(
+    root: &Path,
+    cutoff: Timestamp,
+    days: u64,
+    from: Option<&Path>,
+) -> Result<PrunePlan, Error> {
+    let archive = root.join(ARCHIVE_DIRECTORY);
+    let mut bays = Vec::new();
+    let mut warnings = Vec::new();
+
+    let entries = match fs::read_dir(&archive) {
+        Ok(entries) => entries,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            return Ok(PrunePlan {
+                archive,
+                days,
+                cutoff,
+                bays,
+                warnings,
+            });
+        }
+        Err(source) => {
+            return Err(Error::ReadBay {
+                path: archive,
+                source,
+            });
+        }
+    };
+
+    for entry in entries {
+        let entry = entry.map_err(|source| Error::ReadBay {
+            path: archive.clone(),
+            source,
+        })?;
+        let path = entry.path();
+        let path = match require_bay(path) {
+            Ok(path) => path,
+            Err(error) => {
+                warnings.push(error.to_string());
+                continue;
+            }
+        };
+
+        let manifest = match manifest::read(&path) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                warnings.push(error.to_string());
+                continue;
+            }
+        };
+
+        if let Some(warning) = manifest::version_warning(&path, &manifest) {
+            warnings.push(warning);
+        }
+
+        let Some(archived_at) = manifest.archived_at else {
+            warnings.push(format!(
+                "{} is archived, but its manifest records no archive date",
+                path.display()
+            ));
+            continue;
+        };
+
+        if archived_at < cutoff {
+            let entry_name = bay_name(&path);
+            bays.push(PrunableBay {
+                path,
+                name: without_archive_stamp_os(&entry_name),
+                manifest,
+            });
+        }
+    }
+
+    bays.sort_by(|left, right| bay_name(&left.path).cmp(&bay_name(&right.path)));
+    warnings.sort();
+
+    if let Some(from) = from
+        && let Some(bay) = bays.iter().find(|bay| contains(&bay.path, from))
+    {
+        warnings.push(format!(
+            "the working directory is inside archived bay {} at {}; pruning removes the directory the shell holds",
+            bay.name.to_string_lossy(),
+            bay.path.display()
+        ));
+    }
+
+    Ok(PrunePlan {
+        archive,
+        days,
+        cutoff,
+        bays,
+        warnings,
+    })
 }
 
 /// Creates the bay's directory, its agent instructions, and its manifest.
@@ -3036,5 +3307,400 @@ mod tests {
         .expect("parses");
 
         assert_eq!(value, serde_json::json!({"bays": []}));
+    }
+    /// Creates an archived bay with a chosen archive date, or none.
+    fn archived_entry(root: &Path, name: &str, archived_at: Option<&str>) -> PathBuf {
+        let path = root.join(ARCHIVE_DIRECTORY).join(name);
+        fs::create_dir_all(&path).expect("creates the archive entry");
+        let mut manifest = manifest();
+        manifest.archived_at = archived_at.map(|at| at.parse().expect("a timestamp"));
+        manifest::write(&path, &manifest).expect("writes the manifest");
+        path
+    }
+
+    #[test]
+    fn prune_cutoff_subtracts_days_from_the_run_instant() {
+        let now: Timestamp = "2026-12-20T12:00:00Z".parse().expect("timestamp");
+
+        assert_eq!(prune_cutoff(now, 30).to_string(), "2026-11-20T12:00:00Z");
+        assert_eq!(prune_cutoff(now, 1).to_string(), "2026-12-19T12:00:00Z");
+        assert_eq!(prune_cutoff(now, u64::MAX), Timestamp::MIN);
+    }
+
+    #[test]
+    fn plan_prune_keeps_a_missing_archive_and_creates_nothing() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        assert!(plan.bays.is_empty());
+        assert!(plan.warnings.is_empty());
+        assert!(!root.join(ARCHIVE_DIRECTORY).exists());
+    }
+
+    #[test]
+    fn plan_prune_selects_only_bays_archived_before_the_cutoff() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-11-20T12:00:00Z".parse().expect("timestamp");
+        let older = archived_entry(
+            &root,
+            "20261120T115959Z-older",
+            Some("2026-11-20T11:59:59Z"),
+        );
+        let equal = archived_entry(
+            &root,
+            "20261120T120000Z-equal",
+            Some("2026-11-20T12:00:00Z"),
+        );
+        let newer = archived_entry(
+            &root,
+            "20261120T120001Z-newer",
+            Some("2026-11-20T12:00:01Z"),
+        );
+
+        let plan = plan_prune(&root, cutoff, 3, None).expect("plans");
+
+        let names: Vec<&str> = plan
+            .bays
+            .iter()
+            .map(|bay| bay.name.to_str().expect("a name"))
+            .collect();
+        assert_eq!(names, ["older"]);
+        assert_eq!(plan.bays[0].path, older);
+        assert!(equal.exists());
+        assert!(newer.exists());
+    }
+
+    #[test]
+    fn plan_prune_ages_bays_by_the_manifest_not_the_directory_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        archived_entry(
+            &root,
+            "20200101T000000Z-old-stamp-recent-manifest",
+            Some("2026-12-10T00:00:00Z"),
+        );
+        archived_entry(
+            &root,
+            "20261219T000000Z-recent-stamp-old-manifest",
+            Some("2026-01-01T00:00:00Z"),
+        );
+
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        assert_eq!(plan.bays.len(), 1);
+        assert_eq!(
+            plan.bays[0].name.to_str().expect("a name"),
+            "recent-stamp-old-manifest"
+        );
+    }
+
+    #[test]
+    fn plan_prune_reports_and_keeps_entries_it_cannot_age() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let archive = root.join(ARCHIVE_DIRECTORY);
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        fs::create_dir_all(archive.join("not-a-bay")).expect("creates a stray directory");
+        fs::write(archive.join("loose-file"), "stray").expect("creates a stray file");
+        let no_date = archived_entry(&root, "20200101T000000Z-no-date", None);
+        let corrupt = archive.join("20200101T000000Z-corrupt");
+        fs::create_dir_all(&corrupt).expect("creates the corrupt archive entry");
+        fs::write(corrupt.join(manifest::FILE_NAME), "not json").expect("writes a bad manifest");
+
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        assert!(plan.bays.is_empty());
+        assert!(archive.join("not-a-bay").exists());
+        assert!(archive.join("loose-file").exists());
+        assert!(no_date.exists());
+        assert!(corrupt.exists());
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("records no archive date")),
+            "missing archive date was not reported: {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("parsing manifest")),
+            "corrupt manifest was not reported: {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("no workbay.json manifest")),
+            "non-bay directory was not reported: {:?}",
+            plan.warnings
+        );
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("loose-file")),
+            "stray file was not reported: {:?}",
+            plan.warnings
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plan_prune_reports_a_symlinked_entry_and_leaves_it_alone() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let target = archived_entry(
+            directory.path(),
+            "20200101T000000Z-outside",
+            Some("2026-01-01T00:00:00Z"),
+        );
+        let link = root.join(ARCHIVE_DIRECTORY).join("linked");
+        fs::create_dir_all(link.parent().expect("has parent")).expect("creates the archive");
+        symlink(&target, &link).expect("creates the symlink");
+
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        assert!(plan.bays.is_empty());
+        assert!(link.symlink_metadata().is_ok());
+        assert!(target.exists());
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|warning| warning.contains("symbolic link")),
+            "symlink was not reported: {:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn plan_prune_orders_candidates_by_archive_directory_name() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        archived_entry(
+            &root,
+            "20260102T000000Z-second",
+            Some("2026-01-02T00:00:00Z"),
+        );
+        archived_entry(
+            &root,
+            "20260101T000000Z-first",
+            Some("2026-01-01T00:00:00Z"),
+        );
+
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        let names: Vec<&str> = plan
+            .bays
+            .iter()
+            .map(|bay| bay.name.to_str().expect("a name"))
+            .collect();
+        assert_eq!(names, ["first", "second"]);
+    }
+
+    #[test]
+    fn plan_prune_warns_when_the_working_directory_is_inside_a_candidate() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let bay = archived_entry(
+            &root,
+            "20260101T000000Z-fix-retry",
+            Some("2026-01-01T00:00:00Z"),
+        );
+        let inside = bay.join("project").join("src");
+        fs::create_dir_all(&inside).expect("creates a directory inside the bay");
+
+        let plan = plan_prune(&root, cutoff, 30, Some(&inside)).expect("plans");
+
+        assert!(
+            plan.warnings.iter().any(|warning| warning
+                .contains("the working directory is inside archived bay fix-retry")
+                && warning.contains("pruning removes")),
+            "working directory inside the candidate was not reported: {:?}",
+            plan.warnings
+        );
+    }
+
+    #[test]
+    fn execute_dry_run_reports_the_plan_without_removing_anything() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let old = archived_entry(&root, "20260101T000000Z-old", Some("2026-01-01T00:00:00Z"));
+        let recent = archived_entry(
+            &root,
+            "20261219T000000Z-recent",
+            Some("2026-12-19T00:00:00Z"),
+        );
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        let pruned = plan.execute(true).expect("reports");
+
+        assert!(pruned.dry_run);
+        assert_eq!(pruned.bays.len(), 1);
+        assert_eq!(old, pruned.bays[0].path);
+        assert!(old.exists());
+        assert!(recent.exists());
+    }
+
+    #[test]
+    fn execute_removes_only_the_planned_bays() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let old = archived_entry(&root, "20260101T000000Z-old", Some("2026-01-01T00:00:00Z"));
+        let recent = archived_entry(
+            &root,
+            "20261219T000000Z-recent",
+            Some("2026-12-19T00:00:00Z"),
+        );
+        let stray = root.join(ARCHIVE_DIRECTORY).join("stray");
+        fs::create_dir_all(&stray).expect("creates a stray directory");
+        let plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+
+        let pruned = plan.execute(false).expect("prunes");
+
+        assert!(!pruned.dry_run);
+        assert_eq!(pruned.bays.len(), 1);
+        assert!(!old.exists());
+        assert!(recent.exists());
+        assert!(stray.exists());
+        assert!(root.join(ARCHIVE_DIRECTORY).is_dir());
+    }
+
+    #[test]
+    fn execute_stops_at_the_first_failure_and_names_what_was_removed() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let first = archived_entry(
+            &root,
+            "20260101T000000Z-first",
+            Some("2026-01-01T00:00:00Z"),
+        );
+        archived_entry(
+            &root,
+            "20260102T000000Z-second",
+            Some("2026-01-02T00:00:00Z"),
+        );
+        let mut plan = plan_prune(&root, cutoff, 30, None).expect("plans");
+        assert_eq!(plan.bays.len(), 2);
+        let missing = root.join(ARCHIVE_DIRECTORY).join("missing");
+        plan.bays[1].path = missing.clone();
+
+        let error = plan.execute(false).expect_err("fails");
+
+        assert!(!first.exists());
+        match error {
+            Error::RemoveArchivedBay { path, removed, .. } => {
+                assert_eq!(path, missing);
+                assert_eq!(removed, "20260101T000000Z-first");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn describe_reports_dry_run_and_real_prunes() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let old = archived_entry(
+            &root,
+            "20260101T000000Z-fix-retry",
+            Some("2026-01-01T00:00:00Z"),
+        );
+        let archive = root.join(ARCHIVE_DIRECTORY);
+
+        let dry = plan_prune(&root, cutoff, 30, None)
+            .expect("plans")
+            .execute(true)
+            .expect("reports");
+        assert_eq!(
+            dry.describe(None),
+            format!(
+                "Would prune archived bay fix-retry at {}\nWould prune 1 archived bay older than 30 days from {}",
+                old.display(),
+                archive.display()
+            )
+        );
+
+        let real = plan_prune(&root, cutoff, 30, None)
+            .expect("plans")
+            .execute(false)
+            .expect("prunes");
+        assert_eq!(
+            real.describe(None),
+            format!(
+                "✓ Pruned archived bay fix-retry at {}\nPruned 1 archived bay older than 30 days from {}",
+                old.display(),
+                archive.display()
+            )
+        );
+    }
+
+    #[test]
+    fn describe_says_when_nothing_is_old_enough() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let pruned = plan_prune(&root, cutoff, 1, None)
+            .expect("plans")
+            .execute(true)
+            .expect("reports");
+
+        assert_eq!(
+            pruned.describe(None),
+            format!(
+                "No archived bays older than 1 day in {}",
+                root.join(ARCHIVE_DIRECTORY).display()
+            )
+        );
+    }
+
+    #[test]
+    fn json_reports_the_run_and_the_bays_it_selected() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let cutoff: Timestamp = "2026-12-01T00:00:00Z".parse().expect("timestamp");
+        let old = archived_entry(
+            &root,
+            "20260101T000000Z-fix-retry",
+            Some("2026-01-01T00:00:00Z"),
+        );
+        let pruned = plan_prune(&root, cutoff, 30, None)
+            .expect("plans")
+            .execute(true)
+            .expect("reports");
+
+        let value: serde_json::Value =
+            serde_json::from_str(&pruned.to_json().expect("renders")).expect("parses");
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "dry_run": true,
+                "days": 30,
+                "cutoff": "2026-12-01T00:00:00Z",
+                "archive": root.join(ARCHIVE_DIRECTORY),
+                "bays": [{
+                    "path": old,
+                    "version": manifest::VERSION,
+                    "slug": "fix-retry",
+                    "created_at": "2026-11-16T05:12:34Z",
+                    "archived_at": "2026-01-01T00:00:00Z",
+                }],
+                "warnings": [],
+            })
+        );
     }
 }

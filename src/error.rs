@@ -371,6 +371,18 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// An archived bay could not be removed during a prune.
+    #[error(
+        "removing archived bay {}: {source}; removed before the failure: {removed}",
+        path.display()
+    )]
+    RemoveArchivedBay {
+        path: PathBuf,
+        removed: String,
+        #[source]
+        source: io::Error,
+    },
+
     /// The directory that holds bays is not there, so no bay can be named.
     #[error(
         "no bay at {}: workbays root {} is not a directory",

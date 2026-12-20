@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
+use jiff::Timestamp;
 
 pub use error::Error;
 
@@ -138,6 +139,20 @@ pub enum Command {
         #[arg(long)]
         no_cd: bool,
         /// Render the restored bay as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Prune archived bays older than the retention period
+    Prune {
+        /// Prune archived bays archived more than this many days ago
+        ///
+        /// Overrides archive_retention_days for this run.
+        #[arg(long, value_name = "DAYS", value_parser = positive_days)]
+        days: Option<u64>,
+        /// Report what would be pruned without removing anything
+        #[arg(long)]
+        dry_run: bool,
+        /// Render the pruned bays as JSON
         #[arg(long)]
         json: bool,
     },
@@ -507,6 +522,30 @@ impl Cli {
                 follow_the_restored_bay(&restored, left_behind, move_shell);
                 warn_manifest_version(&restored.path, &restored.manifest);
             }
+            Command::Prune {
+                days,
+                dry_run,
+                json,
+            } => {
+                let resolved = config::load()?;
+                let root = resolved.config.absolute_workbays_root()?;
+                let days = days.unwrap_or_else(|| resolved.config.archive_retention_days());
+                let cutoff = bay::prune_cutoff(Timestamp::now(), days);
+                let from = env::current_dir().ok();
+                let plan = bay::plan_prune(root, cutoff, days, from.as_deref())?;
+
+                for warning in &plan.warnings {
+                    eprintln!("warning: {warning}");
+                }
+
+                let pruned = plan.execute(dry_run)?;
+
+                if json {
+                    println!("{}", pruned.to_json()?);
+                } else {
+                    println!("{}", pruned.describe(env::var_os("HOME")));
+                }
+            }
             Command::Shell { command } => match command {
                 ShellCommand::Init { shell } => print!("{}", completion::init(shell)),
             },
@@ -726,13 +765,21 @@ fn warn_not_moved(action: &str, reason: &str) {
 /// The warning names the bay the manifest was read from, which for `bay close`
 /// is the archive, because that is where the manifest is once close returns.
 fn warn_manifest_version(bay: &Path, manifest: &manifest::Manifest) {
-    if manifest.version != manifest::VERSION {
-        eprintln!(
-            "warning: {} was written as manifest version {}; this version of bay understands version {}",
-            bay.join(manifest::FILE_NAME).display(),
-            manifest.version,
-            manifest::VERSION
-        );
+    if let Some(warning) = manifest::version_warning(bay, manifest) {
+        eprintln!("warning: {warning}");
+    }
+}
+
+/// Parses a positive whole number of days for `bay prune --days`.
+fn positive_days(value: &str) -> Result<u64, String> {
+    let days: u64 = value
+        .parse()
+        .map_err(|_| "not a whole number of days".to_owned())?;
+
+    if days == 0 {
+        Err("number of days must be greater than zero".to_owned())
+    } else {
+        Ok(days)
     }
 }
 
