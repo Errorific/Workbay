@@ -145,6 +145,7 @@ The initial command set:
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [slug] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back in the workbays root |
+| `bay prune [--days <DAYS>] [--dry-run]` | Permanently remove archived bays older than the retention period |
 | `bay skills list` | List every bundled agent skill and what it covers |
 | `bay skills status` | Report whether each installable skill is installed, and how current |
 | `bay skills get <name>` | Print a bundled agent skill's guide |
@@ -319,6 +320,22 @@ that the shell did not move. A shell standing in the archive entry being
 restored follows the bay back to its live path without being asked, because the
 directory it holds is the one the restore renames.
 
+Archived bays are not kept forever. `bay prune` removes archived bays that were
+archived more than the retention period ago, permanently. The retention is
+`archive_retention_days`, which defaults to 30 days, and `--days` overrides it
+for one run:
+
+```console
+$ bay prune --dry-run
+Would prune archived bay fix-retry at ~/workbays/.archive/20261117T221412Z-fix-retry
+Would prune 1 archived bay older than 30 days from ~/workbays/.archive
+```
+
+`--dry-run` reports the same candidates without deleting anything. Age comes
+from each archived bay's manifest `archived_at`; an entry whose archive date is
+missing or invalid, or that is not a bay, is reported and kept. If the shell is
+inside an entry being removed, the command warns before deleting it.
+
 `bay cd` and `bay shell init` are the only commands without `--json`, because
 neither reports a result a tool would read: one moves the shell, the other prints
 integration for a person to evaluate.
@@ -374,9 +391,10 @@ list` is the catalog of skills those commands print.
 User settings live in `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 `~/.config/workbay/config.toml` when it is unset or not an absolute path.
 `workbays_root` sets the directory that holds bays and defaults to
-`~/workbays`. `cd_after_create` makes `bay create` move the shell into the new
-bay and `cd_after_restore` makes `bay restore` do the same for the restored
-bay; both default to `false`. `cd_after_close` makes `bay close` move the shell
+`~/workbays`, and `archive_retention_days` sets how many days `bay prune` keeps
+archived bays, defaulting to 30. `cd_after_create` makes `bay create` move the
+shell into the new bay and `cd_after_restore` makes `bay restore` do the same
+for the restored bay; both default to `false`. `cd_after_close` makes `bay close` move the shell
 out of a bay it archived from under it, which defaults to `true`, and
 `cd_after_close_target` names the directory it moves to, which defaults to `~`.
 `check_installed_skills` decides whether `bay create` checks the installed skill

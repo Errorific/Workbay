@@ -50,6 +50,10 @@ pub enum Error {
         path: PathBuf,
     },
 
+    /// A setting that counts days is zero.
+    #[error("{setting} must be a positive number of days")]
+    SettingDaysNotPositive { setting: &'static str },
+
     /// A path setting starts with `~` but the home directory cannot be
     /// resolved, so the path cannot be used.
     #[error("{setting} uses ~ but HOME is not set to an absolute path")]
@@ -363,6 +367,18 @@ pub enum Error {
     RestoreBay {
         from: PathBuf,
         to: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// An archived bay could not be removed during a prune.
+    #[error(
+        "removing archived bay {}: {source}; removed before the failure: {removed}",
+        path.display()
+    )]
+    RemoveArchivedBay {
+        path: PathBuf,
+        removed: String,
         #[source]
         source: io::Error,
     },

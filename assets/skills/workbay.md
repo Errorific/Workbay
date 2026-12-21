@@ -12,7 +12,8 @@ Closing a bay moves its directory into `<root>/.archive`.
 ## How this skill fits
 
 This is the reference for the `bay` commands used to operate a bay: creating
-one, adding projects, checking status, and closing or restoring it.
+one, adding projects, checking status, closing or restoring it, and pruning the
+archive.
 
 `working-in-a-bay` is a separate skill about conduct inside a bay: which
 projects the task needs, how to add them, and what not to do to the bay you are
@@ -63,6 +64,7 @@ renamed or removed.
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
 | `bay close [slug] [--force] [--cd\|--no-cd]` | Archive a bay |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back |
+| `bay prune [--days <N>] [--dry-run]` | Permanently remove expired archived bays |
 | `bay config init\|show` | Write or report the user configuration (see `workbay-admin`) |
 | `bay skills list\|status\|get\|install\|update\|remove` | Manage the bundled agent skills (see `bay skills get` below) |
 | `bay shell init <shell>` | Print the shell integration for a person to install (see `workbay-admin`) |
@@ -242,6 +244,30 @@ something already holds that name.
   it should `cd` out of the archive first if it is standing there.
 - `--cd` and `--no-cd` together are refused as a malformed command.
 
+### `bay prune [--days <N>] [--dry-run]`
+
+Permanently removes archived bays that have been in the archive longer than the
+retention period.
+
+- The retention is the `archive_retention_days` setting, 30 days by default,
+  and `--days` overrides it for one run. Days must be a positive whole number.
+- The age of an archived bay is its manifest's `archived_at`, never the
+  timestamp in the archive directory name. A single UTC cutoff is calculated
+  once per run, and a bay is a candidate only when its archive date is strictly
+  before that cutoff.
+- Only real archived bays are candidates. Entries that are not bays, have an
+  unreadable manifest, or record no valid `archived_at` are left in place and
+  reported on stderr.
+- `--dry-run` reports the same candidates without removing anything.
+- Candidates are removed in archive directory-name order. The first removal
+  error aborts the run, naming what was removed before the failure and the
+  entry that failed. Removal is permanent, so `bay restore` cannot bring the bay
+  back.
+- If the working directory is inside a candidate, the command warns on stderr
+  before deleting it and continues.
+- `--json` reports `dry_run`, `days`, `cutoff`, `archive`, `bays` (each with the
+  bay record fields and no archive date in `slug`), and `warnings`.
+
 ## Rules that keep work safe
 
 - Never write files directly into a project library, a bay you are not working
@@ -253,6 +279,8 @@ something already holds that name.
   line.
 - Do not close a bay you are working in. The work has to be pushed first, and
   the decision is not yours while you are the one doing the task.
+- Do not run `bay prune` unless someone asks for it: it permanently deletes
+  archived bays, and `bay restore` cannot bring them back.
 - Before creating a bay, run `bay list` for one that already holds the task.
   Bays are cheap, but two bays for one task split the work and neither is
   complete.

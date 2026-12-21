@@ -27,6 +27,13 @@ const DEFAULT_WORKBAYS_ROOT: &str = "~/workbays";
 /// Name of the setting that holds the workbays root, as written in errors.
 const WORKBAYS_ROOT_SETTING: &str = "workbays_root";
 
+/// Name of the setting that holds how many days archived bays are kept.
+const ARCHIVE_RETENTION_DAYS_SETTING: &str = "archive_retention_days";
+
+/// How many days archived bays are kept when `archive_retention_days` is not
+/// set.
+const DEFAULT_ARCHIVE_RETENTION_DAYS: u64 = 30;
+
 /// Name of the setting that holds the libraries projects are looked up in, as
 /// written in errors.
 const PROJECT_LIBRARY_SETTING: &str = "project_library";
@@ -69,6 +76,10 @@ const TEMPLATE: &str = "\
 # The directory that holds bays. Defaults to ~/workbays. A leading ~ expands to
 # the home directory; relative paths are rejected.
 # workbays_root = \"~/workbays\"
+#
+# How many days bay prune keeps archived bays. Defaults to 30. It must be a
+# positive whole number; --days overrides it for one run.
+# archive_retention_days = 30
 #
 # Whether bay create moves the shell into the new bay, which needs the shell
 # integration. Defaults to false, so the shell stays where it is. --cd and
@@ -124,6 +135,7 @@ const TEMPLATE: &str = "\
 #[derive(Debug)]
 pub struct Config {
     workbays_root: PathBuf,
+    archive_retention_days: u64,
     project_library: Vec<PathBuf>,
     cd_after_create: bool,
     cd_after_restore: bool,
@@ -149,6 +161,13 @@ impl Config {
                 setting: WORKBAYS_ROOT_SETTING,
             })
         }
+    }
+
+    /// How many days archived bays are kept before `bay prune` removes them.
+    ///
+    /// A `--days` flag overrides it for one run.
+    pub fn archive_retention_days(&self) -> u64 {
+        self.archive_retention_days
     }
 
     /// Whether `bay create` moves the shell into the bay it created.
@@ -265,6 +284,7 @@ pub enum CloseMove {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Setting {
     WorkbaysRoot,
+    ArchiveRetentionDays,
     ProjectLibrary,
     CdAfterCreate,
     CdAfterRestore,
@@ -278,6 +298,7 @@ impl Setting {
     pub fn name(self) -> &'static str {
         match self {
             Self::WorkbaysRoot => WORKBAYS_ROOT_SETTING,
+            Self::ArchiveRetentionDays => ARCHIVE_RETENTION_DAYS_SETTING,
             Self::ProjectLibrary => PROJECT_LIBRARY_SETTING,
             Self::CdAfterCreate => CD_AFTER_CREATE_SETTING,
             Self::CdAfterRestore => CD_AFTER_RESTORE_SETTING,
@@ -289,8 +310,9 @@ impl Setting {
 }
 
 /// Every setting, in the order `bay config show` reports them.
-const SETTINGS: [Setting; 7] = [
+const SETTINGS: [Setting; 8] = [
     Setting::WorkbaysRoot,
+    Setting::ArchiveRetentionDays,
     Setting::ProjectLibrary,
     Setting::CdAfterCreate,
     Setting::CdAfterRestore,
@@ -304,6 +326,7 @@ const SETTINGS: [Setting; 7] = [
 #[serde(default)]
 struct FileConfig {
     workbays_root: Option<PathBuf>,
+    archive_retention_days: Option<u64>,
     project_library: Option<Vec<FileSource>>,
     cd_after_create: Option<bool>,
     cd_after_restore: Option<bool>,
@@ -347,6 +370,7 @@ impl Resolved {
         #[derive(Serialize)]
         struct ConfigView<'a> {
             workbays_root: Cow<'a, str>,
+            archive_retention_days: u64,
             project_library: Vec<Cow<'a, str>>,
             cd_after_create: bool,
             cd_after_restore: bool,
@@ -365,6 +389,7 @@ impl Resolved {
                 .collect(),
             config: ConfigView {
                 workbays_root: self.config.workbays_root.to_string_lossy(),
+                archive_retention_days: self.config.archive_retention_days,
                 project_library: self
                     .config
                     .project_library
@@ -407,6 +432,12 @@ impl Resolved {
                     if !self.config.workbays_root.is_absolute() {
                         out.push_str(UNEXPANDED);
                     }
+                }
+                Setting::ArchiveRetentionDays => {
+                    out.push_str(&format!(
+                        "\n{label}: {}",
+                        self.config.archive_retention_days
+                    ));
                 }
                 Setting::ProjectLibrary => {
                     if self.config.project_library.is_empty() {
@@ -542,6 +573,19 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
     };
     let workbays_root = setting_path(root, WORKBAYS_ROOT_SETTING, home.clone())?;
 
+    let archive_retention_days = match file.archive_retention_days {
+        Some(0) => {
+            return Err(Error::SettingDaysNotPositive {
+                setting: ARCHIVE_RETENTION_DAYS_SETTING,
+            });
+        }
+        Some(days) => {
+            set.insert(Setting::ArchiveRetentionDays);
+            days
+        }
+        None => DEFAULT_ARCHIVE_RETENTION_DAYS,
+    };
+
     let entries = match file.project_library {
         Some(entries) => {
             set.insert(Setting::ProjectLibrary);
@@ -572,6 +616,7 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
 
     Ok(Config {
         workbays_root,
+        archive_retention_days,
         project_library,
         cd_after_create: flag(
             &mut set,
@@ -1000,7 +1045,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
+                "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
                 path.display()
             )
         );
@@ -1054,6 +1099,7 @@ mod tests {
             TEMPLATE
         );
         assert!(TEMPLATE.contains("workbays_root"));
+        assert!(TEMPLATE.contains("archive_retention_days"));
         assert!(TEMPLATE.contains("[[project_library]]"));
         assert!(TEMPLATE.contains("cd_after_create"));
         assert!(TEMPLATE.contains("cd_after_restore"));
@@ -1067,7 +1113,7 @@ mod tests {
         assert_eq!(
             resolved.to_json().expect("renders"),
             format!(
-                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\",\n    \"check_installed_skills\": true\n  }}\n}}",
+                "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"archive_retention_days\": 30,\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\",\n    \"check_installed_skills\": true\n  }}\n}}",
                 path.display()
             )
         );
@@ -1114,6 +1160,7 @@ mod tests {
 
         for example in [
             "workbays_root = \"~/workbays\"",
+            "archive_retention_days = 30",
             "cd_after_create = true",
             "cd_after_restore = true",
             "cd_after_close = false",
@@ -1135,6 +1182,8 @@ mod tests {
 
         // Neither of these is a default, so both prove the examples were read
         // rather than fallen back to from a key in the wrong table.
+        assert!(resolved.config.is_set(Setting::ArchiveRetentionDays));
+        assert_eq!(resolved.config.archive_retention_days(), 30);
         assert!(resolved.config.cd_after_create());
         assert!(resolved.config.cd_after_restore());
         assert_eq!(
@@ -1163,6 +1212,7 @@ mod tests {
         let resolved = Resolved {
             config: Config {
                 workbays_root: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bays")),
+                archive_retention_days: 30,
                 project_library: vec![PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/src"))],
                 cd_after_create: false,
                 cd_after_restore: false,
@@ -1302,7 +1352,7 @@ mod tests {
         assert_eq!(
             resolved.describe(),
             format!(
-                "config file: {}\nworkbays_root (default): /home/woba/workbays\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
+                "config file: {}\nworkbays_root (default): /home/woba/workbays\narchive_retention_days (default): 30\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
                 path.display()
             )
         );
@@ -1679,6 +1729,81 @@ mod tests {
             SETTINGS.windows(2).all(|pair| pair[0] < pair[1]),
             "SETTINGS is not in the order bay config show reports"
         );
+    }
+
+    #[test]
+    fn archive_retention_days_defaults_to_thirty_days() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+
+        let resolved = load_from(path.clone(), home()).expect("loads");
+
+        assert_eq!(resolved.config.archive_retention_days(), 30);
+        assert!(!resolved.config.is_set(Setting::ArchiveRetentionDays));
+        assert!(
+            resolved
+                .describe()
+                .contains("\narchive_retention_days (default): 30\n"),
+            "{}",
+            resolved.describe()
+        );
+    }
+
+    #[test]
+    fn a_configured_archive_retention_is_reported_by_both_forms() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "archive_retention_days = 14\n");
+
+        let resolved = load_from(path, home()).expect("loads");
+
+        assert_eq!(resolved.config.archive_retention_days(), 14);
+        assert!(resolved.config.is_set(Setting::ArchiveRetentionDays));
+        assert!(
+            resolved
+                .describe()
+                .contains("\narchive_retention_days (set): 14\n"),
+            "{}",
+            resolved.describe()
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+        assert_eq!(value["set"], serde_json::json!(["archive_retention_days"]));
+        assert_eq!(
+            value["config"]["archive_retention_days"],
+            serde_json::json!(14)
+        );
+    }
+
+    #[test]
+    fn a_zero_archive_retention_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "archive_retention_days = 0\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingDaysNotPositive {
+                setting: ARCHIVE_RETENTION_DAYS_SETTING
+            }
+        ));
+        assert_eq!(
+            error.to_string(),
+            "archive_retention_days must be a positive number of days"
+        );
+    }
+
+    #[test]
+    fn a_negative_archive_retention_is_rejected() {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, "archive_retention_days = -1\n");
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(error, Error::ParseConfig { .. }));
     }
 
     #[test]

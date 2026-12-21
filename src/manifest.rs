@@ -79,6 +79,23 @@ pub fn read(bay: &Path) -> Result<Manifest, Error> {
     })
 }
 
+/// A warning when a manifest records a version this binary does not write.
+///
+/// The warning names the manifest path, because a caller may be reporting a
+/// bay that is not the one being operated on.
+pub fn version_warning(bay: &Path, manifest: &Manifest) -> Option<String> {
+    if manifest.version == VERSION {
+        None
+    } else {
+        Some(format!(
+            "{} was written as manifest version {}; this version of bay understands version {}",
+            bay.join(FILE_NAME).display(),
+            manifest.version,
+            VERSION
+        ))
+    }
+}
+
 /// The version a manifest records, if its text records one at all.
 fn version_in(text: &str) -> Option<u32> {
     /// The one field worth reading from a manifest that does not otherwise

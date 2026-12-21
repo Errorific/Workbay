@@ -84,6 +84,8 @@ bay add git@github.com:owner/repo.git
 - Say clearly what is committed and pushed, and what is not.
 - Do not run `bay close`. The coordinator archives the bay after checking it,
   and it refuses while `status` finds anything.
+- Do not run `bay prune`. It permanently deletes archived bays, and the
+  coordinator decides when that happens.
 - Scratch files at the bay root are fine to leave. They are archived with the
   bay.
 
@@ -91,6 +93,6 @@ bay add git@github.com:owner/repo.git
 
 - Write into a project library, another bay, or anything under `.archive`.
 - Edit `workbay.json` or the bay's `AGENTS.md`.
-- Create, close, restore, or configure this bay. Those are the coordinator's
-  decisions, not yours.
+- Create, close, restore, or configure this bay, or prune archived bays. Those
+  are the coordinator's decisions, not yours.
 - Recreate or rename a project directory to work around an error.

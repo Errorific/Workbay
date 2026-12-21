@@ -39,8 +39,8 @@ guide only:
 
 | Skill | Kind | Covers |
 |---|---|---|
-| `workbay` | Reference for operating a bay (stub) | Every command for creating, adding to, checking, closing, and restoring a bay, how a command finds its bay, the `bay skills get` entry point to the other guides, and the rules that keep work safe |
-| `working-in-a-bay` | Conduct inside a bay (stub) | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay |
+| `workbay` | Reference for operating a bay (stub) | Every command for creating, adding to, checking, closing, restoring, and pruning a bay, how a command finds its bay, the `bay skills get` entry point to the other guides, and the rules that keep work safe |
+| `working-in-a-bay` | Conduct inside a bay (stub) | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay or pruning the archive |
 | `workbay-admin` | Guide with no stub | Configuration, skill store management, shell integration, and `bay cd` |
 
 The three are not one subject divided by audience. `workbay` describes the
@@ -184,8 +184,8 @@ it. `bay skills install --force` replaces such a file and
 `bay skills remove --force` deletes it; `bay skills update` refuses it. Both
 handle an empty directory where the file belongs and a link that does not
 resolve to a regular file. The one case both refuse is a directory that holds
-anything, because bay never deletes a directory recursively; the user clears it
-and runs the command again.
+anything, because the `bay skills` commands never delete a directory
+recursively; the user clears it and runs the command again.
 
 ## Commands
 

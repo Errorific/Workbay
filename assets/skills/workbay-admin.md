@@ -23,6 +23,7 @@ The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 
 ```toml
 workbays_root = "~/workbays"
+archive_retention_days = 30
 cd_after_create = false
 cd_after_restore = false
 cd_after_close = false
@@ -34,6 +35,10 @@ path = "~/src"
 ```
 
 - `workbays_root` defaults to `~/workbays`.
+- `archive_retention_days` defaults to `30`, and sets how many days `bay prune`
+  keeps archived bays. `--days <N>` overrides it for one run. It must be a
+  positive whole number; zero is rejected with an error naming the setting. No
+  other command prunes automatically.
 - `cd_after_create` defaults to `false`, and makes `bay create` move the shell
   into the new bay. `--cd` asks for the move for one run and `--no-cd` declines
   it, whatever the setting says.
@@ -109,9 +114,9 @@ link whose target is missing, or a file or link occupying the skill's own
 directory. `bay skills install --force` replaces such a file and `bay skills
 remove --force` deletes it; `bay skills update` refuses it. That covers an empty
 directory where the file belongs and a link that does not resolve to a regular
-file. The one thing neither command does is delete a directory that holds
-anything: `bay` never removes a directory recursively, so clear it yourself and
-run the command again.
+file. The `bay skills` commands never remove a directory recursively, so a
+directory that holds anything is left for you to clear before running the command
+again.
 
 `install` writes through a symlinked `SKILL.md` that resolves to a regular file,
 so a store managed by a dotfile tool keeps its link. A link that resolves to

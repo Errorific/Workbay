@@ -30,7 +30,7 @@ Workbay manages two kinds of directory: bays and the archive.
            v
 +---------------------+
 | .archive            |
-|   purged after N    |
+|   pruned after N    |
 |   days              |
 +---------------------+
 ```
@@ -66,8 +66,9 @@ The major responsibilities are:
   its own, and copies a project into a bay without the source's branches,
   stashes, or ignored files. See [Bays](docs/design/bays.md).
 - **Bay** -- a task's directory, with operations to create it, list the bays,
-  report one, add projects to it, archive it, and restore it. The commands that
-  act on one bay target it by slug or by the working directory. See
+  report one, add projects to it, archive it, restore it, and prune expired
+  archives. The commands that act on one bay target it by slug or by the working
+  directory. See
   [Bays](docs/design/bays.md).
 - **Manifest** -- the versioned marker that identifies a bay, holding its
   creation date and, while archived, its archive date. Anything the disk can
@@ -100,7 +101,8 @@ The major responsibilities are:
   machine is added by name from a project library, which copies the checkout
   and inherits its remotes, warning when it has none of its own.
 - **Close archives, it doesn't delete.** A bug in the safety check should cost a
-  restore, not lost work.
+  restore, not lost work. Deleting an archive is a separate explicit decision,
+  made by `bay prune` under the retention policy.
 - **Safety checks read the disk, not the manifest.** The manifest lives in the
   bay where agents can edit or damage it, so `bay close` finds repositories by
   scanning for `.git` directories.
