@@ -33,7 +33,8 @@ with them.
   `bay projects` lists them with their checkout paths. When two libraries hold
   the same name, `bay add` copies from the first; the other entry is marked
   shadowed. `bay config show` reports the configured libraries. Libraries are
-  read-only sources, never workspaces.
+  sources for bays, never workspaces; `bay libraries update` is the only command
+  that writes to them.
 - If the project is not in a library, add it by URL. Only `https://`, `ssh://`,
   and the scp-like `[user@]host:path` form are accepted. Local paths,
   `file://`, `git://`, and `ext::` are rejected.
@@ -49,8 +50,9 @@ bay add git@github.com:owner/repo.git
 - The project is created at `<bay>/<name>`, where the name is the last path
   segment of the URL without a trailing `.git`.
 - A name copies the checkout from the first configured library that holds it.
-  The copy keeps the library checkout's `origin` and gains a `local` remote
-  pointing back at it.
+  The copy starts at the library's fetched `origin` default when it has one,
+  and at the local default branch otherwise. It keeps the library checkout's
+  `origin` and gains a `local` remote pointing back at it.
 - A URL is cloned from that remote, with `origin` set to it.
 - An existing directory or file at the project's path is an error. Check what
   is there before removing anything.
@@ -91,7 +93,8 @@ bay add git@github.com:owner/repo.git
 
 ## Do not
 
-- Write into a project library, another bay, or anything under `.archive`.
+- Write into a project library by hand, another bay, or anything under
+  `.archive`. Use `bay libraries update` to refresh a library.
 - Edit `workbay.json` or the bay's `AGENTS.md`.
 - Create, close, restore, or configure this bay, or prune archived bays. Those
   are the coordinator's decisions, not yours.

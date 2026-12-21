@@ -323,6 +323,48 @@ fn add_project(directory: &Path, name: &str) -> PathBuf {
     remote
 }
 
+/// Creates a checkout in `library` with its own bare `origin`, returning the
+/// bare repository. `remote_name` keeps repositories apart across libraries.
+fn add_project_to_library(
+    directory: &Path,
+    library: &Path,
+    name: &str,
+    remote_name: &str,
+) -> PathBuf {
+    let remote = directory.join(format!("{remote_name}-remote.git"));
+    create_bare_repo(&remote);
+
+    let source = library.join(name);
+    create_repo_with_origin(&source, remote.to_str().expect("the path is UTF-8"));
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+
+    remote
+}
+
+/// Writes a file in `repository`, commits it there, and returns nothing.
+fn commit_file(repository: &Path, file: &str, content: &str, message: &str) {
+    fs::write(repository.join(file), content).expect("writes a file");
+    git_in(repository, &["add", file]);
+    git_in(repository, &["commit", "--quiet", "-m", message]);
+}
+
+/// Adds a commit to `remote`'s `main` from a fresh clone, leaving any other
+/// checkout of it behind.
+fn advance_remote(directory: &Path, remote: &Path, clone_name: &str, file: &str, content: &str) {
+    let clone = directory.join(clone_name);
+    git_in(
+        directory,
+        &[
+            "clone",
+            "--quiet",
+            remote.to_str().expect("the path is UTF-8"),
+            clone.to_str().expect("the path is UTF-8"),
+        ],
+    );
+    commit_file(&clone, file, content, &format!("add {file}"));
+    git_in(&clone, &["push", "--quiet", "origin", "main"]);
+}
+
 /// A bay holding one project whose `origin` is a bare repository on disk, so a
 /// test can push and fetch without a network.
 ///
@@ -1727,6 +1769,504 @@ fn projects_writes_nothing() {
 }
 
 #[test]
+fn libraries_update_fast_forwards_clean_checkouts_and_reports() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let alpha = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    add_project_to_library(directory.path(), &library, "beta", "beta");
+    advance_remote(
+        directory.path(),
+        &alpha,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "✓ alpha updated (main)\n✓ beta already up to date (main)\n2 projects: 1 updated, 1 up to date\n"
+    );
+    let remote_tip = git_stdout(&alpha, &["rev-parse", "refs/heads/main"]);
+    assert_eq!(
+        git_stdout(&library.join("alpha"), &["rev-parse", "main"]),
+        remote_tip
+    );
+    assert_eq!(
+        fs::read_to_string(library.join("alpha").join("remote.txt")).expect("reads the file"),
+        "updated\n"
+    );
+}
+
+#[test]
+fn libraries_update_json_reports_each_project() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let alpha = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    add_project_to_library(directory.path(), &library, "beta", "beta");
+    advance_remote(
+        directory.path(),
+        &alpha,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["libraries", "update", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "projects": [
+                {
+                    "name": "alpha",
+                    "path": library.join("alpha"),
+                    "branch": "main",
+                    "status": "updated",
+                },
+                {
+                    "name": "beta",
+                    "path": library.join("beta"),
+                    "branch": "main",
+                    "status": "up_to_date",
+                },
+            ]
+        })
+    );
+}
+
+#[test]
+fn libraries_update_fetches_but_leaves_a_dirty_default_branch() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    fs::write(source.join("README.md"), "local changes\n").expect("writes a file");
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: the working tree has changes\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(
+        git_stdout(&source, &["rev-parse", "refs/remotes/origin/main"]),
+        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("README.md")).expect("reads the file"),
+        "local changes\n"
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["libraries", "update", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "projects": [{
+                "name": "alpha",
+                "path": source,
+                "branch": "main",
+                "status": "fetched",
+                "reason": "the working tree has changes",
+            }]
+        })
+    );
+}
+
+#[test]
+fn libraries_update_fetches_but_leaves_a_checkout_with_untracked_files() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    fs::write(source.join("scratch.txt"), "untracked\n").expect("writes a file");
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: the working tree has changes\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(
+        fs::read_to_string(source.join("scratch.txt")).expect("reads the file"),
+        "untracked\n"
+    );
+}
+
+#[test]
+fn libraries_update_advances_the_default_branch_when_another_branch_is_checked_out() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    git_in(&source, &["switch", "-c", "feature"]);
+    fs::write(source.join("README.md"), "feature work\n").expect("writes a file");
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(stdout, "✓ alpha updated (main)\n1 project: 1 updated\n");
+    assert_eq!(
+        git_stdout(&source, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "feature"
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("README.md")).expect("reads the file"),
+        "feature work\n"
+    );
+    assert_eq!(
+        git_stdout(&source, &["rev-parse", "main"]),
+        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+    );
+}
+
+#[test]
+fn libraries_update_reports_ahead_busy_and_diverged_branches() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let ahead = library.join("ahead");
+    add_project_to_library(directory.path(), &library, "ahead", "ahead");
+    commit_file(&ahead, "local.txt", "ahead\n", "ahead local");
+
+    let busy_remote = add_project_to_library(directory.path(), &library, "busy", "busy");
+    let busy = library.join("busy");
+    let busy_before = git_stdout(&busy, &["rev-parse", "main"]);
+    advance_remote(
+        directory.path(),
+        &busy_remote,
+        "busy-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    fs::write(busy.join(".git").join("index.lock"), "").expect("writes the lock");
+
+    let diverged_remote =
+        add_project_to_library(directory.path(), &library, "diverged", "diverged");
+    let diverged = library.join("diverged");
+    commit_file(&diverged, "local.txt", "diverged\n", "diverged local");
+    let diverged_before = git_stdout(&diverged, &["rev-parse", "main"]);
+    advance_remote(
+        directory.path(),
+        &diverged_remote,
+        "diverged-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- ahead fetched; main not updated: local main is ahead of origin/main\n- busy fetched; main not updated: the checkout is in the middle of an operation (index.lock)\n- diverged fetched; main not updated: local main has diverged from origin/main\n3 projects: 3 fetched only\n"
+    );
+    assert_eq!(git_stdout(&busy, &["rev-parse", "main"]), busy_before);
+    assert_eq!(
+        git_stdout(&busy, &["rev-parse", "refs/remotes/origin/main"]),
+        git_stdout(&busy_remote, &["rev-parse", "refs/heads/main"])
+    );
+    assert_eq!(
+        git_stdout(&diverged, &["rev-parse", "main"]),
+        diverged_before
+    );
+}
+
+#[test]
+fn libraries_update_skips_a_project_without_an_origin() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    create_repo(&library.join("alpha"));
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha skipped: no origin remote\n1 project: 1 skipped\n"
+    );
+}
+
+#[test]
+fn libraries_update_continues_after_a_fetch_failure_and_exits_nonzero() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let missing = directory.path().join("missing.git");
+    let alpha = library.join("alpha");
+    create_repo_with_origin(&alpha, missing.to_str().expect("the path is UTF-8"));
+    let beta_remote = add_project_to_library(directory.path(), &library, "beta", "beta");
+    advance_remote(
+        directory.path(),
+        &beta_remote,
+        "beta-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let output = run_in(directory.path(), &["libraries", "update"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert_eq!(stderr, "bay: update failed for 1 of 2 projects\n");
+    assert!(
+        stdout.starts_with("✗ alpha failed: "),
+        "unexpected stdout: {stdout}"
+    );
+    assert!(stdout.ends_with("✓ beta updated (main)\n2 projects: 1 updated, 1 failed\n"));
+    assert_eq!(
+        git_stdout(&library.join("beta"), &["rev-parse", "main"]),
+        git_stdout(&beta_remote, &["rev-parse", "refs/heads/main"])
+    );
+
+    let output = run_in(directory.path(), &["libraries", "update", "--json"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert_eq!(stderr, "bay: update failed for 1 of 2 projects\n");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["projects"][0]["status"], "failed");
+    assert_eq!(value["projects"][1]["status"], "up_to_date");
+}
+
+#[test]
+fn libraries_update_reports_nothing_when_no_projects_are_configured() {
+    let directory = TempDir::new().expect("temp dir");
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+    assert_eq!(stdout, "No projects in the configured project libraries\n");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["libraries", "update", "--json"],
+    ));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value, serde_json::json!({"projects": []}));
+}
+
+#[test]
+fn libraries_update_reports_a_default_branch_origin_does_not_have() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = directory.path().join("empty-remote.git");
+    create_bare_repo(&remote);
+    let source = library.join("alpha");
+    create_repo_with_origin(&source, remote.to_str().expect("the path is UTF-8"));
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: origin has no main branch\n1 project: 1 fetched only\n"
+    );
+}
+
+#[test]
+fn libraries_update_fails_when_no_default_branch_is_known() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = directory.path().join("empty-remote.git");
+    create_bare_repo(&remote);
+    let source = library.join("alpha");
+    create_repo_on(&source, "develop");
+    git_in(
+        &source,
+        &[
+            "remote",
+            "add",
+            "origin",
+            remote.to_str().expect("the path is UTF-8"),
+        ],
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let output = run_in(directory.path(), &["libraries", "update"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    assert_eq!(stderr, "bay: update failed for 1 of 1 projects\n");
+    assert!(
+        stdout.starts_with("✗ alpha failed: cannot find the default branch:"),
+        "unexpected stdout: {stdout}"
+    );
+    assert!(stdout.ends_with("1 project: 1 failed\n"));
+}
+
+#[test]
+fn libraries_update_filters_and_accepts_repeated_library_paths() {
+    let directory = TempDir::new().expect("temp dir");
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    let alpha_remote = add_project_to_library(directory.path(), &first, "alpha", "alpha");
+    let beta_remote = add_project_to_library(directory.path(), &second, "beta", "beta");
+    advance_remote(
+        directory.path(),
+        &alpha_remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    advance_remote(
+        directory.path(),
+        &beta_remote,
+        "beta-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    let alpha_before = git_stdout(&first.join("alpha"), &["rev-parse", "main"]);
+    write_library_config(directory.path(), &[&first, &second]);
+
+    let first_arg = first.to_str().expect("the path is UTF-8");
+    let second_arg = second.to_str().expect("the path is UTF-8");
+    let stdout = success(&run_in(
+        directory.path(),
+        &["libraries", "update", "--library", second_arg],
+    ));
+    assert_eq!(stdout, "✓ beta updated (main)\n1 project: 1 updated\n");
+    assert_eq!(
+        git_stdout(&first.join("alpha"), &["rev-parse", "main"]),
+        alpha_before
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &[
+            "libraries",
+            "update",
+            "--library",
+            first_arg,
+            "--library",
+            second_arg,
+        ],
+    ));
+    assert_eq!(
+        stdout,
+        "✓ alpha updated (main)\n✓ beta already up to date (main)\n2 projects: 1 updated, 1 up to date\n"
+    );
+
+    let unknown = directory.path().join("unknown");
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "libraries",
+            "update",
+            "--library",
+            unknown.to_str().expect("the path is UTF-8"),
+        ],
+    ));
+    assert_eq!(
+        stderr,
+        format!(
+            "bay: project library {} is not configured\n",
+            unknown.display()
+        )
+    );
+}
+
+#[test]
+fn libraries_update_expands_a_tilde_in_the_library_option() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("lib");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_config(
+        directory.path(),
+        &format!(
+            "workbays_root = \"{}\"\n\n[[project_library]]\npath = \"~/lib\"\n",
+            workbays_root(directory.path()).display()
+        ),
+    );
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["libraries", "update", "--library", "~/lib"],
+    ));
+
+    assert_eq!(stdout, "✓ alpha updated (main)\n1 project: 1 updated\n");
+}
+
+#[test]
+fn libraries_update_includes_shadowed_checkouts() {
+    let directory = TempDir::new().expect("temp dir");
+    let first = directory.path().join("first");
+    let second = directory.path().join("second");
+    let first_remote = add_project_to_library(directory.path(), &first, "alpha", "first-alpha");
+    let second_remote = add_project_to_library(directory.path(), &second, "alpha", "second-alpha");
+    advance_remote(
+        directory.path(),
+        &first_remote,
+        "first-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    advance_remote(
+        directory.path(),
+        &second_remote,
+        "second-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&first, &second]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "✓ alpha updated (main)\n✓ alpha updated (main)\n2 projects: 2 updated\n"
+    );
+    for (library, remote) in [(&first, &first_remote), (&second, &second_remote)] {
+        assert_eq!(
+            git_stdout(&library.join("alpha"), &["rev-parse", "main"]),
+            git_stdout(remote, &["rev-parse", "refs/heads/main"])
+        );
+    }
+}
+
+#[test]
 fn add_clones_a_repository_into_the_bay() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
@@ -2243,6 +2783,93 @@ fn add_copies_a_tracked_symlink_whose_target_is_missing() {
         Path::new("missing.txt")
     );
     assert_eq!(git_stdout(&bay, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn add_by_name_starts_from_origin_when_the_local_default_branch_differs() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+
+    let behind_remote = add_project_to_library(directory.path(), &library, "behind", "behind");
+    advance_remote(
+        directory.path(),
+        &behind_remote,
+        "behind-pusher",
+        "remote.txt",
+        "behind remote\n",
+    );
+    git_in(&library.join("behind"), &["fetch", "--quiet", "origin"]);
+
+    let ahead_remote = add_project_to_library(directory.path(), &library, "ahead", "ahead");
+    let ahead_source = library.join("ahead");
+    git_in(&ahead_source, &["fetch", "--quiet", "origin"]);
+    commit_file(&ahead_source, "local-only.txt", "ahead\n", "ahead local");
+    let ahead_source_tip = git_stdout(&ahead_source, &["rev-parse", "main"]);
+
+    let diverged_remote =
+        add_project_to_library(directory.path(), &library, "diverged", "diverged");
+    let diverged_source = library.join("diverged");
+    commit_file(
+        &diverged_source,
+        "local-only.txt",
+        "diverged\n",
+        "diverged local",
+    );
+    advance_remote(
+        directory.path(),
+        &diverged_remote,
+        "diverged-pusher",
+        "remote.txt",
+        "diverged remote\n",
+    );
+    git_in(&diverged_source, &["fetch", "--quiet", "origin"]);
+
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    for name in ["ahead", "behind", "diverged"] {
+        success(&run_in(directory.path(), &["add", name, "fix-retry"]));
+    }
+
+    let remote_tip = |remote: &Path| git_stdout(remote, &["rev-parse", "refs/heads/main"]);
+    assert_eq!(
+        git_stdout(&bay.join("behind"), &["rev-parse", "HEAD"]),
+        remote_tip(&behind_remote)
+    );
+    assert_eq!(
+        fs::read_to_string(bay.join("behind").join("remote.txt")).expect("reads the file"),
+        "behind remote\n"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("ahead"), &["rev-parse", "HEAD"]),
+        remote_tip(&ahead_remote)
+    );
+    assert!(!bay.join("ahead").join("local-only.txt").exists());
+    assert_eq!(
+        git_stdout(&ahead_source, &["rev-parse", "main"]),
+        ahead_source_tip,
+        "copying changed the source's local branch"
+    );
+    assert_eq!(
+        git_stdout(&bay.join("diverged"), &["rev-parse", "HEAD"]),
+        remote_tip(&diverged_remote)
+    );
+    assert!(!bay.join("diverged").join("local-only.txt").exists());
+    assert_eq!(
+        fs::read_to_string(bay.join("diverged").join("remote.txt")).expect("reads the file"),
+        "diverged remote\n"
+    );
+
+    git_in(&bay.join("ahead"), &["fetch", "--quiet", "local"]);
+    assert_eq!(
+        git_stdout(
+            &bay.join("ahead"),
+            &["rev-parse", "refs/remotes/local/main"]
+        ),
+        ahead_source_tip,
+        "the source's local commit is not recoverable from the copy"
+    );
 }
 
 #[test]

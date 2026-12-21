@@ -248,6 +248,393 @@ pub fn list(libraries: &[PathBuf]) -> Result<Listing, Error> {
     Ok(Listing { projects })
 }
 
+/// How a project ended up when updating the project libraries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UpdateStatus {
+    /// The local default branch moved forward to match the remote.
+    Updated,
+    /// The local default branch already matched the remote.
+    UpToDate,
+    /// The fetch succeeded, but the local default branch was left where it was.
+    Fetched,
+    /// The project has no `origin` remote to fetch from.
+    Skipped,
+    /// Fetching or updating the project failed.
+    Failed,
+}
+
+impl UpdateStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Updated => "updated",
+            Self::UpToDate => "up_to_date",
+            Self::Fetched => "fetched",
+            Self::Skipped => "skipped",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// The result of updating one project in a library.
+#[derive(Debug)]
+pub struct ProjectUpdate {
+    /// The project's name, which is the directory it occupies in a bay.
+    pub name: String,
+    /// The checkout's path in the library.
+    pub path: PathBuf,
+    /// The default branch the update looked at, when it could be determined.
+    pub branch: Option<String>,
+    /// What the update did for this project.
+    pub status: UpdateStatus,
+    /// Why the local default branch was not updated, or what failed.
+    pub reason: Option<String>,
+}
+
+/// The results of updating every project in the selected libraries.
+#[derive(Debug)]
+pub struct UpdateReport {
+    /// Every project found, in the order it was updated.
+    pub projects: Vec<ProjectUpdate>,
+}
+
+impl UpdateReport {
+    /// How many projects failed.
+    pub fn failed_count(&self) -> usize {
+        self.projects
+            .iter()
+            .filter(|project| project.status == UpdateStatus::Failed)
+            .count()
+    }
+
+    /// Renders the update report for a person.
+    pub fn describe(&self) -> String {
+        if self.projects.is_empty() {
+            return "No projects in the configured project libraries".to_owned();
+        }
+
+        let mut out = String::new();
+        for project in &self.projects {
+            let line = match project.status {
+                UpdateStatus::Updated => format!(
+                    "✓ {} updated ({})",
+                    project.name,
+                    project.branch.as_deref().unwrap_or("default branch")
+                ),
+                UpdateStatus::UpToDate => format!(
+                    "✓ {} already up to date ({})",
+                    project.name,
+                    project.branch.as_deref().unwrap_or("default branch")
+                ),
+                UpdateStatus::Fetched => format!(
+                    "- {} fetched; {} not updated: {}",
+                    project.name,
+                    project.branch.as_deref().unwrap_or("the default branch"),
+                    project.reason.as_deref().unwrap_or("unknown reason")
+                ),
+                UpdateStatus::Skipped => format!(
+                    "- {} skipped: {}",
+                    project.name,
+                    project.reason.as_deref().unwrap_or("unknown reason")
+                ),
+                UpdateStatus::Failed => format!(
+                    "✗ {} failed: {}",
+                    project.name,
+                    project.reason.as_deref().unwrap_or("unknown reason")
+                ),
+            };
+            out.push_str(&line);
+            out.push('\n');
+        }
+
+        let counts = [
+            (UpdateStatus::Updated, "updated"),
+            (UpdateStatus::UpToDate, "up to date"),
+            (UpdateStatus::Fetched, "fetched only"),
+            (UpdateStatus::Skipped, "skipped"),
+            (UpdateStatus::Failed, "failed"),
+        ];
+        let parts: Vec<String> = counts
+            .iter()
+            .filter_map(|(status, label)| {
+                let count = self
+                    .projects
+                    .iter()
+                    .filter(|project| project.status == *status)
+                    .count();
+                (count > 0).then(|| format!("{count} {label}"))
+            })
+            .collect();
+        let count = self.projects.len();
+        let noun = if count == 1 { "project" } else { "projects" };
+        out.push_str(&format!("{count} {noun}: {}", parts.join(", ")));
+        out
+    }
+
+    /// Renders the update report as JSON.
+    pub fn to_json(&self) -> Result<String, Error> {
+        #[derive(Serialize)]
+        struct ProjectView<'a> {
+            name: &'a str,
+            path: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            branch: Option<&'a str>,
+            status: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<&'a str>,
+        }
+
+        #[derive(Serialize)]
+        struct View<'a> {
+            projects: Vec<ProjectView<'a>>,
+        }
+
+        let projects = self
+            .projects
+            .iter()
+            .map(|project| ProjectView {
+                name: &project.name,
+                path: project.path.to_string_lossy().into_owned(),
+                branch: project.branch.as_deref(),
+                status: project.status.as_str(),
+                reason: project.reason.as_deref(),
+            })
+            .collect();
+
+        Ok(serde_json::to_string_pretty(&View { projects })?)
+    }
+}
+
+/// Fetches every project in the configured libraries and fast-forwards its
+/// local default branch when that is safe.
+///
+/// Projects are discovered the way `bay projects` discovers them, ordered by
+/// name and then library order, with shadowed checkouts included. Missing
+/// libraries are skipped and an unreadable one is an error. Every project with
+/// an `origin` is fetched before any branch is considered, because fetching
+/// changes no working tree. A local default branch is then fast-forwarded when
+/// it is not checked out, or when it is checked out, clean, and on that branch.
+/// A checkout that is busy, dirty, ahead, or diverged keeps its branch and the
+/// fetch stands.
+pub fn update(libraries: &[PathBuf]) -> Result<UpdateReport, Error> {
+    let listing = list(libraries)?;
+    let projects = listing
+        .projects
+        .iter()
+        .map(|project| update_project(&project.name, &project.path))
+        .collect();
+
+    Ok(UpdateReport { projects })
+}
+
+/// Updates one project, reporting what happened instead of failing the run.
+fn update_project(name: &str, path: &Path) -> ProjectUpdate {
+    let mut update = ProjectUpdate {
+        name: name.to_owned(),
+        path: path.to_path_buf(),
+        branch: None,
+        status: UpdateStatus::Failed,
+        reason: None,
+    };
+
+    let remotes = match git::line(path, &["remote"]) {
+        Ok(remotes) => remotes,
+        Err(reason) => {
+            update.reason = Some(reason);
+            return update;
+        }
+    };
+    if !remotes.lines().any(|remote| remote == "origin") {
+        update.status = UpdateStatus::Skipped;
+        update.reason = Some("no origin remote".to_owned());
+        return update;
+    }
+
+    if let Err(reason) = run_hookless(path, &["fetch", "--quiet", "origin"]) {
+        update.reason = Some(reason);
+        return update;
+    }
+
+    let branch = match default_branch(path) {
+        Ok(branch) => branch,
+        Err(reason) => {
+            update.reason = Some(reason);
+            return update;
+        }
+    };
+    update.branch = Some(branch.clone());
+
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    let remote_tip = match git::line(
+        path,
+        &["rev-parse", "--verify", "--quiet", remote_ref.as_str()],
+    ) {
+        Ok(tip) => tip,
+        Err(_) => {
+            update.status = UpdateStatus::Fetched;
+            update.reason = Some(format!("origin has no {branch} branch"));
+            return update;
+        }
+    };
+
+    if !has_branch(path, &branch) {
+        update.status = UpdateStatus::Fetched;
+        update.reason = Some(format!("no local {branch} branch"));
+        return update;
+    }
+
+    let branch_ref = format!("refs/heads/{branch}");
+    let local_tip = match git::line(
+        path,
+        &["rev-parse", "--verify", "--quiet", branch_ref.as_str()],
+    ) {
+        Ok(tip) => tip,
+        Err(reason) => {
+            update.reason = Some(reason);
+            return update;
+        }
+    };
+
+    if local_tip == remote_tip {
+        update.status = UpdateStatus::UpToDate;
+        return update;
+    }
+
+    let local_is_ancestor = match is_ancestor(path, &local_tip, &remote_tip) {
+        Ok(is_ancestor) => is_ancestor,
+        Err(reason) => {
+            update.reason = Some(reason);
+            return update;
+        }
+    };
+    if !local_is_ancestor {
+        let remote_is_ancestor = match is_ancestor(path, &remote_tip, &local_tip) {
+            Ok(is_ancestor) => is_ancestor,
+            Err(reason) => {
+                update.reason = Some(reason);
+                return update;
+            }
+        };
+        update.status = UpdateStatus::Fetched;
+        update.reason = Some(if remote_is_ancestor {
+            format!("local {branch} is ahead of origin/{branch}")
+        } else {
+            format!("local {branch} has diverged from origin/{branch}")
+        });
+        return update;
+    }
+
+    if let Some(marker) = busy_marker(path) {
+        update.status = UpdateStatus::Fetched;
+        update.reason = Some(format!(
+            "the checkout is in the middle of an operation ({marker})"
+        ));
+        return update;
+    }
+
+    let head_branch = git::line(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
+    if head_branch.as_deref() == Some(branch.as_str()) {
+        match has_changes(path) {
+            Ok(true) => {
+                update.status = UpdateStatus::Fetched;
+                update.reason = Some("the working tree has changes".to_owned());
+                return update;
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                update.reason = Some(reason);
+                return update;
+            }
+        }
+
+        if let Err(reason) = fast_forward_checked_out(path, &remote_ref) {
+            update.reason = Some(reason);
+            return update;
+        }
+    } else if let Err(reason) = run_hookless(
+        path,
+        &[
+            "update-ref",
+            branch_ref.as_str(),
+            remote_tip.as_str(),
+            local_tip.as_str(),
+        ],
+    ) {
+        update.reason = Some(reason);
+        return update;
+    }
+
+    update.status = UpdateStatus::Updated;
+    update
+}
+
+/// Whether git reports `ancestor` as an ancestor of `descendant`.
+fn is_ancestor(path: &Path, ancestor: &str, descendant: &str) -> Result<bool, String> {
+    let output = git::command(path)
+        .args(["merge-base", "--is-ancestor", ancestor, descendant])
+        .output()
+        .map_err(|source| format!("running git: {source}"))?;
+
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(git::failure_reason(&output)),
+    }
+}
+
+/// The marker in a checkout's git directory that says an operation is running.
+fn busy_marker(path: &Path) -> Option<&'static str> {
+    let git_dir = path.join(".git");
+    BUSY_MARKERS
+        .iter()
+        .copied()
+        .find(|marker| git_dir.join(marker).exists())
+}
+
+/// Whether the checkout has tracked changes, untracked files, or a changed
+/// submodule.
+fn has_changes(path: &Path) -> Result<bool, String> {
+    let output = git::output(
+        path,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
+    )?;
+
+    Ok(!output.stdout.is_empty())
+}
+
+/// Fast-forwards the branch that is checked out to `remote_ref`.
+///
+/// The branch is already known to be an ancestor of the remote reference and
+/// the working tree to have no tracked changes. Hooks are disabled and
+/// submodule recursion is left off, as it is for the copy `bay add` makes.
+fn fast_forward_checked_out(path: &Path, remote_ref: &str) -> Result<(), String> {
+    let output = git::command(path)
+        .args([
+            "-c",
+            HOOKS_DISABLED,
+            "-c",
+            "submodule.recurse=false",
+            "merge",
+            "--ff-only",
+            "--no-autostash",
+            "--no-edit",
+            "--quiet",
+            remote_ref,
+        ])
+        .output()
+        .map_err(|source| format!("running git: {source}"))?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(git::failure_reason(&output))
+    }
+}
+
 /// Finds the first library that holds a repository by this name.
 ///
 /// Only the immediate children of each library are considered, so a library is
@@ -289,13 +676,11 @@ pub fn find(libraries: &[PathBuf], name: &Name, config_path: &Path) -> Result<Pr
 /// behind.
 pub(crate) fn check_source(project: &Project) -> Result<(), Error> {
     let git_dir = project.path.join(".git");
-    for marker in BUSY_MARKERS {
-        if git_dir.join(marker).exists() {
-            return Err(Error::ProjectBusy {
-                path: project.path.clone(),
-                marker: (*marker).to_owned(),
-            });
-        }
+    if let Some(marker) = busy_marker(&project.path) {
+        return Err(Error::ProjectBusy {
+            path: project.path.clone(),
+            marker: marker.to_owned(),
+        });
     }
 
     if git::line(&project.path, &["rev-parse", "--verify", "HEAD"]).is_err() {
@@ -334,9 +719,11 @@ pub(crate) fn check_source(project: &Project) -> Result<(), Error> {
 
 /// Copies a project into `destination`, which must exist and be empty.
 ///
-/// The copy is left on the repository's default branch with the source's other
-/// local branches, stashes and reflogs dropped, so it starts as clean as a
-/// clone and holds only the branch the project works on.
+/// The copy is left on the repository's default branch, at `origin`'s
+/// remote-tracking commit when `origin` has that branch and at the source's
+/// local branch otherwise, with the source's other local branches, stashes
+/// and reflogs dropped, so it starts as clean as a clone and holds only the
+/// branch the project works on.
 pub(crate) fn copy(project: &Project, destination: &Path) -> Result<Copied, String> {
     copy_entries(&project.path, destination)?;
     ensure_destination(destination)?;
@@ -518,15 +905,35 @@ fn copy_entry(source: &Path, destination: &Path) -> Result<(), String> {
 
 /// Switches the copy to the repository's default branch.
 ///
-/// Submodules are left alone. The copy carries the source's configuration, and
-/// `submodule.recurse` would otherwise make the switch update them, which can
-/// fetch and would hide a submodule that disagrees with the branch.
+/// When `origin` has that branch, the copy's local branch starts at the
+/// remote-tracking commit whatever the source's local branch holds. Otherwise
+/// it uses the local branch copied from the source. Submodules are left alone.
+/// The copy carries the source's configuration, and `submodule.recurse` would
+/// otherwise make the switch update them, which can fetch and would hide a
+/// submodule that disagrees with the branch.
 fn switch_to_default(destination: &Path) -> Result<String, String> {
     let branch = default_branch(destination)?;
-    run_hookless(
-        destination,
-        &["switch", "--force", "--no-recurse-submodules", &branch],
-    )?;
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+
+    if has_ref(destination, &remote_ref) {
+        run_hookless(
+            destination,
+            &[
+                "switch",
+                "--force",
+                "--no-recurse-submodules",
+                "-C",
+                &branch,
+                &remote_ref,
+            ],
+        )?;
+    } else {
+        run_hookless(
+            destination,
+            &["switch", "--force", "--no-recurse-submodules", &branch],
+        )?;
+    }
+
     Ok(branch)
 }
 

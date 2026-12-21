@@ -21,7 +21,8 @@ this directory.
 - Notes, scratch files, and output belong in this directory, outside the project
   checkouts, so they cannot be committed by accident.
 - Work inside this bay only. Do not modify a project library, another bay, or
-  anything under `.archive`.
+  anything under `.archive` by hand; `bay libraries update` is the only command
+  that writes to a library.
 - If this directory is under `.archive`, the bay has been archived. Do not work
   there; ask whoever manages bays to restore it.
 - A project's own `AGENTS.md` applies inside that project. Where it disagrees
