@@ -160,10 +160,10 @@ only command that writes to a library.
 
 `--library <path>` restricts the run to configured libraries and may be
 repeated; a leading `~` expands and an unconfigured path is an error. One line
-reports each project followed by a summary; `--json` reports `projects` with
-`name`, `path`, `branch` when known, `status` (`updated`, `up_to_date`,
-`fetched`, `skipped`, or `failed`), and `reason` when not updated. Failures
-print the full report and then exit nonzero.
+reports each project as it finishes, followed by a summary; `--json` collects
+`projects` with `name`, `path`, `branch` when known, `status` (`updated`,
+`up_to_date`, `fetched`, `skipped`, or `failed`), and `reason` when applicable.
+Failures print the full report and then exit nonzero.
 
 ### `bay list [--archived]`
 

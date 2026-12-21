@@ -1925,6 +1925,183 @@ fn libraries_update_fetches_but_leaves_a_checkout_with_untracked_files() {
 }
 
 #[test]
+fn libraries_update_fetches_without_recurring_into_submodules() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    let submodule = directory.path().join("submodule-source");
+    create_repo(&submodule);
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("the path is UTF-8"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "--quiet", "-m", "add submodule"]);
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+    let missing = directory.path().join("missing-submodule.git");
+    git_in(
+        &source,
+        &[
+            "config",
+            "submodule.vendor.url",
+            missing.to_str().expect("the path is UTF-8"),
+        ],
+    );
+    git_in(&source, &["config", "fetch.recurseSubmodules", "true"]);
+    git_in(&source, &["config", "submodule.recurse", "true"]);
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "✓ alpha already up to date (main)\n1 project: 1 up to date\n"
+    );
+}
+
+#[test]
+fn libraries_update_leaves_a_default_branch_checked_out_in_another_worktree() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    git_in(&source, &["switch", "-c", "feature"]);
+    let linked = directory.path().join("linked");
+    git_in(
+        &source,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            linked.to_str().expect("the path is UTF-8"),
+            "main",
+        ],
+    );
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: main is checked out in another worktree\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(git_stdout(&linked, &["rev-parse", "HEAD"]), before);
+    assert_eq!(
+        git_stdout(&source, &["rev-parse", "refs/remotes/origin/main"]),
+        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+    );
+}
+
+#[test]
+fn libraries_update_advances_the_default_branch_while_head_is_detached() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    let detached_at = git_stdout(&source, &["rev-parse", "HEAD"]);
+    git_in(&source, &["switch", "--detach"]);
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(stdout, "✓ alpha updated (main)\n1 project: 1 updated\n");
+    assert_eq!(
+        git_stdout(&source, &["rev-parse", "HEAD"]),
+        detached_at,
+        "the detached HEAD was moved"
+    );
+    assert_eq!(
+        git_stdout(&source, &["rev-parse", "main"]),
+        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+    );
+}
+
+#[test]
+fn libraries_update_reports_when_the_local_default_branch_is_missing() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    git_in(&source, &["fetch", "--quiet", "origin"]);
+    git_in(
+        &source,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    git_in(&source, &["switch", "--detach"]);
+    git_in(&source, &["branch", "-D", "main"]);
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: no local main branch\n1 project: 1 fetched only\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn libraries_update_ignores_hooks_that_would_abort_git_operations() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    let hook = source
+        .join(".git")
+        .join("hooks")
+        .join("reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("writes the hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
+        .expect("makes the hook executable");
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(stdout, "✓ alpha updated (main)\n1 project: 1 updated\n");
+    assert_eq!(
+        git_stdout(&source, &["rev-parse", "main"]),
+        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+    );
+}
+
+#[test]
 fn libraries_update_advances_the_default_branch_when_another_branch_is_checked_out() {
     let directory = TempDir::new().expect("temp dir");
     let library = directory.path().join("src");
@@ -2172,14 +2349,23 @@ fn libraries_update_filters_and_accepts_repeated_library_paths() {
             "libraries",
             "update",
             "--library",
-            first_arg,
-            "--library",
             second_arg,
+            "--library",
+            first_arg,
         ],
     ));
     assert_eq!(
         stdout,
         "✓ alpha updated (main)\n✓ beta already up to date (main)\n2 projects: 1 updated, 1 up to date\n"
+    );
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["libraries", "update", "--library", "relative"],
+    ));
+    assert_eq!(
+        stderr,
+        "bay: --library must be an absolute path: relative\n"
     );
 
     let unknown = directory.path().join("unknown");

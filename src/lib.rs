@@ -405,7 +405,11 @@ impl Cli {
                     let resolved = config::load()?;
                     let configured = resolved.config.absolute_project_library()?;
                     let libraries = select_libraries(configured, &library, env::var_os("HOME"))?;
-                    let report = library::update(&libraries)?;
+                    let report = library::update(&libraries, |project| {
+                        if !json {
+                            println!("{}", project.describe());
+                        }
+                    })?;
 
                     if json {
                         println!("{}", report.to_json()?);

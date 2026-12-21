@@ -297,6 +297,40 @@ pub struct UpdateReport {
     pub projects: Vec<ProjectUpdate>,
 }
 
+impl ProjectUpdate {
+    /// Renders the project's result as one line for a person.
+    pub fn describe(&self) -> String {
+        match self.status {
+            UpdateStatus::Updated => format!(
+                "✓ {} updated ({})",
+                self.name,
+                self.branch.as_deref().unwrap_or("default branch")
+            ),
+            UpdateStatus::UpToDate => format!(
+                "✓ {} already up to date ({})",
+                self.name,
+                self.branch.as_deref().unwrap_or("default branch")
+            ),
+            UpdateStatus::Fetched => format!(
+                "- {} fetched; {} not updated: {}",
+                self.name,
+                self.branch.as_deref().unwrap_or("the default branch"),
+                self.reason.as_deref().unwrap_or("unknown reason")
+            ),
+            UpdateStatus::Skipped => format!(
+                "- {} skipped: {}",
+                self.name,
+                self.reason.as_deref().unwrap_or("unknown reason")
+            ),
+            UpdateStatus::Failed => format!(
+                "✗ {} failed: {}",
+                self.name,
+                self.reason.as_deref().unwrap_or("unknown reason")
+            ),
+        }
+    }
+}
+
 impl UpdateReport {
     /// How many projects failed.
     pub fn failed_count(&self) -> usize {
@@ -306,44 +340,10 @@ impl UpdateReport {
             .count()
     }
 
-    /// Renders the update report for a person.
+    /// Renders the report's summary for a person, or the empty-library notice.
     pub fn describe(&self) -> String {
         if self.projects.is_empty() {
             return "No projects in the configured project libraries".to_owned();
-        }
-
-        let mut out = String::new();
-        for project in &self.projects {
-            let line = match project.status {
-                UpdateStatus::Updated => format!(
-                    "✓ {} updated ({})",
-                    project.name,
-                    project.branch.as_deref().unwrap_or("default branch")
-                ),
-                UpdateStatus::UpToDate => format!(
-                    "✓ {} already up to date ({})",
-                    project.name,
-                    project.branch.as_deref().unwrap_or("default branch")
-                ),
-                UpdateStatus::Fetched => format!(
-                    "- {} fetched; {} not updated: {}",
-                    project.name,
-                    project.branch.as_deref().unwrap_or("the default branch"),
-                    project.reason.as_deref().unwrap_or("unknown reason")
-                ),
-                UpdateStatus::Skipped => format!(
-                    "- {} skipped: {}",
-                    project.name,
-                    project.reason.as_deref().unwrap_or("unknown reason")
-                ),
-                UpdateStatus::Failed => format!(
-                    "✗ {} failed: {}",
-                    project.name,
-                    project.reason.as_deref().unwrap_or("unknown reason")
-                ),
-            };
-            out.push_str(&line);
-            out.push('\n');
         }
 
         let counts = [
@@ -366,8 +366,7 @@ impl UpdateReport {
             .collect();
         let count = self.projects.len();
         let noun = if count == 1 { "project" } else { "projects" };
-        out.push_str(&format!("{count} {noun}: {}", parts.join(", ")));
-        out
+        format!("{count} {noun}: {}", parts.join(", "))
     }
 
     /// Renders the update report as JSON.
@@ -415,13 +414,17 @@ impl UpdateReport {
 /// it is not checked out, or when it is checked out, clean, and on that branch.
 /// A checkout that is busy, dirty, ahead, or diverged keeps its branch and the
 /// fetch stands.
-pub fn update(libraries: &[PathBuf]) -> Result<UpdateReport, Error> {
+pub fn update<F>(libraries: &[PathBuf], mut on_result: F) -> Result<UpdateReport, Error>
+where
+    F: FnMut(&ProjectUpdate),
+{
     let listing = list(libraries)?;
-    let projects = listing
-        .projects
-        .iter()
-        .map(|project| update_project(&project.name, &project.path))
-        .collect();
+    let mut projects = Vec::with_capacity(listing.projects.len());
+    for discovered in &listing.projects {
+        let result = update_project(&discovered.name, &discovered.path);
+        on_result(&result);
+        projects.push(result);
+    }
 
     Ok(UpdateReport { projects })
 }
@@ -449,7 +452,10 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
         return update;
     }
 
-    if let Err(reason) = run_hookless(path, &["fetch", "--quiet", "origin"]) {
+    if let Err(reason) = run_hookless(
+        path,
+        &["fetch", "--quiet", "--no-recurse-submodules", "origin"],
+    ) {
         update.reason = Some(reason);
         return update;
     }
@@ -550,17 +556,32 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
             update.reason = Some(reason);
             return update;
         }
-    } else if let Err(reason) = run_hookless(
-        path,
-        &[
-            "update-ref",
-            branch_ref.as_str(),
-            remote_tip.as_str(),
-            local_tip.as_str(),
-        ],
-    ) {
-        update.reason = Some(reason);
-        return update;
+    } else {
+        match checked_out_in_worktree(path, &branch) {
+            Ok(true) => {
+                update.status = UpdateStatus::Fetched;
+                update.reason = Some(format!("{branch} is checked out in another worktree"));
+                return update;
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                update.reason = Some(reason);
+                return update;
+            }
+        }
+
+        if let Err(reason) = run_hookless(
+            path,
+            &[
+                "update-ref",
+                branch_ref.as_str(),
+                remote_tip.as_str(),
+                local_tip.as_str(),
+            ],
+        ) {
+            update.reason = Some(reason);
+            return update;
+        }
     }
 
     update.status = UpdateStatus::Updated;
@@ -579,6 +600,18 @@ fn is_ancestor(path: &Path, ancestor: &str, descendant: &str) -> Result<bool, St
         Some(1) => Ok(false),
         _ => Err(git::failure_reason(&output)),
     }
+}
+
+/// Whether `branch` is checked out in any worktree of the repository.
+///
+/// A branch can only be moved by ref while it is not checked out. `update-ref`
+/// would move the shared branch even when a linked worktree holds it, leaving
+/// that worktree's index and files behind.
+fn checked_out_in_worktree(path: &Path, branch: &str) -> Result<bool, String> {
+    let listing = git::line(path, &["worktree", "list", "--porcelain"])?;
+    let branch_line = format!("branch refs/heads/{branch}");
+
+    Ok(listing.lines().any(|line| line == branch_line))
 }
 
 /// The marker in a checkout's git directory that says an operation is running.
@@ -621,6 +654,7 @@ fn fast_forward_checked_out(path: &Path, remote_ref: &str) -> Result<(), String>
             "merge",
             "--ff-only",
             "--no-autostash",
+            "--no-overwrite-ignore",
             "--no-edit",
             "--quiet",
             remote_ref,
@@ -1134,7 +1168,10 @@ fn record_local_branches(destination: &Path) -> Result<bool, String> {
 
     // Both writes go through the same suppression as the rest of the copy, so
     // a hook the source carries cannot decide whether the project is added.
-    run_hookless(destination, &["fetch", "--quiet", LOCAL_REMOTE])?;
+    run_hookless(
+        destination,
+        &["fetch", "--quiet", "--no-recurse-submodules", LOCAL_REMOTE],
+    )?;
 
     // Git does not record a remote's default branch on every fetch, and an
     // older git never does, so it is asked for. A source whose `HEAD` is

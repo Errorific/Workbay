@@ -563,8 +563,9 @@ Each project is updated independently and contributes one result:
   project is in the middle of an operation, or the default branch is checked
   out with changes or untracked files, only the fetch is kept. If another branch
   or a detached `HEAD` is checked out, only the local default ref moves, leaving
-  that checkout untouched. If the default branch is checked out cleanly, the
-  working tree is fast-forwarded too.
+  that checkout untouched, unless another worktree has the default branch
+  checked out. If the default branch is checked out cleanly, the working tree
+  is fast-forwarded too.
 
 Fast-forwards never switch branches, stash, clean, or rebase. Hooks are
 disabled and submodule recursion and autostash are off. Update does not update

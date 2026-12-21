@@ -83,8 +83,8 @@ library order, including shadowed checkouts and skipping missing libraries. It
 processes them sequentially for now. For each project:
 
 1. A project with no `origin` remote is skipped and reported.
-2. Fetch `origin` unconditionally. A fetch failure is reported as a failure
-   and the run continues.
+2. Fetch `origin` unconditionally, with hooks and submodule recursion off. A
+   fetch failure is reported as a failure and the run continues.
 3. Resolve the default branch the way `bay add` does. If `origin` has no such
    branch, the fetch stands and the project is reported as fetched only.
 4. If the local default branch already matches `origin`, report it up to date.
@@ -92,11 +92,12 @@ processes them sequentially for now. For each project:
    that and leave it unchanged.
 6. If the local default branch is behind, fast-forward it when the checkout is
    not busy. When another branch is checked out, or `HEAD` is detached, move
-   the local ref only. When the default branch itself is checked out, require
-   no changes or untracked files and then fast-forward the working tree too.
-7. Fast-forwards run with hooks disabled, submodule recursion off, and
-   autostash off. The update never switches branches, stashes, cleans, or
-   rebases.
+   the local ref only, unless another worktree has that branch checked out.
+   When the default branch itself is checked out, require no changes or
+   untracked files and then fast-forward the working tree too.
+7. Fast-forwards run with hooks disabled, submodule recursion off, autostash
+   off, and ignored files not overwritten. The update never switches branches,
+   stashes, cleans, or rebases.
 
 Each project reports one of `updated`, `up_to_date`, `fetched`, `skipped`, or
 `failed`, with the branch and a reason when one applies. The human output is

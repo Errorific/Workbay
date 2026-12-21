@@ -37,9 +37,9 @@ Workbay manages two kinds of directory: bays and the archive.
 
 `bay add` populates a bay either by cloning a project from its remote URL or by
 copying a checkout from one of the project libraries, each a local directory of
-checkouts. `bay libraries update` fetches every checkout in those libraries and
-fast-forwards its local default branch when that is safe; other commands read
-libraries without changing them. Each project is a full checkout with its own
+checkouts. `bay libraries update` fetches every checkout that has an `origin`
+and fast-forwards its local default branch when that is safe; other commands
+read libraries without changing them. Each project is a full checkout with its own
 refs, stash, and config, so every bay can check out `main` at the same time and
 no git state is shared between bays. A copy shares file data with the checkout
 it came from through the filesystem's copy-on-write support, starts its default
@@ -104,9 +104,9 @@ The major responsibilities are:
   machine is added by name from a project library, which copies the checkout
   and inherits its remotes, warning when it has none of its own.
 - **Libraries are updated only by `bay libraries update`.** It fetches every
-  checkout and fast-forwards an existing local default branch only when that is
-  safe, never switching branches, stashing, cleaning, or rebasing. Other
-  commands read libraries without writing to them.
+  checkout with an `origin` and fast-forwards an existing local default branch
+  only when that is safe, never switching branches, stashing, cleaning, or
+  rebasing. Other commands read libraries without writing to them.
 - **Close archives, it doesn't delete.** A bug in the safety check should cost a
   restore, not lost work. Deleting an archive is a separate explicit decision,
   made by `bay prune` under the retention policy.
