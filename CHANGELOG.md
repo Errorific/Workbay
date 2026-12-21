@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+
 ### Added
 
 - `bay prune [--days <N>] [--dry-run]` permanently removes archived bays that
@@ -172,6 +174,7 @@ The first release.
   so they do not depend on the distribution's glibc, and for Apple silicon
   macOS.
 
-[unreleased]: https://github.com/Errorific/Workbay/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/Errorific/Workbay/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Errorific/Workbay/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Errorific/Workbay/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Errorific/Workbay/releases/tag/v0.1.0
