@@ -152,11 +152,13 @@ Refreshes every project in the configured libraries, sequentially and including
 shadowed checkouts. Missing libraries are skipped; unreadable ones are errors.
 Each project with an `origin` is fetched first. Its local default branch is
 then fast-forwarded when safe: the ref moves alone when another branch or a
-detached `HEAD` is checked out, and the working tree moves too when the clean
-default branch is checked out. A busy, dirty, ahead, or diverged default branch
-keeps its branch after the fetch, with the reason reported. Update never
-switches branches, stashes, cleans, rebases, or updates submodules. It is the
-only command that writes to a library.
+detached `HEAD` is checked out, unless another worktree holds that branch, and
+the working tree moves too when the clean default branch is checked out. A
+busy, dirty, ahead, or diverged default branch, one checked out in another
+worktree, or a fast-forward that would overwrite ignored files keeps its branch
+after the fetch, with the reason reported. Update never switches branches,
+stashes, cleans, rebases, or updates submodules. It is the only command that
+writes to a library.
 
 `--library <path>` restricts the run to configured libraries and may be
 repeated; a leading `~` expands and an unconfigured path is an error. One line

@@ -88,10 +88,10 @@ for `<path>/<name>` in each library in turn and takes the first that is a
 repository, so only one level below each library is considered. `bay projects`
 lists every checkout in those libraries, marking a later library's checkout of
 the same name as shadowed by the earlier one. `bay libraries update` fetches
-every checkout in those libraries and fast-forwards its default branch when
-that is safe, and accepts `--library <path>` to restrict the run to configured
-paths. A library that does not exist is skipped, which lets one configuration
-work on a machine where not every library is present.
+every checkout with an `origin` in those libraries and fast-forwards its
+default branch when that is safe, and accepts `--library <path>` to restrict
+the run to configured paths. A library that does not exist is skipped, which
+lets one configuration work on a machine where not every library is present.
 
 An entry is a table rather than a bare path because each library gains
 properties of its own as features land. Today the only property is `path`, and

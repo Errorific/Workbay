@@ -560,19 +560,22 @@ Each project is updated independently and contributes one result:
 - A local default branch ahead of or diverged from `origin` is left alone and
   reported as fetched only, with which of those it is.
 - A local default branch behind `origin` is fast-forwarded when safe. If the
-  project is in the middle of an operation, or the default branch is checked
-  out with changes or untracked files, only the fetch is kept. If another branch
+  project is in the middle of an operation, the default branch is checked out
+  with changes or untracked files, or the fast-forward would overwrite ignored
+  files, only the fetch is kept and the reason is reported. If another branch
   or a detached `HEAD` is checked out, only the local default ref moves, leaving
   that checkout untouched, unless another worktree has the default branch
   checked out. If the default branch is checked out cleanly, the working tree
   is fast-forwarded too.
 
-Fast-forwards never switch branches, stash, clean, or rebase. Hooks are
-disabled and submodule recursion and autostash are off. Update does not update
-submodules, so a fast-forward that changes a submodule pointer leaves the
-submodule checkout where it was until it is updated separately. A library whose
-projects carry local commits or a dirty default branch is therefore fetched
-without those local branches moving.
+Fast-forwards never switch branches, stash, clean, or rebase. Fetching and
+fast-forwarding run with hooks disabled and submodule recursion off, and
+fast-forwards also leave autostash off. Update does not update submodules, so a
+fast-forward that changes a submodule pointer leaves the submodule checkout
+where it was until it is updated separately. Ignored files are not overwritten;
+a fast-forward that would collide with one is skipped as fetched only. A
+library whose projects carry local commits or a dirty default branch is
+therefore fetched without those local branches moving.
 
 ### Output
 

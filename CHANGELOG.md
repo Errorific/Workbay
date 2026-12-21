@@ -9,16 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `bay libraries update [--library <path>] [--json]` fetches every project in
-  the configured project libraries and fast-forwards its local default branch
-  when safe, including checkouts shadowed by an earlier library. A checkout that
-  is busy, dirty, ahead, or diverged keeps its branch after the fetch and is
-  reported with the reason. `--library` takes a configured library path, may be
-  repeated, and accepts a leading `~`; an unconfigured path is an error. The
-  human output is one line per project plus a summary, `--json` reports each
-  project's `name`, `path`, `branch`, `status`, and `reason`, and fetch or update
-  failures still print the full report before exiting nonzero. Update runs
-  sequentially and never switches branches, stashes, cleans, or rebases.
+- `bay libraries update [--library <path>] [--json]` fetches every project
+  with an `origin` in the configured project libraries and fast-forwards its
+  local default branch when safe, including checkouts shadowed by an earlier
+  library. A project without an `origin` is skipped. A checkout that is busy,
+  dirty, ahead, diverged, has its default branch checked out in another
+  worktree, or whose fast-forward would overwrite ignored files keeps its
+  branch after the fetch and is reported with the reason. `--library` takes a
+  configured library path, may be repeated, and accepts a leading `~`; an
+  unconfigured path is an error. The human output is one line per project plus
+  a summary, `--json` reports each project's `name`, `path`, `branch`,
+  `status`, and `reason`, and fetch or update failures still print the full
+  report before exiting nonzero. Update runs sequentially and never switches
+  branches, stashes, cleans, rebases, or updates submodules.
 - `bay prune [--days <N>] [--dry-run]` permanently removes archived bays that
   were archived more than the retention period ago. Retention comes from the
   `archive_retention_days` setting, which defaults to 30 days and is reported by

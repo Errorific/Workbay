@@ -1925,6 +1925,50 @@ fn libraries_update_fetches_but_leaves_a_checkout_with_untracked_files() {
 }
 
 #[test]
+fn libraries_update_does_not_overwrite_ignored_files() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    commit_file(&source, ".gitignore", "secret.txt\n", "ignore secret");
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+
+    let pusher = directory.path().join("alpha-pusher");
+    git_in(
+        directory.path(),
+        &[
+            "clone",
+            "--quiet",
+            remote.to_str().expect("the path is UTF-8"),
+            pusher.to_str().expect("the path is UTF-8"),
+        ],
+    );
+    fs::write(pusher.join("secret.txt"), "remote\n").expect("writes the file");
+    git_in(&pusher, &["add", "-f", "secret.txt"]);
+    git_in(
+        &pusher,
+        &["commit", "--quiet", "-m", "track an ignored path"],
+    );
+    git_in(&pusher, &["push", "--quiet", "origin", "main"]);
+
+    fs::write(source.join("secret.txt"), "keep me\n").expect("writes ignored local state");
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: ignored files would be overwritten: secret.txt\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(
+        fs::read_to_string(source.join("secret.txt")).expect("reads the ignored file"),
+        "keep me\n"
+    );
+}
+
+#[test]
 fn libraries_update_fetches_without_recurring_into_submodules() {
     let directory = TempDir::new().expect("temp dir");
     let library = directory.path().join("src");
@@ -2083,22 +2127,41 @@ fn libraries_update_ignores_hooks_that_would_abort_git_operations() {
         "remote.txt",
         "updated\n",
     );
-    let hook = source
-        .join(".git")
-        .join("hooks")
-        .join("reference-transaction");
-    fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("writes the hook");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
-        .expect("makes the hook executable");
+
+    let beta_remote = add_project_to_library(directory.path(), &library, "beta", "beta");
+    let beta = library.join("beta");
+    git_in(&beta, &["switch", "-c", "feature"]);
+    advance_remote(
+        directory.path(),
+        &beta_remote,
+        "beta-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+
+    for repository in [&source, &beta] {
+        let hook = repository
+            .join(".git")
+            .join("hooks")
+            .join("reference-transaction");
+        fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("writes the hook");
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
+            .expect("makes the hook executable");
+    }
     write_library_config(directory.path(), &[&library]);
 
     let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
 
-    assert_eq!(stdout, "✓ alpha updated (main)\n1 project: 1 updated\n");
     assert_eq!(
-        git_stdout(&source, &["rev-parse", "main"]),
-        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+        stdout,
+        "✓ alpha updated (main)\n✓ beta updated (main)\n2 projects: 2 updated\n"
     );
+    for (repository, remote) in [(&source, &remote), (&beta, &beta_remote)] {
+        assert_eq!(
+            git_stdout(repository, &["rev-parse", "main"]),
+            git_stdout(remote, &["rev-parse", "refs/heads/main"])
+        );
+    }
 }
 
 #[test]
@@ -3457,6 +3520,65 @@ fn add_cleans_an_initialised_submodule() {
         git_stdout(&bay, &["submodule", "status"]).lines().count(),
         1,
         "the submodule did not come along"
+    );
+}
+
+#[test]
+fn add_does_not_recurse_into_submodules_when_recording_local_branches() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    let submodule = directory.path().join("submodule-source");
+    create_repo(&submodule);
+    let source = library.join("repo");
+    create_repo(&source);
+    git_in(
+        &source,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            submodule.to_str().expect("a UTF-8 path"),
+            "vendor",
+        ],
+    );
+    git_in(&source, &["commit", "-m", "submodule"]);
+    let missing = directory.path().join("missing-submodule.git");
+    git_in(
+        &source,
+        &[
+            "config",
+            "submodule.vendor.url",
+            missing.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    git_in(&source, &["config", "fetch.recurseSubmodules", "true"]);
+    git_in(&source, &["config", "submodule.recurse", "true"]);
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path())
+        .join("fix-retry")
+        .join("repo");
+
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+
+    assert_eq!(
+        stdout,
+        "✓ Added project repo to ~/workbays/fix-retry/repo from ~/library/repo\n"
+    );
+    assert_eq!(
+        stderr,
+        "warning: ~/library/repo has no remote, so the project's only remote is the checkout it came from\n"
+    );
+    assert_eq!(
+        git_stdout(&bay, &["rev-parse", "main"]),
+        git_stdout(&source, &["rev-parse", "main"])
+    );
+    assert_eq!(
+        git_stdout(&bay, &["rev-parse", "refs/remotes/local/main"]),
+        git_stdout(&source, &["rev-parse", "main"])
     );
 }
 

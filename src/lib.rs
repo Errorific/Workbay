@@ -16,6 +16,7 @@ mod git;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
@@ -405,16 +406,22 @@ impl Cli {
                     let resolved = config::load()?;
                     let configured = resolved.config.absolute_project_library()?;
                     let libraries = select_libraries(configured, &library, env::var_os("HOME"))?;
+                    let mut stdout = std::io::stdout().lock();
+                    let mut output_open = true;
                     let report = library::update(&libraries, |project| {
-                        if !json {
-                            println!("{}", project.describe());
+                        if !json
+                            && output_open
+                            && writeln!(stdout, "{}", project.describe()).is_err()
+                        {
+                            output_open = false;
                         }
                     })?;
 
                     if json {
-                        println!("{}", report.to_json()?);
-                    } else {
-                        println!("{}", report.describe());
+                        let text = report.to_json()?;
+                        let _ = writeln!(stdout, "{text}");
+                    } else if output_open {
+                        let _ = writeln!(stdout, "{}", report.describe());
                     }
 
                     let failed = report.failed_count();

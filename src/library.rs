@@ -552,6 +552,19 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
             }
         }
 
+        match ignored_collision(path, &local_tip, &remote_tip) {
+            Ok(Some(collision)) => {
+                update.status = UpdateStatus::Fetched;
+                update.reason = Some(format!("ignored files would be overwritten: {collision}"));
+                return update;
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                update.reason = Some(reason);
+                return update;
+            }
+        }
+
         if let Err(reason) = fast_forward_checked_out(path, &remote_ref) {
             update.reason = Some(reason);
             return update;
@@ -637,6 +650,49 @@ fn has_changes(path: &Path) -> Result<bool, String> {
     )?;
 
     Ok(!output.stdout.is_empty())
+}
+
+/// The path of an ignored file the fast-forward would overwrite, if one exists.
+fn ignored_collision(
+    path: &Path,
+    local_tip: &str,
+    remote_tip: &str,
+) -> Result<Option<String>, String> {
+    let output = git::output(
+        path,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--diff-filter=A",
+            local_tip,
+            remote_tip,
+        ],
+    )?;
+
+    for bytes in output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+    {
+        let relative = Path::new(OsStr::from_bytes(bytes));
+        if fs::symlink_metadata(path.join(relative)).is_err() {
+            continue;
+        }
+
+        let ignored = git::command(path)
+            .args(["check-ignore", "--quiet", "--"])
+            .arg(relative)
+            .output()
+            .map_err(|source| format!("running git: {source}"))?;
+        match ignored.status.code() {
+            Some(0) => return Ok(Some(relative.to_string_lossy().into_owned())),
+            Some(1) => {}
+            _ => return Err(git::failure_reason(&ignored)),
+        }
+    }
+
+    Ok(None)
 }
 
 /// Fast-forwards the branch that is checked out to `remote_ref`.

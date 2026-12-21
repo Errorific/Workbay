@@ -94,7 +94,9 @@ processes them sequentially for now. For each project:
    not busy. When another branch is checked out, or `HEAD` is detached, move
    the local ref only, unless another worktree has that branch checked out.
    When the default branch itself is checked out, require no changes or
-   untracked files and then fast-forward the working tree too.
+   untracked files and check that the fast-forward would not overwrite an
+   ignored file, then fast-forward the working tree too. A skipped
+   fast-forward keeps the fetch and is reported as fetched only.
 7. Fast-forwards run with hooks disabled, submodule recursion off, autostash
    off, and ignored files not overwritten. The update never switches branches,
    stashes, cleans, or rebases.
@@ -125,9 +127,10 @@ ref.
   diverged. A library's unpushed commits no longer leak into a new bay's pull
   request, but they also do not travel with `bay add` unless fetched from the
   copy's `local` remote.
-- A local default branch that is checked out dirty, busy, ahead, or diverged is
-  left where it is after its fetch, so the next update still sees the old local
-  branch until someone resolves it.
+- A checkout that is busy, or a local default branch that is dirty, ahead,
+  diverged, held in another worktree, or whose fast-forward would overwrite
+  ignored files, is left where it is after its fetch, so the next update still
+  sees the old local branch until someone resolves it.
 - Updating a project whose commits change a submodule pointer does not update
   the submodule. A subsequent `bay add` refuses the mismatched submodule as it
   does today; the library needs the submodule updated or checked out cleanly.
