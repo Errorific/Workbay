@@ -94,12 +94,12 @@ processes them sequentially for now. For each project:
    not busy. When another branch is checked out, or `HEAD` is detached, move
    the local ref only, unless another worktree has that branch checked out.
    When the default branch itself is checked out, require no changes or
-   untracked files and check that the fast-forward would not overwrite an
-   ignored file, then fast-forward the working tree too. A skipped
-   fast-forward keeps the fetch and is reported as fetched only.
+   untracked files, then fast-forward the working tree too. If Git refuses
+   because the fast-forward would overwrite an ignored or untracked file, keep
+   the fetch and report it as fetched only.
 7. Fast-forwards run with hooks disabled, submodule recursion off, autostash
-   off, and ignored files not overwritten. The update never switches branches,
-   stashes, cleans, or rebases.
+   off, and do not overwrite ignored or untracked files. The update never
+   switches branches, stashes, cleans, or rebases.
 
 Each project reports one of `updated`, `up_to_date`, `fetched`, `skipped`, or
 `failed`, with the branch and a reason when one applies. The human output is
@@ -129,8 +129,8 @@ ref.
   copy's `local` remote.
 - A checkout that is busy, or a local default branch that is dirty, ahead,
   diverged, held in another worktree, or whose fast-forward would overwrite
-  ignored files, is left where it is after its fetch, so the next update still
-  sees the old local branch until someone resolves it.
+  ignored or untracked files, is left where it is after its fetch, so the next
+  update still sees the old local branch until someone resolves it.
 - Updating a project whose commits change a submodule pointer does not update
   the submodule. A subsequent `bay add` refuses the mismatched submodule as it
   does today; the library needs the submodule updated or checked out cleanly.

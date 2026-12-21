@@ -552,22 +552,17 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
             }
         }
 
-        match ignored_collision(path, &local_tip, &remote_tip) {
-            Ok(Some(collision)) => {
+        match fast_forward_checked_out(path, &remote_ref) {
+            Ok(FastForward::Updated) => {}
+            Ok(FastForward::Skipped(reason)) => {
                 update.status = UpdateStatus::Fetched;
-                update.reason = Some(format!("ignored files would be overwritten: {collision}"));
+                update.reason = Some(reason);
                 return update;
             }
-            Ok(None) => {}
             Err(reason) => {
                 update.reason = Some(reason);
                 return update;
             }
-        }
-
-        if let Err(reason) = fast_forward_checked_out(path, &remote_ref) {
-            update.reason = Some(reason);
-            return update;
         }
     } else {
         match checked_out_in_worktree(path, &branch) {
@@ -652,47 +647,10 @@ fn has_changes(path: &Path) -> Result<bool, String> {
     Ok(!output.stdout.is_empty())
 }
 
-/// The path of an ignored file the fast-forward would overwrite, if one exists.
-fn ignored_collision(
-    path: &Path,
-    local_tip: &str,
-    remote_tip: &str,
-) -> Result<Option<String>, String> {
-    let output = git::output(
-        path,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            "--diff-filter=A",
-            local_tip,
-            remote_tip,
-        ],
-    )?;
-
-    for bytes in output
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-    {
-        let relative = Path::new(OsStr::from_bytes(bytes));
-        if fs::symlink_metadata(path.join(relative)).is_err() {
-            continue;
-        }
-
-        let ignored = git::command(path)
-            .args(["check-ignore", "--quiet", "--"])
-            .arg(relative)
-            .output()
-            .map_err(|source| format!("running git: {source}"))?;
-        match ignored.status.code() {
-            Some(0) => return Ok(Some(relative.to_string_lossy().into_owned())),
-            Some(1) => {}
-            _ => return Err(git::failure_reason(&ignored)),
-        }
-    }
-
-    Ok(None)
+/// The result of attempting a fast-forward.
+enum FastForward {
+    Updated,
+    Skipped(String),
 }
 
 /// Fast-forwards the branch that is checked out to `remote_ref`.
@@ -700,8 +658,10 @@ fn ignored_collision(
 /// The branch is already known to be an ancestor of the remote reference and
 /// the working tree to have no tracked changes. Hooks are disabled and
 /// submodule recursion is left off, as it is for the copy `bay add` makes.
-fn fast_forward_checked_out(path: &Path, remote_ref: &str) -> Result<(), String> {
+fn fast_forward_checked_out(path: &Path, remote_ref: &str) -> Result<FastForward, String> {
     let output = git::command(path)
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "C")
         .args([
             "-c",
             HOOKS_DISABLED,
@@ -719,10 +679,36 @@ fn fast_forward_checked_out(path: &Path, remote_ref: &str) -> Result<(), String>
         .map_err(|source| format!("running git: {source}"))?;
 
     if output.status.success() {
-        Ok(())
-    } else {
-        Err(git::failure_reason(&output))
+        return Ok(FastForward::Updated);
     }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() == Some(1) {
+        let untracked = stderr
+            .contains("untracked working tree files would be overwritten by merge")
+            || stderr.contains("directories would lose untracked files in them");
+        let local_changes = stderr
+            .contains("Your local changes to the following files would be overwritten by merge");
+
+        if untracked || local_changes {
+            let path = stderr
+                .lines()
+                .find_map(|line| line.strip_prefix('\t'))
+                .map(str::trim)
+                .filter(|path| !path.is_empty());
+            let reason = match (untracked, local_changes, path) {
+                (true, _, Some(path)) => {
+                    format!("ignored or untracked files would be overwritten: {path}")
+                }
+                (true, _, None) => "ignored or untracked files would be overwritten".to_owned(),
+                (false, _, Some(path)) => format!("the working tree has changes: {path}"),
+                (false, _, None) => "the working tree has changes".to_owned(),
+            };
+            return Ok(FastForward::Skipped(reason));
+        }
+    }
+
+    Err(git::failure_reason(&output))
 }
 
 /// Finds the first library that holds a repository by this name.

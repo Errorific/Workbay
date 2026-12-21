@@ -348,10 +348,9 @@ fn commit_file(repository: &Path, file: &str, content: &str, message: &str) {
     git_in(repository, &["commit", "--quiet", "-m", message]);
 }
 
-/// Adds a commit to `remote`'s `main` from a fresh clone, leaving any other
-/// checkout of it behind.
-fn advance_remote(directory: &Path, remote: &Path, clone_name: &str, file: &str, content: &str) {
-    let clone = directory.join(clone_name);
+/// Clones `remote` into a directory under `directory`.
+fn clone_remote(directory: &Path, remote: &Path, name: &str) -> PathBuf {
+    let clone = directory.join(name);
     git_in(
         directory,
         &[
@@ -361,6 +360,13 @@ fn advance_remote(directory: &Path, remote: &Path, clone_name: &str, file: &str,
             clone.to_str().expect("the path is UTF-8"),
         ],
     );
+    clone
+}
+
+/// Adds a commit to `remote`'s `main` from a fresh clone, leaving any other
+/// checkout of it behind.
+fn advance_remote(directory: &Path, remote: &Path, clone_name: &str, file: &str, content: &str) {
+    let clone = clone_remote(directory, remote, clone_name);
     commit_file(&clone, file, content, &format!("add {file}"));
     git_in(&clone, &["push", "--quiet", "origin", "main"]);
 }
@@ -1933,16 +1939,7 @@ fn libraries_update_does_not_overwrite_ignored_files() {
     commit_file(&source, ".gitignore", "secret.txt\n", "ignore secret");
     git_in(&source, &["push", "--quiet", "origin", "main"]);
 
-    let pusher = directory.path().join("alpha-pusher");
-    git_in(
-        directory.path(),
-        &[
-            "clone",
-            "--quiet",
-            remote.to_str().expect("the path is UTF-8"),
-            pusher.to_str().expect("the path is UTF-8"),
-        ],
-    );
+    let pusher = clone_remote(directory.path(), &remote, "alpha-pusher");
     fs::write(pusher.join("secret.txt"), "remote\n").expect("writes the file");
     git_in(&pusher, &["add", "-f", "secret.txt"]);
     git_in(
@@ -1959,11 +1956,113 @@ fn libraries_update_does_not_overwrite_ignored_files() {
 
     assert_eq!(
         stdout,
-        "- alpha fetched; main not updated: ignored files would be overwritten: secret.txt\n1 project: 1 fetched only\n"
+        "- alpha fetched; main not updated: ignored or untracked files would be overwritten: secret.txt\n1 project: 1 fetched only\n"
     );
     assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
     assert_eq!(
         fs::read_to_string(source.join("secret.txt")).expect("reads the ignored file"),
+        "keep me\n"
+    );
+}
+
+#[test]
+fn libraries_update_does_not_overwrite_an_ignored_file_on_a_rename_destination() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    commit_file(&source, ".gitignore", "new.txt\n", "ignore new");
+    commit_file(&source, "old.txt", "old\n", "add old");
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+
+    let pusher = clone_remote(directory.path(), &remote, "alpha-pusher");
+    git_in(&pusher, &["mv", "old.txt", "new.txt"]);
+    git_in(&pusher, &["commit", "--quiet", "-m", "rename old"]);
+    git_in(&pusher, &["push", "--quiet", "origin", "main"]);
+
+    fs::write(source.join("new.txt"), "keep me\n").expect("writes ignored local state");
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: ignored or untracked files would be overwritten: new.txt\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(
+        fs::read_to_string(source.join("old.txt")).expect("reads the tracked file"),
+        "old\n"
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("new.txt")).expect("reads the ignored file"),
+        "keep me\n"
+    );
+}
+
+#[test]
+fn libraries_update_does_not_replace_an_ignored_file_with_a_directory() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    commit_file(&source, ".gitignore", "build\n", "ignore build");
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+
+    let pusher = clone_remote(directory.path(), &remote, "alpha-pusher");
+    fs::create_dir(pusher.join("build")).expect("creates the directory");
+    fs::write(pusher.join("build/out.txt"), "remote\n").expect("writes the file");
+    git_in(&pusher, &["add", "-f", "build/out.txt"]);
+    git_in(&pusher, &["commit", "--quiet", "-m", "add a directory"]);
+    git_in(&pusher, &["push", "--quiet", "origin", "main"]);
+
+    fs::write(source.join("build"), "keep me\n").expect("writes ignored local state");
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: ignored or untracked files would be overwritten: build\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(
+        fs::read_to_string(source.join("build")).expect("reads the ignored file"),
+        "keep me\n"
+    );
+}
+
+#[test]
+fn libraries_update_does_not_replace_an_ignored_directory_with_a_file() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    let source = library.join("alpha");
+    commit_file(&source, ".gitignore", "build/*\n", "ignore build contents");
+    git_in(&source, &["push", "--quiet", "origin", "main"]);
+
+    let pusher = clone_remote(directory.path(), &remote, "alpha-pusher");
+    fs::write(pusher.join("build"), "remote\n").expect("writes the file");
+    git_in(&pusher, &["add", "-f", "build"]);
+    git_in(&pusher, &["commit", "--quiet", "-m", "add a file"]);
+    git_in(&pusher, &["push", "--quiet", "origin", "main"]);
+
+    fs::create_dir(source.join("build")).expect("creates the directory");
+    fs::write(source.join("build/local.txt"), "keep me\n").expect("writes ignored local state");
+    let before = git_stdout(&source, &["rev-parse", "main"]);
+    write_library_config(directory.path(), &[&library]);
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_eq!(
+        stdout,
+        "- alpha fetched; main not updated: ignored or untracked files would be overwritten: build\n1 project: 1 fetched only\n"
+    );
+    assert_eq!(git_stdout(&source, &["rev-parse", "main"]), before);
+    assert_eq!(
+        fs::read_to_string(source.join("build/local.txt")).expect("reads the ignored file"),
         "keep me\n"
     );
 }

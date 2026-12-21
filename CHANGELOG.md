@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   local default branch when safe, including checkouts shadowed by an earlier
   library. A project without an `origin` is skipped. A checkout that is busy,
   dirty, ahead, diverged, has its default branch checked out in another
-  worktree, or whose fast-forward would overwrite ignored files keeps its
+  worktree, or whose fast-forward would overwrite ignored or untracked files keeps its
   branch after the fetch and is reported with the reason. `--library` takes a
   configured library path, may be repeated, and accepts a leading `~`; an
   unconfigured path is an error. The human output is one line per project plus

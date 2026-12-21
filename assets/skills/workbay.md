@@ -155,7 +155,7 @@ then fast-forwarded when safe: the ref moves alone when another branch or a
 detached `HEAD` is checked out, unless another worktree holds that branch, and
 the working tree moves too when the clean default branch is checked out. A
 busy, dirty, ahead, or diverged default branch, one checked out in another
-worktree, or a fast-forward that would overwrite ignored files keeps its branch
+worktree, or a fast-forward that would overwrite ignored or untracked files keeps its branch
 after the fetch, with the reason reported. Update never switches branches,
 stashes, cleans, rebases, or updates submodules. It is the only command that
 writes to a library.
