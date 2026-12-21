@@ -66,7 +66,9 @@ starts at `refs/remotes/origin/<default>` instead of the source's local branch.
 If that ref is absent, including a project with no `origin`, the copy uses the
 source's local branch as before. The source's local branch being ahead, behind,
 diverged, dirty, or checked out elsewhere does not change the choice. `bay add`
-does not fetch; it uses the source's remote-tracking refs as they stand.
+does not fetch `origin` or refresh the source's remote-tracking refs; it uses
+them as they stand. The copy still runs its existing local-only fetch when its
+only remote is `local`.
 
 This narrows the add-by-name decision, which copied the source's local default
 branch snapshot without consulting the remote-tracking ref. The exact copy

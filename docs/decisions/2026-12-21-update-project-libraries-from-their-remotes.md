@@ -52,8 +52,9 @@ How a bay starts from refreshed remote refs is a separate decision; see
 - Pros
   - Fetching is always safe, so every project is reached even when its local
     branch cannot move.
-  - A clean default branch, checked out or not, is brought up to date without
-    switching branches or touching another checkout's work.
+  - A clean default branch can be brought up to date without switching
+    branches, whether it is checked out in the main checkout or not checked out,
+    unless another worktree holds it.
   - Local commits stay in the library and remain reachable through each copy's
     `local` remote.
 - Cons
@@ -67,10 +68,12 @@ How a bay starts from refreshed remote refs is a separate decision; see
 
 Add `bay libraries update` to refresh the checkouts in the configured project
 libraries. It fetches each project's `origin`, then fast-forwards the local
-default branch only when that can be done without disturbing the checkout. A
-branch that is busy, dirty, ahead of or diverged from its remote, checked out in
-another worktree, or whose fast-forward would overwrite ignored or untracked
-files is left where it is after the fetch.
+default branch only when that can be done without disturbing the checkout.
+Updates leave the local default branch where it is after the fetch when the
+project is busy, the default branch is checked out with changes or untracked
+files, the default branch is ahead of or diverged from its remote or checked
+out in another worktree, or the fast-forward would overwrite ignored or
+untracked files.
 
 Updates never switch branches, stash, clean, rebase, or update submodules. A
 project without `origin` is skipped, and a fetch or update failure is reported
@@ -85,9 +88,10 @@ specified in
 - `bay libraries update` is the first command that writes to a project library.
   Other commands remain read-only toward libraries, and agents must not modify
   one by hand.
-- Remote-tracking refs are current for every project with an `origin`, even
-  when a local branch cannot move. A blocked local default branch stays behind
-  until someone resolves it, while the next update still fetches first.
+- Remote-tracking refs are refreshed for every project whose fetch succeeds,
+  even when its local default branch cannot move. A local default branch that
+  cannot be safely fast-forwarded stays where it is until someone resolves it,
+  while the next update still fetches first.
 - Local work in a library checkout is not disturbed: branches are not switched,
   changes are not stashed or discarded, and submodules are not updated. A
   changed submodule pointer leaves the submodule at its old checkout, and a
