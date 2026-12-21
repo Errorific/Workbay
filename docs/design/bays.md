@@ -532,7 +532,8 @@ be added, so consumers must ignore keys they do not recognise.
 ## `bay libraries update [--library <path>]`
 
 `bay libraries update` refreshes the projects in the configured project
-libraries. It is the only command that writes to a library. It discovers
+libraries. The name is plural because its default covers every configured
+library. It is the only command that writes to a library. It discovers
 projects the same way `bay projects` does: immediate children that pass the
 same checkout check, ordered by name and then library order, including
 checkouts shadowed by an earlier library. Missing libraries are skipped and an
@@ -572,11 +573,10 @@ Fast-forwards never switch branches, stash, clean, or rebase. Fetching and
 fast-forwarding run with hooks disabled and submodule recursion off, and
 fast-forwards also leave autostash off. Update does not update submodules, so a
 fast-forward that changes a submodule pointer leaves the submodule checkout
-where it was until it is updated separately. Ignored and untracked files are not
-overwritten; a fast-forward that would collide with one is skipped as fetched
-only. A
-library whose projects carry local commits or a dirty default branch is
-therefore fetched without those local branches moving.
+where it was until it is updated separately. Ignored and untracked files are
+not overwritten; a fast-forward that would collide with one is skipped as
+fetched only. A library whose projects carry local commits or a dirty default
+branch is therefore fetched without those local branches moving.
 
 ### Output
 
@@ -1347,10 +1347,11 @@ These are deliberately absent until something needs them:
   project library, or clones from the URL it is given, and runs no setup.
   `bay libraries update` refreshes library checkouts sequentially and runs no
   configured follow-up commands for projects that received an update, such as
-  a build or setup; that flow is deferred. Libraries can still be maintained
-  by other tooling, `bay add` reads a library whether it is a working area kept
-  by hand or a pristine one, and running a project's setup is not implemented.
-  Nothing about the project list is stored in the manifest.
+  a build or setup; that flow is deferred, as is updating libraries in
+  parallel. Libraries can still be maintained by other tooling, `bay add` reads
+  a library whether it is a working area kept by hand or a pristine one, and
+  running a project's setup is not implemented. Nothing about the project list
+  is stored in the manifest.
 - **Status scanning beyond projects.** `bay status` inspects the projects in a
   bay and nothing else, so it says nothing about files in the bay root or in a
   directory that holds no git checkout. Those are scratch space by assumption
