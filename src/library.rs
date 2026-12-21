@@ -653,6 +653,43 @@ enum FastForward {
     Skipped(String),
 }
 
+/// Recognises Git's refusals for working-tree files its merge would overwrite.
+///
+/// Returns whether the refusal was about untracked or ignored files and the
+/// first listed path, when there is one.
+fn fast_forward_refusal(stderr: &str) -> Option<(bool, Option<&str>)> {
+    const UNTRACKED: &str =
+        "error: The following untracked working tree files would be overwritten by merge:";
+    const DIRECTORIES: &str =
+        "error: Updating the following directories would lose untracked files in them:";
+    const LOCAL_CHANGES: &str =
+        "error: Your local changes to the following files would be overwritten by merge:";
+
+    let mut kind = None;
+    let mut path = None;
+    let mut listing_paths = false;
+    for line in stderr.lines() {
+        if line == UNTRACKED || line == DIRECTORIES {
+            kind = Some(true);
+            listing_paths = true;
+        } else if line == LOCAL_CHANGES {
+            kind = Some(false);
+            listing_paths = true;
+        } else if listing_paths {
+            match line.strip_prefix('\t') {
+                Some(candidate) => {
+                    if path.is_none() && !candidate.is_empty() {
+                        path = Some(candidate);
+                    }
+                }
+                None => listing_paths = false,
+            }
+        }
+    }
+
+    kind.map(|untracked| (untracked, path))
+}
+
 /// Fast-forwards the branch that is checked out to `remote_ref`.
 ///
 /// The branch is already known to be an ancestor of the remote reference and
@@ -683,29 +720,18 @@ fn fast_forward_checked_out(path: &Path, remote_ref: &str) -> Result<FastForward
     }
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if output.status.code() == Some(1) {
-        let untracked = stderr
-            .contains("untracked working tree files would be overwritten by merge")
-            || stderr.contains("directories would lose untracked files in them");
-        let local_changes = stderr
-            .contains("Your local changes to the following files would be overwritten by merge");
-
-        if untracked || local_changes {
-            let path = stderr
-                .lines()
-                .find_map(|line| line.strip_prefix('\t'))
-                .map(str::trim)
-                .filter(|path| !path.is_empty());
-            let reason = match (untracked, local_changes, path) {
-                (true, _, Some(path)) => {
-                    format!("ignored or untracked files would be overwritten: {path}")
-                }
-                (true, _, None) => "ignored or untracked files would be overwritten".to_owned(),
-                (false, _, Some(path)) => format!("the working tree has changes: {path}"),
-                (false, _, None) => "the working tree has changes".to_owned(),
-            };
-            return Ok(FastForward::Skipped(reason));
-        }
+    if output.status.code() == Some(1)
+        && let Some((untracked, path)) = fast_forward_refusal(&stderr)
+    {
+        let reason = match (untracked, path) {
+            (true, Some(path)) => {
+                format!("ignored or untracked files would be overwritten: {path}")
+            }
+            (true, None) => "ignored or untracked files would be overwritten".to_owned(),
+            (false, Some(path)) => format!("the working tree has changes: {path}"),
+            (false, None) => "the working tree has changes".to_owned(),
+        };
+        return Ok(FastForward::Skipped(reason));
     }
 
     Err(git::failure_reason(&output))
@@ -1431,6 +1457,34 @@ mod tests {
                     },
                 ],
             })
+        );
+    }
+
+    #[test]
+    fn fast_forward_refusals_are_recognised_by_header_and_keep_path_spacing() {
+        assert_eq!(
+            fast_forward_refusal(
+                "error: The following untracked working tree files would be overwritten by merge:\n\t  spaced name  \nPlease move or remove them before you merge.\nAborting\n"
+            ),
+            Some((true, Some("  spaced name  ")))
+        );
+        assert_eq!(
+            fast_forward_refusal(
+                "error: Updating the following directories would lose untracked files in them:\n\tbuild\n\nAborting\n"
+            ),
+            Some((true, Some("build")))
+        );
+        assert_eq!(
+            fast_forward_refusal(
+                "error: Your local changes to the following files would be overwritten by merge:\n\tfile.txt\nPlease commit your changes or stash them before you merge.\nAborting\n"
+            ),
+            Some((false, Some("file.txt")))
+        );
+        assert_eq!(
+            fast_forward_refusal(
+                "fatal: something mentioning untracked working tree files\n\tfile\n"
+            ),
+            None
         );
     }
 
