@@ -4,8 +4,8 @@ date: 2026-12-21
 status: accepted
 references:
   - 2026-11-25-add-projects-by-name-from-project-libraries.md
+  - 2026-12-21-copy-added-projects-from-the-remote-default-branch.md
   - ../design/bays.md
-  - ../design/configuration.md
 superseded_by: null
 ---
 
@@ -13,18 +13,15 @@ superseded_by: null
 
 ## Context
 
-Project libraries are the local source `bay add <name>` copies projects from.
-Until now `bay` only read them: `bay projects` listed their checkouts and
-`bay add` copied one into a bay. Bays therefore started on whatever commit a
-library checkout last held, and keeping libraries current was left to other
-tooling.
+Project libraries are local directories of checkouts that `bay add` copies and
+`bay projects` lists. `bay` has only read them, leaving it to people or other
+tooling to keep their remote-tracking refs current. A library checkout is not
+necessarily clean, checked out on its default branch, or at the same commit as
+its remote. Refreshing a library must make progress without disturbing work in
+any of its checkouts.
 
-A library is normally a directory of checkouts maintained by tooling or by
-hand, such as `~/src`. Its checkouts are not necessarily clean, checked out on
-their default branch, or at the same commit as their remote. Refreshing them
-must not disturb work in a checkout, and a bay added after an update should
-start from a clean remote default branch rather than from local commits that
-belong to the library.
+How a bay starts from refreshed remote refs is a separate decision; see
+[Copy added projects from the remote default branch](2026-12-21-copy-added-projects-from-the-remote-default-branch.md).
 
 ## Options Considered
 
@@ -34,8 +31,8 @@ belong to the library.
   - One obvious git command per project.
   - Updates whatever branch a person is working on.
 - Cons
-  - Switches nothing, so a checkout on a feature branch would update the wrong
-    branch, and local commits would be merged or rebased into it.
+  - Switches nothing, so a checkout on a feature branch updates the wrong
+    branch, and local commits can be merged or rebased into it.
   - A dirty or busy checkout makes `git pull` fail or require stashing.
   - Changing the checked-out branch's history is the wrong job for a library
     refresh.
@@ -44,51 +41,43 @@ belong to the library.
 
 - Pros
   - Safe in every checkout state and needs no branch decision.
-  - Gives `bay add` fresh remote-tracking refs to copy from.
+  - Refreshes the remote-tracking refs for every project.
 - Cons
   - Leaves a pristine library's local default branch behind its remote.
   - A person looking at a library checkout sees a stale branch until they pull
     or switch themselves.
 
-### Fetch always, fast-forward the default branch when safe, and copy from the remote default
+### Fetch always, then fast-forward the default branch when safe
 
 - Pros
   - Fetching is always safe, so every project is reached even when its local
     branch cannot move.
   - A clean default branch, checked out or not, is brought up to date without
     switching branches or touching another checkout's work.
-  - `bay add` copies the remote default when one is recorded, so a checkout
-    left behind, ahead, or dirty still produces a clean bay at the fetched
-    remote commit.
-  - Local commits stay in the library and remain reachable through the copy's
+  - Local commits stay in the library and remain reachable through each copy's
     `local` remote.
 - Cons
-  - A project can be fetched without its local branch moving, which needs a
+  - A project can be fetched without its default branch moving, which needs a
     clear report.
-  - Copying from the remote default ignores local commits in the library; they
-    are preserved in the source but do not appear in a new bay.
   - Fast-forwarding a superproject with a changed submodule pointer leaves the
     submodule at its old checkout unless it is updated separately.
+  - More checkout states must be recognised before a branch is safe to move.
 
 ## Decision
 
 Add `bay libraries update` to refresh the checkouts in the configured project
-libraries. It fetches each project's `origin` and fast-forwards its local
-default branch only when that can be done without switching branches or
-disturbing unfinished work, other checkouts, ignored files, or diverged
-commits. A project whose branch cannot move keeps the fetch and is reported
-with the reason; failures are reported across the whole run and make the
-command exit nonzero.
+libraries. It fetches each project's `origin`, then fast-forwards the local
+default branch only when that can be done without disturbing the checkout. A
+branch that is busy, dirty, ahead of or diverged from its remote, checked out in
+another worktree, or whose fast-forward would overwrite ignored or untracked
+files is left where it is after the fetch.
 
-`bay add` by name keeps its copy behavior, but when `origin` has the default
-branch, the copy starts its local default branch at the remote-tracking ref
-instead of the source's local branch. Without that ref it falls back to the
-source's local branch. This narrows the earlier add-by-name decision, which
-copied the source's local default branch without consulting the remote-tracking
-ref.
-
-The command syntax, per-project update conditions, output, JSON fields, and
-deferred extensions are specified in
+Updates never switch branches, stash, clean, rebase, or update submodules. A
+project without `origin` is skipped, and a fetch or update failure is reported
+along with all other projects before the command exits nonzero. Fetched-only,
+up-to-date, and skipped results are reported but do not fail the run. The
+command syntax, per-project conditions, statuses, output, and JSON fields are
+specified in
 [the bay design](../design/bays.md#bay-libraries-update---library-path).
 
 ## Consequences
@@ -96,14 +85,12 @@ deferred extensions are specified in
 - `bay libraries update` is the first command that writes to a project library.
   Other commands remain read-only toward libraries, and agents must not modify
   one by hand.
-- Bays added after an update start at the fetched remote default whenever one
-  exists, even if the library checkout is dirty, on another branch, ahead, or
-  diverged. A library's unpushed commits no longer leak into a new bay's pull
-  request, but they also do not travel with `bay add` unless fetched from the
-  copy's `local` remote.
-- A project that cannot be updated safely is left where it is after its fetch.
-  The next update still sees its old local branch until someone resolves it,
-  while the remote-tracking refs are current.
-- Updating a project whose commits change a submodule pointer does not update
-  the submodule. A subsequent `bay add` refuses the mismatched submodule as it
-  does today; the library needs the submodule updated or checked out cleanly.
+- Remote-tracking refs are current for every project with an `origin`, even
+  when a local branch cannot move. A blocked local default branch stays behind
+  until someone resolves it, while the next update still fetches first.
+- Local work in a library checkout is not disturbed: branches are not switched,
+  changes are not stashed or discarded, and submodules are not updated. A
+  changed submodule pointer leaves the submodule at its old checkout, and a
+  subsequent `bay add` refuses the mismatch as it does today.
+- One failing project does not stop the rest of the run. Every project is
+  reported, followed by a nonzero exit if any fetch or update failed.

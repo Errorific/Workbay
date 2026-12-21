@@ -6,6 +6,7 @@ references:
   - 2026-11-13-store-user-configuration-in-xdg-toml.md
   - 2026-11-30-treat-a-branch-as-stored.md
   - 2026-12-09-install-shell-integration-as-a-wrapper.md
+  - 2026-12-21-copy-added-projects-from-the-remote-default-branch.md
   - 2026-12-21-update-project-libraries-from-their-remotes.md
   - ../design/bays.md
   - ../design/configuration.md

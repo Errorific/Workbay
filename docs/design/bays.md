@@ -376,7 +376,8 @@ to that remote-tracking commit, not the source's local commit. The source may
 be behind, ahead, dirty, or diverged from its remote; the bay starts from what
 the library last fetched. Unpushed local commits stay in the source and can be
 fetched into the bay from its `local` remote. When `origin` has no such ref, the
-branch is taken from the local checkout as before.
+branch is taken from the local checkout as before. See
+[Copy added projects from the remote default branch](../decisions/2026-12-21-copy-added-projects-from-the-remote-default-branch.md).
 
 Dropping the inherited branches matters because they belong to whatever was
 being done in that checkout. Kept, they would present another task's work as the
