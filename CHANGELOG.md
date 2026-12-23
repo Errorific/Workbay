@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-21
-
 ### Added
 
 - `bay libraries update [--library <path>] [--json]` fetches every project
@@ -24,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `status`, and `reason`, and fetch or update failures still print the full
   report before exiting nonzero. Update runs sequentially and never switches
   branches, stashes, cleans, rebases, or updates submodules.
+
+### Changed
+
+- `bay add <name>` now starts a copied project's local default branch at the
+  fetched `refs/remotes/origin/<default>` commit when `origin` has that branch,
+  instead of copying the library checkout's local default branch. The source is
+  unchanged and its unpushed commits remain recoverable through the copy's
+  `local` remote. Without an `origin` ref the copy keeps using the local branch.
+
+## [0.3.0] - 2026-12-21
+
+### Added
+
 - `bay prune [--days <N>] [--dry-run]` permanently removes archived bays that
   were archived more than the retention period ago. Retention comes from the
   `archive_retention_days` setting, which defaults to 30 days and is reported by
@@ -50,11 +61,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `bay add <name>` now starts a copied project's local default branch at the
-  fetched `refs/remotes/origin/<default>` commit when `origin` has that branch,
-  instead of copying the library checkout's local default branch. The source is
-  unchanged and its unpushed commits remain recoverable through the copy's
-  `local` remote. Without an `origin` ref the copy keeps using the local branch.
 - The command reference is split so the `workbay` guide stays under the 20 KiB
   output cap. Setup and maintenance commands (`bay config`, `bay skills`, `bay
   shell init`, and `bay cd`) move to a guide-only `workbay-admin` skill, reached
