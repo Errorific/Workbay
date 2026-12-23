@@ -14,7 +14,9 @@ pub mod repo;
 mod git;
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
@@ -70,6 +72,11 @@ pub enum Command {
         /// Render the projects as JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Update the projects in the configured project libraries
+    Libraries {
+        #[command(subcommand)]
+        command: LibrariesCommand,
     },
     /// Move the shell into a bay
     ///
@@ -172,6 +179,19 @@ pub enum Command {
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LibrariesCommand {
+    /// Fetch and fast-forward the projects in the configured project libraries
+    Update {
+        /// Update only this configured project library, repeating for more
+        #[arg(long, value_name = "PATH")]
+        library: Vec<PathBuf>,
+        /// Render the update report as JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -381,6 +401,38 @@ impl Cli {
                     println!("{}", listing.describe(env::var_os("HOME")));
                 }
             }
+            Command::Libraries { command } => match command {
+                LibrariesCommand::Update { library, json } => {
+                    let resolved = config::load()?;
+                    let configured = resolved.config.absolute_project_library()?;
+                    let libraries = select_libraries(configured, &library, env::var_os("HOME"))?;
+                    let mut stdout = std::io::stdout().lock();
+                    let mut output_open = true;
+                    let report = library::update(&libraries, |project| {
+                        if !json
+                            && output_open
+                            && writeln!(stdout, "{}", project.describe()).is_err()
+                        {
+                            output_open = false;
+                        }
+                    })?;
+
+                    if json {
+                        let text = report.to_json()?;
+                        let _ = writeln!(stdout, "{text}");
+                    } else if output_open {
+                        let _ = writeln!(stdout, "{}", report.describe());
+                    }
+
+                    let failed = report.failed_count();
+                    if failed > 0 {
+                        return Err(Error::ProjectUpdateFailed {
+                            failed,
+                            total: report.projects.len(),
+                        });
+                    }
+                }
+            },
             Command::Cd { slug } => {
                 // A name is validated before anything else, as it is by every
                 // command that takes one.
@@ -643,6 +695,45 @@ impl Cli {
 
         Ok(())
     }
+}
+
+/// Narrows the configured project libraries to the ones chosen on the command
+/// line, keeping the order the configuration lists them in.
+///
+/// A `--library` value uses the same path syntax as a configuration path and
+/// must name a configured library. Naming one that is not configured is an
+/// error rather than an empty run, because a mistyped path would otherwise
+/// look like an update that had nothing to do.
+fn select_libraries(
+    configured: &[PathBuf],
+    requested: &[PathBuf],
+    home: Option<OsString>,
+) -> Result<Vec<PathBuf>, Error> {
+    if requested.is_empty() {
+        return Ok(configured.to_vec());
+    }
+
+    let mut selected: Vec<PathBuf> = Vec::new();
+    for value in requested {
+        let path = config::setting_path(value.clone(), "--library", home.clone())?;
+        if !path.is_absolute() {
+            return Err(Error::NoHomeForSetting {
+                setting: "--library",
+            });
+        }
+        if !configured.contains(&path) {
+            return Err(Error::ProjectLibraryNotConfigured { path });
+        }
+        if !selected.contains(&path) {
+            selected.push(path);
+        }
+    }
+
+    Ok(configured
+        .iter()
+        .filter(|library| selected.contains(library))
+        .cloned()
+        .collect())
 }
 
 /// Takes the shell out of a bay that `bay close` archived from under it.

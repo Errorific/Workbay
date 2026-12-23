@@ -37,12 +37,14 @@ Workbay manages two kinds of directory: bays and the archive.
 
 `bay add` populates a bay either by cloning a project from its remote URL or by
 copying a checkout from one of the project libraries, each a local directory of
-checkouts. A library is read the same way whether it is a working area or kept
-pristine by other tooling. Each project is a full checkout with its own refs,
-stash, and config, so every bay can check out `main` at the same time and no git
-state is shared between bays. A copy shares file data with the checkout it came
-from through the filesystem's copy-on-write support, and records that checkout as
-a `local` remote while `origin` stays the project's real remote.
+checkouts. `bay libraries update` fetches every checkout that has an `origin`
+and fast-forwards its local default branch when that is safe; other commands
+read libraries without changing them. Each project is a full checkout with its own
+refs, stash, and config, so every bay can check out `main` at the same time and
+no git state is shared between bays. A copy shares file data with the checkout
+it came from through the filesystem's copy-on-write support, starts its default
+branch at the fetched origin commit when one exists, and records the source
+checkout as a `local` remote while `origin` stays the project's real remote.
 
 Inside a bay, agents work across projects freely. Branches created in a bay
 exist only there until they are pushed, which makes closing a bay the dangerous
@@ -61,10 +63,11 @@ The major responsibilities are:
   [Configuration](docs/design/configuration.md).
 - **Project** -- validates a repository URL, derives the directory name from
   it, and clones the repository into a bay.
-- **Project library** -- finds a project by name in the configured libraries or
+- **Project library** -- finds a project by name in the configured libraries,
   lists the projects they hold, checks that git agrees an entry is a checkout of
-  its own, and copies a project into a bay without the source's branches,
-  stashes, or ignored files. See [Bays](docs/design/bays.md).
+  its own, copies a project into a bay from its origin default when available,
+  and updates libraries by fetching and fast-forwarding their checkouts. See
+  [Bays](docs/design/bays.md).
 - **Bay** -- a task's directory, with operations to create it, list the bays,
   report one, add projects to it, archive it, restore it, and prune expired
   archives. The commands that act on one bay target it by slug or by the working
@@ -100,6 +103,10 @@ The major responsibilities are:
   clone whatever the caller can reach rather than a remote. A project on this
   machine is added by name from a project library, which copies the checkout
   and inherits its remotes, warning when it has none of its own.
+- **Libraries are updated only by `bay libraries update`.** It fetches every
+  checkout with an `origin` and fast-forwards an existing local default branch
+  only when that is safe, never switching branches, stashing, cleaning, or
+  rebasing. Other commands read libraries without writing to them.
 - **Close archives, it doesn't delete.** A bug in the safety check should cost a
   restore, not lost work. Deleting an archive is a separate explicit decision,
   made by `bay prune` under the retention policy.

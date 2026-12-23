@@ -113,10 +113,11 @@ const TEMPLATE: &str = "\
 # asked for directly.
 # check_installed_skills = false
 #
-# Directories searched when bay add is given a project name instead of a URL.
-# Entries are searched in the order written and only their immediate children
-# are considered, so a project is found at <path>/<name>. A leading ~ expands
-# to the home directory; relative paths are rejected. Defaults to nowhere.
+# Directories searched when bay add is given a project name instead of a URL,
+# listed by bay projects, and refreshed by bay libraries update. Entries are
+# searched in the order written and only their immediate children are
+# considered, so a project is found at <path>/<name>. A leading ~ expands to the
+# home directory; relative paths are rejected. Defaults to nowhere.
 # [[project_library]]
 # path = \"~/src\"
 ";

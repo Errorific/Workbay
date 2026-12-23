@@ -4,8 +4,8 @@ A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
 command targets a bay, and how `bay create`, `bay add`, `bay projects`,
-`bay list`, `bay cd`, `bay status`, `bay close`, `bay restore` and `bay prune`
-work.
+`bay libraries update`, `bay list`, `bay cd`, `bay status`, `bay close`,
+`bay restore` and `bay prune` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -333,12 +333,15 @@ The project is then copied rather than cloned:
    checkouts outside it. `git worktree prune` keeps them while those checkouts
    still exist, so the directory is removed.
 7. Switch to the project's default branch, discarding tracked modifications,
-   with the repository's hooks disabled and submodules left alone. The copy
-   carries the source's hooks, and `switch` and `update-ref` run them, so a hook
-   installed for the source could abort the copy. It also carries
-   `submodule.recurse`, which would make the switch update submodules, possibly
-   over the network, and would hide one that disagrees with the branch. The
-   hooks stay in the copy and run normally afterwards.
+   with the repository's hooks disabled and submodules left alone. When
+   `origin` has a ref for that branch, the copy's local branch starts at the
+   remote-tracking commit instead of the source's local branch; otherwise it
+   uses the local branch copied from the source. The copy carries the source's
+   hooks, and `switch` and `update-ref` run them, so a hook installed for the
+   source could abort the copy. It also carries `submodule.recurse`, which
+   would make the switch update submodules, possibly over the network, and
+   would hide one that disagrees with the branch. The hooks stay in the copy
+   and run normally afterwards.
 8. Delete the source's other local branches, any stash, and the reflogs that
    would reference them.
 9. Clean anything untracked left inside the entries that were copied, including
@@ -367,6 +370,14 @@ The default branch is `refs/remotes/origin/HEAD` when the branch it names exists
 locally or on `origin`, then local `main`, then local `master`, and otherwise an
 error. Nothing consults the remote, so this reads what the checkout already
 knows, and a stale record falls through to the fallbacks.
+
+When `origin` has a ref for the chosen branch, the copy's local branch is reset
+to that remote-tracking commit, not the source's local commit. The source may
+be behind, ahead, dirty, or diverged from its remote; the bay starts from what
+the library last fetched. Unpushed local commits stay in the source and can be
+fetched into the bay from its `local` remote. When `origin` has no such ref, the
+branch is taken from the local checkout as before. See
+[Copy added projects from the remote default branch](../decisions/2026-12-21-copy-added-projects-from-the-remote-default-branch.md).
 
 Dropping the inherited branches matters because they belong to whatever was
 being done in that checkout. Kept, they would present another task's work as the
@@ -518,6 +529,117 @@ the library, rendered lossily when it is not valid UTF-8. `shadowed_by` is
 present only on a shadowed entry and holds the path of the earlier library's
 checkout that `bay add` uses. An empty listing is `{"projects": []}`. Fields may
 be added, so consumers must ignore keys they do not recognise.
+
+## `bay libraries update [--library <path>]`
+
+`bay libraries update` refreshes the projects in the configured project
+libraries. The name is plural because its default covers every configured
+library. It is the only command that writes to a library. It discovers
+projects the same way `bay projects` does: immediate children that pass the
+same checkout check, ordered by name and then library order, including
+checkouts shadowed by an earlier library. Missing libraries are skipped and an
+unreadable library is an error. Projects are processed sequentially, in that
+order.
+
+`--library <path>` restricts the run to configured libraries. The value accepts
+the same path syntax as a configuration path, so a leading `~` expands, and may
+be repeated; the selected libraries keep the order the configuration lists
+them in. A path that is not configured is an error rather than an empty run. No
+libraries configured, or none holding a project, reports
+`No projects in the configured project libraries`.
+
+Each project is updated independently and contributes one result:
+
+- A project with no `origin` remote is skipped, because there is nothing to
+  fetch from.
+- `origin` is always fetched first, before any branch is considered. A fetch
+  failure fails that project and the run continues with the rest.
+- The default branch is resolved the same way the copy for `bay add` resolves
+  it. If `origin` has no ref for that branch, or the checkout has no local
+  branch of that name, the fetch stands and the project is reported as fetched
+  only.
+- A local default branch already at the remote-tracking commit is up to date.
+- A local default branch ahead of or diverged from `origin` is left alone and
+  reported as fetched only, with which of those it is.
+- A local default branch behind `origin` is fast-forwarded when safe. If the
+  project is in the middle of an operation, the default branch is checked out
+  with changes or untracked files, or the fast-forward would overwrite ignored
+  or untracked files, only the fetch is kept and the reason is reported. If another branch
+  or a detached `HEAD` is checked out, only the local default ref moves, leaving
+  that checkout untouched, unless another worktree has the default branch
+  checked out. If the default branch is checked out cleanly, the working tree
+  is fast-forwarded too.
+
+Fast-forwards never switch branches, stash, clean, or rebase. Fetching and
+fast-forwarding run with hooks disabled and submodule recursion off, and
+fast-forwards also leave autostash off. Update does not update submodules, so a
+fast-forward that changes a submodule pointer leaves the submodule checkout
+where it was until it is updated separately. Ignored and untracked files are
+not overwritten; a fast-forward that would collide with one is skipped as
+fetched only. A library whose projects carry local commits or a dirty default
+branch is therefore fetched without those local branches moving.
+
+### Output
+
+One line reports each project as it finishes, followed by a summary:
+
+```console
+$ bay libraries update
+✓ alpha updated (main)
+✓ beta already up to date (main)
+- gamma fetched; main not updated: the working tree has changes
+- delta skipped: no origin remote
+4 projects: 1 updated, 1 up to date, 1 fetched only, 1 skipped
+```
+
+A skipped project names the reason (`no origin remote`), and a failed project
+names git's explanation. The summary counts projects in each result, omitting
+zero counts.
+
+A fetch or update failure does not stop the run: every project is reported,
+the report and summary are printed, and the command then exits nonzero with
+`bay: update failed for <failed> of <total> projects` on stderr. Updated, up to
+date, fetched-only, and skipped projects all exit 0. Configuration and argument
+errors, such as an unconfigured `--library` path, print nothing to stdout.
+
+### JSON
+
+`--json` prints the same results as a `projects` array:
+
+```json
+{
+  "projects": [
+    {
+      "name": "alpha",
+      "path": "/home/woba/src/alpha",
+      "branch": "main",
+      "status": "updated"
+    },
+    {
+      "name": "gamma",
+      "path": "/home/woba/src/gamma",
+      "branch": "main",
+      "status": "fetched",
+      "reason": "the working tree has changes"
+    },
+    {
+      "name": "delta",
+      "path": "/home/woba/other/delta",
+      "status": "skipped",
+      "reason": "no origin remote"
+    }
+  ]
+}
+```
+
+`name` is the project's directory name. `path` is the absolute checkout path,
+rendered lossily when it is not valid UTF-8. `branch` is present when the
+default branch was resolved. `status` is one of `updated`, `up_to_date`,
+`fetched`, `skipped`, or `failed`. `reason` is present for fetched, skipped,
+and failed projects. Fields may be added, so consumers must ignore keys they do
+not recognise. A partial failure still prints this report before the nonzero
+exit. See
+[Update project libraries from their remotes](../decisions/2026-12-21-update-project-libraries-from-their-remotes.md).
 
 ## `bay list [--archived]`
 
@@ -1219,14 +1341,18 @@ These are deliberately absent until something needs them:
   filters the listing themselves. Matching names or paths waits until the
   listing is used enough to show what the filter needs to cover.
 - **Choosing a library or a shadowed project.** `bay add <name>` always copies
-  from the first library that holds the name. A shadowed checkout is listed but
-  cannot be targeted yet, and library entries have no names, only paths.
-- **Project setup, and keeping a library pristine.** `bay add` copies from a
+  from the first library that holds the name. `bay libraries update --library
+  <path>` selects libraries for updates by configured path, but library entries
+  have no names, and a shadowed checkout cannot be targeted for `bay add`.
+- **Project setup, and configured follow-up actions.** `bay add` copies from a
   project library, or clones from the URL it is given, and runs no setup.
-  Keeping a library up to date and pristine, with something like ghorg, is left
-  to other tooling; `bay add` reads a library whether it is a working area kept
-  by hand or a pristine one, and running a project's setup is not implemented.
-  Nothing about the project list is stored in the manifest.
+  `bay libraries update` refreshes library checkouts sequentially and runs no
+  configured follow-up commands for projects that received an update, such as
+  a build or setup; that flow is deferred, as is updating libraries in
+  parallel. Libraries can still be maintained by other tooling, `bay add` reads
+  a library whether it is a working area kept by hand or a pristine one, and
+  running a project's setup is not implemented. Nothing about the project list
+  is stored in the manifest.
 - **Status scanning beyond projects.** `bay status` inspects the projects in a
   bay and nothing else, so it says nothing about files in the bay root or in a
   directory that holds no git checkout. Those are scratch space by assumption

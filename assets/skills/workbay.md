@@ -12,8 +12,8 @@ Closing a bay moves its directory into `<root>/.archive`.
 ## How this skill fits
 
 This is the reference for the `bay` commands used to operate a bay: creating
-one, adding projects, checking status, closing or restoring it, and pruning the
-archive.
+one, adding projects, checking status, closing or restoring it, updating
+project libraries, and pruning the archive.
 
 `working-in-a-bay` is a separate skill about conduct inside a bay: which
 projects the task needs, how to add them, and what not to do to the bay you are
@@ -59,6 +59,7 @@ renamed or removed.
 | `bay create [slug] [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
 | `bay add <url\|name> [slug]` | Add a project to a bay |
 | `bay projects` | List the projects in the configured project libraries |
+| `bay libraries update [--library <path>]` | Refresh projects in the configured project libraries |
 | `bay list [--archived]` | List live or archived bays |
 | `bay cd <slug>` | Move the shell into a bay (see `workbay-admin`) |
 | `bay status [slug]` | Report what a bay holds that exists nowhere else |
@@ -125,9 +126,11 @@ the name of a project in a configured library.
 - The project's directory is named after the last path segment of the URL with a
   trailing `.git` removed.
 - A name is copied from the first configured library that holds it. The copy
-  starts on the project's default branch with nothing uncommitted, keeps the
-  source's `origin`, and gains a `local` remote pointing at the source. The
-  source's other branches, stashes, and ignored files are not copied.
+  starts on the project's default branch with nothing uncommitted, at the
+  fetched `origin` default commit when `origin` has that branch and at the
+  local branch otherwise. It keeps the source's `origin` and gains a `local`
+  remote pointing at the source. The source's other branches, stashes, and
+  ignored files are not copied.
 - A clone gets `origin` set to the URL.
 - An existing directory or file at the project's path is an error.
 - No project setup runs. Initialise submodules and install dependencies as the
@@ -142,6 +145,27 @@ libraries are skipped; unreadable ones are errors. Entries pass the same
 checkout check `bay add` uses. A later duplicate is kept, marked
 `(shadowed by <path>)` with the path `bay add` copies. `--json` reports
 `projects` entries with `name`, `path`, and `shadowed_by` when shadowed.
+
+### `bay libraries update [--library <path>]`
+
+Refreshes every project in the configured libraries, sequentially and including
+shadowed checkouts. Missing libraries are skipped; unreadable ones are errors.
+Each project with an `origin` is fetched first. Its local default branch is
+then fast-forwarded when safe: the ref moves alone when another branch or a
+detached `HEAD` is checked out, unless another worktree holds that branch, and
+the working tree moves too when the clean default branch is checked out. A
+busy, dirty, ahead, or diverged default branch, one checked out in another
+worktree, or a fast-forward that would overwrite ignored or untracked files keeps its branch
+after the fetch, with the reason reported. Update never switches branches,
+stashes, cleans, rebases, or updates submodules. It is the only command that
+writes to a library.
+
+`--library <path>` restricts the run to configured libraries and may be
+repeated; a leading `~` expands and an unconfigured path is an error. One line
+reports each project as it finishes, followed by a summary; `--json` collects
+`projects` with `name`, `path`, `branch` when known, `status` (`updated`,
+`up_to_date`, `fetched`, `skipped`, or `failed`), and `reason` when applicable.
+Failures print the full report and then exit nonzero.
 
 ### `bay list [--archived]`
 
@@ -271,7 +295,8 @@ retention period.
 ## Rules that keep work safe
 
 - Never write files directly into a project library, a bay you are not working
-  in, or anything under `.archive`. Change a bay through `bay`.
+  in, or anything under `.archive`. Change a library only with `bay libraries
+  update`, and a bay through `bay`.
 - Never edit `workbay.json` or a bay's `AGENTS.md`. `bay` owns both, and the
   manifest is what makes a directory a bay.
 - Never delete, move, or rename a bay directory by hand. A bay is its directory,

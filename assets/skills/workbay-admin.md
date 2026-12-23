@@ -56,9 +56,9 @@ path = "~/src"
   stubs in the default store and warn about each one that is not the bundled
   stub. It governs only that automatic check: the `bay skills` commands are
   asked for directly, so they read and write the store whatever it says.
-- Each `project_library` is a directory of project checkouts. A library is a
-  read-only source: `bay` never writes to one, and only its immediate children
-  are searched.
+- Each `project_library` is a directory of project checkouts. `bay libraries
+  update` is the only command that writes to one, and only its immediate
+  children are searched.
 - `init` writes a commented starter file and refuses when one already exists.
 - `show` reports the effective configuration and the file it came from, marking
   every setting `(set)` when the file named it and `(default)` when it did not.

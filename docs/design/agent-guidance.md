@@ -14,7 +14,8 @@ that starts there:
 - `workbay.json` is bay state; project checkouts sit beside it.
 - Notes and scratch output belong in the bay root; project work belongs in the
   project checkouts.
-- Do not write to a project library, another bay, or the archive.
+- Do not modify a project library, another bay, or the archive by hand;
+  `bay libraries update` is the only command that writes to a library.
 - Project instructions apply inside their project.
 - Load the `working-in-a-bay` skill with `bay skills get working-in-a-bay`, which
   is the playbook for working here; the `workbay` skill documents the commands
@@ -39,7 +40,7 @@ guide only:
 
 | Skill | Kind | Covers |
 |---|---|---|
-| `workbay` | Reference for operating a bay (stub) | Every command for creating, adding to, checking, closing, restoring, and pruning a bay, how a command finds its bay, the `bay skills get` entry point to the other guides, and the rules that keep work safe |
+| `workbay` | Reference for operating a bay (stub) | Every command for creating, adding to, checking, closing, restoring, and pruning a bay, updating project libraries, how a command finds its bay, the `bay skills get` entry point to the other guides, and the rules that keep work safe |
 | `working-in-a-bay` | Conduct inside a bay (stub) | Orienting in the bay, deciding which projects the task needs, adding them, working, and handing off without closing the bay or pruning the archive |
 | `workbay-admin` | Guide with no stub | Configuration, skill store management, shell integration, and `bay cd` |
 

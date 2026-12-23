@@ -140,6 +140,7 @@ The initial command set:
 | `bay create [slug] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
 | `bay projects` | List the projects in the configured project libraries |
+| `bay libraries update [--library <path>]` | Fetch and fast-forward projects in the configured project libraries |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
 | `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
@@ -159,7 +160,9 @@ that exist, so a bay can be found without already knowing its name. `bay project
 lists the checkouts in the configured project libraries, so a project name for
 `bay add` can be found without listing those directories by hand. `bay add`
 either clones from the URL it is given or copies a checkout from a project
-library; keeping a library pristine and running a project's setup are not
+library, starting from the project's fetched remote default when one exists.
+`bay libraries update` refreshes those libraries by fetching every project and
+fast-forwarding its default branch when safe. Running a project's setup is not
 implemented yet. `bay status` reports the bay it targets, its manifest, and what
 each of its projects holds that exists nowhere else: uncommitted and untracked
 files, stashes, branches with commits on no remote, a detached `HEAD`, and a
@@ -214,8 +217,10 @@ $ bay add daily-note-calendar fix-retry
 
 The copy shares its file data with that checkout, starts on the project's
 default branch with nothing uncommitted, and keeps the checkout's `origin` while
-adding a `local` remote that points back at it. Only the immediate children of
-each configured library are searched.
+adding a `local` remote that points back at it. When `origin` has that branch,
+the copy starts at `origin`'s last fetched commit even if the library's local
+branch is behind, ahead, or diverged; unpushed local commits stay in the
+library. Only the immediate children of each configured library are searched.
 
 `bay projects` lists every checkout in the configured libraries and where it
 lives. Rows are ordered by name and then by library order, so the row `bay add`
@@ -232,6 +237,26 @@ $ bay projects
 
 3 projects
 ```
+
+`bay libraries update` refreshes those checkouts. Each project with an `origin`
+is fetched, and its local default branch is fast-forwarded when safe, including
+checkouts shadowed by an earlier library. A checkout that is busy, dirty, ahead,
+or diverged is left on its branch after the fetch and reported with the reason.
+`--library <path>` restricts the run to one configured library and can be
+repeated; a leading `~` expands and an unconfigured path is an error:
+
+```console
+$ bay libraries update
+✓ alpha updated (main)
+✓ beta already up to date (main)
+- gamma fetched; main not updated: the working tree has changes
+- delta skipped: no origin remote
+4 projects: 1 updated, 1 up to date, 1 fetched only, 1 skipped
+```
+
+A project failure does not stop the run: the report is printed and the command
+exits nonzero after it. `--json` reports the same results for tools. Update is
+the only command that writes to a library.
 
 Listing the bays takes no name. The `@` marks the bay the working directory is
 in, and the date is when the bay was created:

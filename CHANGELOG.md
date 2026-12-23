@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bay libraries update [--library <path>] [--json]` fetches every project
+  with an `origin` in the configured project libraries and fast-forwards its
+  local default branch when safe, including checkouts shadowed by an earlier
+  library. A project without an `origin` is skipped. A checkout that is busy,
+  dirty, ahead, diverged, has its default branch checked out in another
+  worktree, or whose fast-forward would overwrite ignored or untracked files keeps its
+  branch after the fetch and is reported with the reason. `--library` takes a
+  configured library path, may be repeated, and accepts a leading `~`; an
+  unconfigured path is an error. The human output is one line per project plus
+  a summary, `--json` reports each project's `name`, `path`, `branch`,
+  `status`, and `reason`, and fetch or update failures still print the full
+  report before exiting nonzero. Update runs sequentially and never switches
+  branches, stashes, cleans, rebases, or updates submodules.
 - `bay prune [--days <N>] [--dry-run]` permanently removes archived bays that
   were archived more than the retention period ago. Retention comes from the
   `archive_retention_days` setting, which defaults to 30 days and is reported by
@@ -37,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bay add <name>` now starts a copied project's local default branch at the
+  fetched `refs/remotes/origin/<default>` commit when `origin` has that branch,
+  instead of copying the library checkout's local default branch. The source is
+  unchanged and its unpushed commits remain recoverable through the copy's
+  `local` remote. Without an `origin` ref the copy keeps using the local branch.
 - The command reference is split so the `workbay` guide stays under the 20 KiB
   output cap. Setup and maintenance commands (`bay config`, `bay skills`, `bay
   shell init`, and `bay cd`) move to a guide-only `workbay-admin` skill, reached

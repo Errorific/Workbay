@@ -480,6 +480,15 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// `--library` named a path that is not one of the configured project
+    /// libraries.
+    #[error("project library {} is not configured", path.display())]
+    ProjectLibraryNotConfigured { path: PathBuf },
+
+    /// One or more projects failed while updating the project libraries.
+    #[error("update failed for {failed} of {total} projects")]
+    ProjectUpdateFailed { failed: usize, total: usize },
+
     /// The repository a project would be copied from is being modified.
     #[error(
         "cannot copy {}: it is in the middle of an operation ({marker}); finish or stop it and retry",

@@ -84,8 +84,9 @@ subdirectory.
 
 ## Safety
 
-- Never write to a project library. Bays are populated by cloning or copying,
-  never by working in one.
+- Never write to a project library by hand. `bay libraries update` is the only
+  command that updates one, refreshing checkouts without switching branches;
+  bays are populated by cloning or copying, never by working in a library.
 - `bay close` must archive, never delete, and must find repositories by
   scanning the disk rather than trusting the manifest.
 - Treat a branch as safe to discard only when its commits are on a remote, or
