@@ -172,7 +172,7 @@ rather than from a fixed list, which is the reason the engine is dynamic at all.
 | Command line | Values offered |
 |---|---|
 | `bay cd <slug>`, `bay status --bay <slug>` | Live bay names |
-| `bay add <target> --bay <slug>` | Live bay names, once the target is settled |
+| `bay add <target> --bay <slug>` | Live bay names for `--bay`, whether or not the target is entered |
 | `bay add <target>` | Project names from the configured libraries, unless the word is written as a URL or a path |
 | `bay restore <name>` | Archive entry names, including their archive date. `--cd` and `--no-cd` complete as flags |
 | `bay close --bay <slug>` | Live bay names. `--cd` and `--no-cd` complete as flags |

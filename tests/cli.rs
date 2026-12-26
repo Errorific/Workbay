@@ -3068,6 +3068,33 @@ fn add_fails_without_a_home_directory() {
 }
 
 #[test]
+fn add_takes_the_bay_option_before_the_target() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("library");
+    create_repo_with_origin(&library.join("repo"), "https://example.invalid/repo.git");
+    write_library_config(directory.path(), &[&library]);
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["add", "--bay", "fix-retry", "repo"],
+    ));
+
+    assert_eq!(
+        stdout,
+        "✓ Added project repo to ~/workbays/fix-retry/repo from ~/library/repo\n"
+    );
+    assert!(
+        workbays_root(directory.path())
+            .join("fix-retry")
+            .join("repo")
+            .join(".git")
+            .is_dir(),
+        "the project was not added to the named bay"
+    );
+}
+
+#[test]
 fn add_copies_a_project_from_the_library() {
     let directory = TempDir::new().expect("temp dir");
     let library = directory.path().join("library");
@@ -4477,6 +4504,25 @@ fn status_reports_a_bay_named_on_the_command_line() {
 }
 
 #[test]
+fn status_takes_the_bay_option_with_an_equals_sign() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+
+    let stdout = success(&run_from(
+        directory.path(),
+        directory.path(),
+        &["status", "--bay=fix-retry"],
+    ));
+
+    assert_eq!(
+        stdout,
+        format!("✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n")
+    );
+}
+
+#[test]
 fn optional_bay_commands_reject_a_positional_bay() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
@@ -4497,6 +4543,23 @@ fn optional_bay_commands_reject_a_positional_bay() {
     assert!(
         bay.is_dir(),
         "a rejected positional command changed the bay"
+    );
+}
+
+#[test]
+fn bay_option_is_not_global() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+
+    let stderr = failure(&run_in(directory.path(), &["--bay", "fix-retry", "status"]));
+
+    assert!(
+        stderr.contains("unexpected argument '--bay'"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        workbays_root(directory.path()).join("fix-retry").is_dir(),
+        "the rejected command changed the bay"
     );
 }
 

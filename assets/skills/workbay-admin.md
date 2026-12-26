@@ -137,10 +137,11 @@ function, so it changes nothing about how a script or an agent runs `bay`.
 
 - The output is the code a startup file evaluates, and its header names the line
 to add: `if command -v bay >/dev/null 2>&1; then eval "$(command bay shell init zsh)"; fi`
-- Completion covers live bay names (`bay cd`, `bay status`, `bay close`,
-  `bay add`), archive entry names (`bay restore`), and project names in the
-  libraries (`bay add`). Nothing completes for `bay create`'s slug, which is new
-  when supplied and generated when omitted.
+- Completion covers live bay names for `bay cd <slug>` and the `--bay` option
+  on `bay status`, `bay close`, and `bay add`. It also covers archive entry
+  names for `bay restore` and project names in the libraries for `bay add`.
+  Nothing completes for `bay create`'s slug, which is new when supplied and
+  generated when omitted.
 - The function changes the shell's directory when a command writes a directory
   into the file `BAY_DIRECTIVE_FILE` names. `bay cd`, `bay create`,
   `bay restore`, and `bay close` when it archived the bay the shell was in do

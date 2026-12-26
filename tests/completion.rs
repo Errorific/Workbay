@@ -295,6 +295,17 @@ fn add_completes_bay_names_for_the_bay_to_add_to() {
 }
 
 #[test]
+fn add_completes_bay_names_before_the_target() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    assert_eq!(
+        complete(directory.path(), &["bay", "add", "--bay", "a"]),
+        ["alpha"]
+    );
+}
+
+#[test]
 fn add_completes_projects_in_the_libraries() {
     let directory = TempDir::new().expect("creates a temporary directory");
     let library = directory.path().join("src");
