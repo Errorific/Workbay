@@ -9499,7 +9499,7 @@ fn create_reads_a_description_from_stdin_and_validates_before_creating() {
 }
 
 #[test]
-fn summary_and_description_target_the_working_bay_and_support_json() {
+fn summary_and_description_target_the_working_bay() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "alpha"]));
     success(&run_in(directory.path(), &["create", "beta"]));
@@ -9516,12 +9516,6 @@ fn summary_and_description_target_the_working_bay_and_support_json() {
         success(&run_from(directory.path(), &beta, &["summary"])),
         "Beta summary\n"
     );
-    let stdout = success(&run_from(directory.path(), &beta, &["summary", "--json"]));
-    let record: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
-    assert_eq!(record["slug"], "beta");
-    assert_eq!(record["summary"], "Beta summary");
-    assert!(record.get("description").is_none());
-
     let stdout = success(&run_with_input(
         directory.path(),
         directory.path(),
@@ -9551,18 +9545,9 @@ fn summary_and_description_target_the_working_bay_and_support_json() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["summary", "clear", "--bay", "beta", "--json"],
+        &["summary", "clear", "--bay", "beta"],
     ));
-    let record: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
-    assert!(record.get("summary").is_none());
-    assert_eq!(record["description"], "First\n\nSecond");
-    assert_eq!(
-        success(&run_in(
-            directory.path(),
-            &["summary", "clear", "--bay", "beta"]
-        )),
-        "✓ Cleared summary for bay beta\n"
-    );
+    assert_eq!(stdout, "✓ Cleared summary for bay beta\n");
     let stdout = success(&run_in(
         directory.path(),
         &["description", "clear", "--bay", "beta"],
@@ -9575,6 +9560,41 @@ fn summary_and_description_target_the_working_bay_and_support_json() {
         )),
         "✓ Cleared description for bay beta\n"
     );
+}
+
+#[test]
+fn summary_and_description_support_json() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "beta"]));
+    let beta = workbays_root(directory.path()).join("beta");
+
+    let stdout = success(&run_from(
+        directory.path(),
+        &beta,
+        &["summary", "set", "  Beta summary  "],
+    ));
+    assert_eq!(stdout, "✓ Set summary for bay beta\n");
+    let stdout = success(&run_from(directory.path(), &beta, &["summary", "--json"]));
+    let record: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
+    assert_eq!(record["slug"], "beta");
+    assert_eq!(record["summary"], "Beta summary");
+    assert!(record.get("description").is_none());
+
+    let stdout = success(&run_with_input(
+        directory.path(),
+        directory.path(),
+        &["description", "set", "--bay", "beta"],
+        "  First\n\nSecond  ",
+    ));
+    assert_eq!(stdout, "✓ Set description for bay beta\n");
+
+    let stdout = success(&run_in(
+        directory.path(),
+        &["summary", "clear", "--bay", "beta", "--json"],
+    ));
+    let record: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
+    assert!(record.get("summary").is_none());
+    assert_eq!(record["description"], "First\n\nSecond");
 }
 
 #[test]
