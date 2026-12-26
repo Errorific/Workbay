@@ -1258,9 +1258,9 @@ $ bay restore 20261117T221412Z-fix-retry
 2. Confirm that the workbays root is a directory, and report it against the root
    when it is missing or is not one.
 3. Confirm the entry in the archive is a bay.
-4. Refuse if the bay's name is already taken in the root, naming the path. This
-   check happens before locking, so a refusal creates nothing, and is repeated
-   under the lock.
+4. Refuse if the bay's name is already taken in the root, naming the path. The
+   pre-lock check refuses without creating anything; it is repeated under the
+   lock for a destination that appears while waiting.
 5. Lock `.workbay.lock` and read the manifest.
 6. Clear `archived_at` in the manifest and write it while holding the lock.
 7. Rename the bay out of the archive while still holding the lock.
