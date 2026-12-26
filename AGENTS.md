@@ -16,13 +16,10 @@ closed. Its invariants protect against losing work.
 ## Commands
 
 Workbay is a Rust project with its toolchain pinned in `rust-toolchain.toml`.
-Run these before considering a change complete:
-
-```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
+`just` is pinned in `mise.toml` and `mise.lock`; run `mise install` if it is
+missing. Run `just check` before considering a change complete. It runs
+`just lint` (formatting and Clippy) and `just test`. `just --list` shows the
+other recipes.
 
 ## Documentation Conventions
 

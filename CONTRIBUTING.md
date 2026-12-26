@@ -28,6 +28,9 @@ Start with these documents, each of which has a distinct responsibility:
 | `LICENSE`             | MIT license                              |
 | `Cargo.toml`          | Package manifest and release profile     |
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
+| `justfile`            | Project task recipes                     |
+| `mise.toml`           | Pinned `just` version                    |
+| `mise.lock`           | Locked `just` downloads and checksums    |
 | `src/lib.rs`          | Library holding all `bay` logic          |
 | `src/main.rs`         | Thin entry point for the `bay` binary    |
 | `skills/`             | Stubs for the bundled agent skills       |
@@ -51,25 +54,32 @@ Start with these documents, each of which has a distinct responsibility:
 - [rustup](https://rustup.rs/). The toolchain version and the `rustfmt` and
   `clippy` components are pinned in `rust-toolchain.toml`, and rustup installs
   them automatically the first time you run `cargo` in the repository.
+- [mise](https://mise.jdx.dev/) to install the pinned `just` version. Run
+  `mise install` once in the repository; with mise's shell integration enabled,
+  `just` is then on your `PATH`.
 - `git`
 
 ### Common Tasks
 
 ```bash
-cargo build                                  # Debug build
-cargo test                                   # Run all tests
-cargo fmt --check                            # Check formatting
-cargo clippy --all-targets -- -D warnings    # Lint, treating warnings as errors
-cargo build --release                        # Size-tuned release binary
+just build                  # Debug build
+just release                # Size-tuned release binary
+just test                   # Run all tests
+just fmt                    # Format Rust sources
+just fmt-check              # Check formatting
+just lint                   # Formatting and Clippy checks
+just check                  # Run lint and tests
+just stub-revisions         # Check skill stubs against origin/HEAD
 ```
+
+`just --list` shows every recipe.
 
 ## Workflow
 
 1. Create a branch from `main` for each change.
 2. Commit in small, focused steps with messages that explain why the change is
    needed.
-3. Make sure formatting, lints, and tests pass before opening a pull request
-   on GitHub.
+3. Make sure `just check` passes before opening a pull request on GitHub.
 4. Update affected documentation in the same change as the code. When adding,
    renaming, moving, or removing a document under `docs/`, update the
    applicable subdirectory README index in the same change.
@@ -103,7 +113,7 @@ cargo build --release                        # Size-tuned release binary
 - The safety check guards against data loss, so every condition it reports
   needs a test showing it is detected, and a test showing the safe case passes.
 - Test output must be clean: no unexpected warnings or errors.
-- CI runs formatting, lints, and tests on Linux and macOS, in parallel on the
-  same commit. macOS is the primary platform and the only platform where
+- CI runs `just check` on Linux and macOS, in parallel on the same commit.
+  macOS is the primary platform and the only platform where
   `#[cfg(target_os = "macos")]` code is compiled, so a change that passes on
   Linux alone can still break it.
