@@ -73,12 +73,13 @@ Lock acquisition records the identity of the directory at the bay path when
 acquisition begins. After acquiring the lock, the writer verifies that the path
 still refers to that same directory, because `bay close` or `bay restore` may
 have moved it while the writer waited. A missing or replaced bay fails with a
-path-changed error before any manifest read or write.
+path-changed error before the manifest read or write under the lock, unless
+acquisition times out waiting on a replacement directory's held lock.
 
 The identity check is scoped to lock acquisition, not to earlier checks the
 caller made. Opening or creating `.workbay.lock` happens before the comparison,
 so a replacement directory at the path can receive a lock file, or a waiter can
-time out on its held lock, before the mismatch is reported.
+time out on its held lock instead of reporting the mismatch.
 
 `bay close` and `bay restore` hold the lock across their manifest write and
 directory rename. `bay restore` checks destination occupancy before locking,
