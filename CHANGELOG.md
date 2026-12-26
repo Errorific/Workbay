@@ -13,13 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `description` in `workbay.json`. `bay summary` and `bay description` read,
   set, and clear them, and `bay create` accepts `--summary` and `--description`
   (with `--description -` reading stdin). Values are trimmed, empty values are
-  rejected, the summary rejects control characters and is limited to 180
-  Unicode characters, and the description keeps newlines and tabs while
-  rejecting other control characters. Getters fail when unset; `--json`
-  returns the shared bay record with set fields present and unset fields
-  omitted. `bay list` shows the summary, falling back to the first line of the
-  description, truncated to 60 characters, including in archived listings.
-  Hand-edited invalid manifest values warn on stderr while remaining readable.
+  rejected, the summary rejects control characters and Unicode line or
+  paragraph separators and is limited to 180 Unicode characters, and the
+  description keeps newlines and tabs while rejecting other control characters.
+  Getters fail when unset; `--json` returns the shared bay record with set
+  fields present and unset fields omitted. `bay list` shows the summary,
+  falling back to the first line of the description, truncated to 60
+  characters, including in archived listings. Hand-edited invalid, untrimmed,
+  or empty manifest values warn on stderr while remaining readable; readers
+  expose trimmed values.
   Manifest mutations now serialise through a persistent `.workbay.lock`
   sidecar with a 30-second timeout, and `bay close` and `bay restore` hold the
   lock across their manifest write and directory rename so description updates

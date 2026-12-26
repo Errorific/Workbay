@@ -74,11 +74,14 @@ not provide stable mutual exclusion.
 
 Store two optional fields in `workbay.json`: `summary` and `description`.
 Unset fields are omitted from serialization. `summary` is trimmed, rejects
-empty values and all control characters, and is limited to 180 Unicode
-characters. `description` is trimmed, rejects empty values and control
-characters other than newline and tab, and has no length limit. The manifest
-version remains 1 because the fields are optional and older binaries preserve
-unknown fields.
+empty values, all control characters, and Unicode line or paragraph
+separators, and is limited to 180 Unicode characters. `description` is trimmed,
+rejects empty values and control characters other than newline and tab, and has
+no length limit. The manifest version remains 1 because the fields are optional
+and older binaries preserve unknown fields. Stored values are validated against
+their trimmed form; hand-edited values that are empty, untrimmed, too long, or
+contain disallowed characters warn on stderr, while readers expose trimmed
+usable values and treat whitespace-only values as unset.
 
 Users and agents set them through `bay summary` and `bay description` with
 `set` and `clear` actions; `bay create` accepts `--summary` and

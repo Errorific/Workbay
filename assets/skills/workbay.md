@@ -134,9 +134,9 @@ to the bay holding the working directory and take `--bay <slug>`.
   With a terminal on stdin and no argument it errors instead of waiting.
 - `clear` removes the value and succeeds when it is already unset.
 - Values are trimmed; empty values are rejected. The summary is single-line,
-  rejects all control characters, and is limited to 180 Unicode characters.
-  The description keeps newlines and tabs, rejects other control characters,
-  and has no length limit.
+  rejects all control characters and Unicode line or paragraph separators, and
+  is limited to 180 Unicode characters. The description keeps newlines and
+  tabs, rejects other control characters, and has no length limit.
 - `--json` prints the shared bay record, with `summary` and `description`
   present when set and omitted otherwise. An unset getter still fails.
 - Mutations serialise through `.workbay.lock` in the bay. Never edit or delete

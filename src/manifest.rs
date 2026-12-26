@@ -87,7 +87,7 @@ pub fn validate_summary(value: &str) -> Result<String, Error> {
     if trimmed.is_empty() {
         return Err(Error::SummaryEmpty);
     }
-    if trimmed.chars().any(char::is_control) {
+    if trimmed.chars().any(is_forbidden_in_summary) {
         return Err(Error::SummaryControlCharacter);
     }
     let chars = trimmed.chars().count();
@@ -98,6 +98,19 @@ pub fn validate_summary(value: &str) -> Result<String, Error> {
         });
     }
     Ok(trimmed.to_owned())
+}
+
+/// Whether a character is a control character or a Unicode line separator.
+fn is_forbidden_in_summary(value: char) -> bool {
+    value.is_control() || matches!(value, '\u{2028}' | '\u{2029}')
+}
+
+/// Whether a character breaks a line in Unicode text.
+pub(crate) fn is_line_break(value: char) -> bool {
+    matches!(
+        value,
+        '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 /// Validates and normalises a description for storing.
@@ -126,7 +139,8 @@ pub fn stored_summary(manifest: &Manifest) -> Option<&str> {
     manifest
         .summary
         .as_deref()
-        .filter(|value| !value.trim().is_empty())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 /// The stored description when it is usable as a value.
@@ -134,7 +148,8 @@ pub fn stored_description(manifest: &Manifest) -> Option<&str> {
     manifest
         .description
         .as_deref()
-        .filter(|value| !value.trim().is_empty())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
 }
 
 /// Warnings about stored summary or description values that violate the
@@ -161,13 +176,17 @@ pub fn content_warnings(bay: &Path, manifest: &Manifest) -> Vec<String> {
 }
 
 fn stored_summary_problem(value: &str) -> Option<String> {
-    if value.trim().is_empty() {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
         return Some("summary is empty; omit the field to leave it unset".to_owned());
     }
-    if value.chars().any(char::is_control) {
+    if value.chars().any(is_forbidden_in_summary) {
         return Some("summary contains a control character".to_owned());
     }
-    let chars = value.chars().count();
+    if value != trimmed {
+        return Some("summary has surrounding whitespace; stored values are trimmed".to_owned());
+    }
+    let chars = trimmed.chars().count();
     if chars > SUMMARY_MAX_CHARS {
         return Some(format!(
             "summary is {chars} characters; the limit is {SUMMARY_MAX_CHARS}"
@@ -177,7 +196,8 @@ fn stored_summary_problem(value: &str) -> Option<String> {
 }
 
 fn stored_description_problem(value: &str) -> Option<String> {
-    if value.trim().is_empty() {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
         return Some("description is empty; omit the field to leave it unset".to_owned());
     }
     if value
@@ -186,6 +206,11 @@ fn stored_description_problem(value: &str) -> Option<String> {
     {
         return Some(
             "description contains a control character other than a newline or tab".to_owned(),
+        );
+    }
+    if value != trimmed {
+        return Some(
+            "description has surrounding whitespace; stored values are trimmed".to_owned(),
         );
     }
     None
@@ -215,6 +240,18 @@ fn directory_id(path: &Path) -> io::Result<DirectoryId> {
     })
 }
 
+fn lock_directory_id(bay: &Path) -> Result<DirectoryId, Error> {
+    directory_id(bay).map_err(|source| match source.kind() {
+        io::ErrorKind::NotFound => Error::LockPathChanged {
+            path: bay.to_path_buf(),
+        },
+        _ => Error::LockBay {
+            path: bay.to_path_buf(),
+            source,
+        },
+    })
+}
+
 impl Lock {
     /// Locks `bay`'s manifest sidecar, creating it if needed.
     pub fn acquire(bay: &Path) -> Result<Self, Error> {
@@ -222,10 +259,7 @@ impl Lock {
     }
 
     fn acquire_with(bay: &Path, timeout: Duration, retry: Duration) -> Result<Self, Error> {
-        let identity = directory_id(bay).map_err(|source| Error::LockBay {
-            path: bay.to_path_buf(),
-            source,
-        })?;
+        let identity = lock_directory_id(bay)?;
         let lock_path = bay.join(LOCK_FILE_NAME);
         let deadline = Instant::now() + timeout;
 
@@ -248,15 +282,7 @@ impl Lock {
 
             match file.try_lock() {
                 Ok(()) => {
-                    let current = directory_id(bay).map_err(|source| match source.kind() {
-                        io::ErrorKind::NotFound => Error::LockPathChanged {
-                            path: bay.to_path_buf(),
-                        },
-                        _ => Error::LockBay {
-                            path: bay.to_path_buf(),
-                            source,
-                        },
-                    })?;
+                    let current = lock_directory_id(bay)?;
                     if current != identity {
                         return Err(Error::LockPathChanged {
                             path: bay.to_path_buf(),
@@ -575,7 +601,14 @@ mod tests {
                 if chars == SUMMARY_MAX_CHARS + 1 && limit == SUMMARY_MAX_CHARS
         ));
         assert!(matches!(validate_summary("   "), Err(Error::SummaryEmpty)));
-        for value in ["one\ntwo", "one\ttwo", "one\u{7}two"] {
+        for value in [
+            "one\ntwo",
+            "one\rtwo",
+            "one\ttwo",
+            "one\u{7}two",
+            "one\u{2028}two",
+            "one\u{2029}two",
+        ] {
             assert!(
                 matches!(validate_summary(value), Err(Error::SummaryControlCharacter)),
                 "accepted {value:?}"
@@ -650,8 +683,24 @@ mod tests {
             "{warnings:?}"
         );
 
-        manifest.summary = Some("a".repeat(SUMMARY_MAX_CHARS + 1));
+        manifest.summary = Some("one\u{2028}two".to_owned());
         manifest.description = Some("bad\u{7}".to_owned());
+        let warnings = content_warnings(bay, &manifest);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("summary contains a control character")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("other than a newline or tab")),
+            "{warnings:?}"
+        );
+
+        manifest.summary = Some("a".repeat(SUMMARY_MAX_CHARS + 1));
+        manifest.description = Some("line\n".to_owned());
         let warnings = content_warnings(bay, &manifest);
         assert!(
             warnings
@@ -662,7 +711,29 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|warning| warning.contains("other than a newline or tab")),
+                .any(|warning| warning.contains("description has surrounding whitespace")),
+            "{warnings:?}"
+        );
+
+        manifest.summary = Some(format!("  {}  ", "a".repeat(SUMMARY_MAX_CHARS)));
+        manifest.description = Some("  line  ".to_owned());
+        let warnings = content_warnings(bay, &manifest);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("summary has surrounding whitespace")),
+            "{warnings:?}"
+        );
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.contains("the limit is")),
+            "trimmed summary length was judged on the untrimmed value: {warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("description has surrounding whitespace")),
             "{warnings:?}"
         );
     }
@@ -675,6 +746,19 @@ mod tests {
 
         assert!(stored_summary(&manifest).is_none());
         assert!(stored_description(&manifest).is_none());
+    }
+
+    #[test]
+    fn stored_values_are_read_trimmed() {
+        let mut manifest = manifest();
+        manifest.summary = Some("  Stored summary  ".to_owned());
+        manifest.description = Some("  First line\nSecond line  ".to_owned());
+
+        assert_eq!(stored_summary(&manifest), Some("Stored summary"));
+        assert_eq!(
+            stored_description(&manifest),
+            Some("First line\nSecond line")
+        );
     }
 
     #[test]
@@ -713,6 +797,20 @@ mod tests {
             Duration::from_millis(5),
         )
         .expect("acquires after release");
+    }
+
+    #[test]
+    fn locking_a_missing_bay_reports_a_changed_path() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("missing");
+
+        let error = Lock::acquire_with(&bay, Duration::from_millis(50), Duration::from_millis(5))
+            .expect_err("must not lock a missing bay");
+
+        assert!(
+            matches!(error, Error::LockPathChanged { ref path } if *path == bay),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[test]

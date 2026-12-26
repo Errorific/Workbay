@@ -6980,8 +6980,10 @@ fn restore_refuses_a_name_the_root_already_holds() {
         directory.path(),
         &["close", "--bay", "fix-retry"],
     ));
-    let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
+    let archived = only_archived(directory.path());
+    let archived_at = manifest_field(&archived, "archived_at");
     let name = format!("{}-fix-retry", archive_stamp(&archived_at));
+    fs::remove_file(archived.join(".workbay.lock")).expect("removes the lock file");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let before = snapshot(directory.path());
 
@@ -6998,6 +7000,10 @@ fn restore_refuses_a_name_the_root_already_holds() {
         before,
         snapshot(directory.path()),
         "a refused restore changed the working tree"
+    );
+    assert!(
+        !archived.join(".workbay.lock").exists(),
+        "a refused restore created a lock file in the archive"
     );
 }
 
@@ -9466,6 +9472,30 @@ fn create_reads_a_description_from_stdin_and_validates_before_creating() {
             .join("empty-summary")
             .exists()
     );
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["create", "empty-description", "--description", "bad\u{7}"],
+    ));
+    assert!(
+        stderr.contains("description contains a control character other than a newline or tab"),
+        "{stderr}"
+    );
+    assert!(
+        !workbays_root(directory.path())
+            .join("empty-description")
+            .exists()
+    );
+
+    let output = run_with_input(
+        directory.path(),
+        directory.path(),
+        &["create", "empty-stdin", "--description", "-"],
+        " \n\t ",
+    );
+    let stderr = failure(&output);
+    assert_eq!(stderr, "bay: description must not be empty\n");
+    assert!(!workbays_root(directory.path()).join("empty-stdin").exists());
 }
 
 #[test]
@@ -9582,6 +9612,14 @@ fn summary_and_description_validation_errors_leave_the_bay_unchanged() {
         ),
         (
             vec!["summary", "set", "tab\there"],
+            "summary contains a control character; use a single line without tabs or line breaks",
+        ),
+        (
+            vec!["summary", "set", "line\u{2028}separator"],
+            "summary contains a control character; use a single line without tabs or line breaks",
+        ),
+        (
+            vec!["summary", "set", "line\u{2029}separator"],
             "summary contains a control character; use a single line without tabs or line breaks",
         ),
         (
@@ -9719,12 +9757,16 @@ fn close_and_restore_preserve_summary_and_description() {
 
     let archived = success(&run_in(directory.path(), &["list", "--archived"]));
     assert!(archived.contains("Retry imports"), "{archived}");
-    let name = only_archived(directory.path())
+    let archived_entry = only_archived(directory.path());
+    assert!(archived_entry.join(".workbay.lock").is_file());
+    let name = archived_entry
         .file_name()
         .expect("archive name")
         .to_string_lossy()
         .into_owned();
     success(&run_in(directory.path(), &["restore", &name]));
+    let restored = workbays_root(directory.path()).join("fix-retry");
+    assert!(restored.join(".workbay.lock").is_file());
     let stdout = success(&run_in(
         directory.path(),
         &["status", "--bay", "fix-retry", "--json"],
@@ -9878,4 +9920,143 @@ fn set_without_text_errors_when_stdin_is_a_terminal() {
         "unexpected output: {combined}"
     );
     assert_eq!(manifest_field(&bay, "summary"), "Keep");
+}
+
+#[test]
+fn hand_edited_untrimmed_descriptions_warn_and_read_trimmed() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    fs::write(
+        bay.join("workbay.json"),
+        serde_json::json!({
+            "version": 1,
+            "created_at": created_at,
+            "summary": "  Trimmed summary  ",
+            "description": "  First line\nSecond line  ",
+        })
+        .to_string(),
+    )
+    .expect("writes manifest");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["list"]));
+    assert!(stdout.contains("Trimmed summary"), "{stdout}");
+    assert!(
+        stderr.contains("summary has surrounding whitespace"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("description has surrounding whitespace"),
+        "{stderr}"
+    );
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["summary", "--bay", "fix-retry"],
+    ));
+    assert_eq!(stdout, "Trimmed summary\n");
+    assert!(
+        stderr.contains("summary has surrounding whitespace"),
+        "{stderr}"
+    );
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["description", "--bay", "fix-retry", "--json"],
+    ));
+    let record: serde_json::Value = serde_json::from_str(&stdout).expect("JSON");
+    assert_eq!(record["description"], "First line\nSecond line");
+    assert!(
+        stderr.contains("description has surrounding whitespace"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn hand_edited_line_separators_are_warned_and_not_displayed() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+    let created_at = manifest_field(&bay, "created_at");
+    fs::write(
+        bay.join("workbay.json"),
+        serde_json::json!({
+            "version": 1,
+            "created_at": created_at,
+            "summary": "one\u{2028}two",
+            "description": "one\u{2029}two",
+        })
+        .to_string(),
+    )
+    .expect("writes manifest");
+
+    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["list"]));
+    assert!(stdout.contains("one"), "{stdout}");
+    assert!(
+        !stdout.chars().any(|c| matches!(c, '\u{2028}' | '\u{2029}')),
+        "a line separator was displayed: {stdout:?}"
+    );
+    assert!(
+        stderr.contains("summary contains a control character"),
+        "{stderr}"
+    );
+
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["description", "--bay", "fix-retry"],
+    ));
+    assert!(stdout.contains("one"), "{stdout}");
+    assert!(
+        stderr.contains("summary contains a control character"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn readers_do_not_create_a_lock_file_on_a_lockless_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    let live = workbays_root(directory.path()).join("fix-retry");
+    fs::create_dir_all(&live).expect("creates the bay directory");
+    fs::write(
+        live.join("workbay.json"),
+        serde_json::json!({
+            "version": 1,
+            "created_at": "2026-11-16T05:12:34Z",
+            "summary": "Lockless summary",
+            "description": "Lockless description",
+        })
+        .to_string(),
+    )
+    .expect("writes the manifest");
+    let archived = write_archived_bay(directory.path(), "old-bay", &timestamp_days_ago(40));
+    assert!(!live.join(".workbay.lock").exists());
+    assert!(!archived.join(".workbay.lock").exists());
+
+    success(&run_in(directory.path(), &["list"]));
+    success(&run_in(directory.path(), &["list", "--json"]));
+    success(&run_in(directory.path(), &["list", "--archived"]));
+    success(&run_in(directory.path(), &["list", "--archived", "--json"]));
+    success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["status", "--bay", "fix-retry", "--json"],
+    ));
+    success(&run_in(
+        directory.path(),
+        &["summary", "--bay", "fix-retry"],
+    ));
+    success(&run_in(
+        directory.path(),
+        &["description", "--bay", "fix-retry"],
+    ));
+    success(&run_in(directory.path(), &["prune", "--dry-run"]));
+
+    assert!(
+        !live.join(".workbay.lock").exists(),
+        "a reader created a lock file in the live bay"
+    );
+    assert!(
+        !archived.join(".workbay.lock").exists(),
+        "a reader created a lock file in the archived bay"
+    );
 }

@@ -47,14 +47,16 @@ Every bay has a `workbay.json` manifest in its root:
 | `description` | string, optional | A longer free-form description of the bay |
 | `archived_at` | string, optional | When the bay was archived. Absent while the bay is live, except after a failed move, until the bay is closed again |
 
-`summary` and `description` are omitted when unset. `summary` is trimmed at
-most 180 Unicode characters, contains no control characters, and is single
-line. `description` is trimmed, keeps newlines and tabs, and rejects other
-control characters. Both are set through `bay summary` and `bay description` or
-when creating a bay, not by hand; a hand-edited invalid or empty value is
-reported as a warning while the manifest remains readable. Fields may be added
-without changing `version`, and older binaries preserve fields they do not
-know.
+`summary` and `description` are omitted when unset. `summary` is trimmed, is
+single line, contains no control characters or Unicode line or paragraph
+separators, and is at most 180 Unicode characters. `description` is trimmed,
+keeps newlines and tabs, and rejects other control characters. Both are set
+through `bay summary` and `bay description` or when creating a bay, not by
+hand; a hand-edited value that is empty, untrimmed, too long, or contains a
+disallowed character is reported as a warning while the manifest remains
+readable. Readers expose trimmed values and treat whitespace-only values as
+unset. Fields may be added without changing `version`, and older binaries
+preserve fields they do not know.
 
 The bay's name is the name of its directory. Nothing stores it, so a rename is
 a rename: every command reports and archives the bay under the name the
@@ -316,8 +318,8 @@ $ bay summary clear --bay fix-retry
   is given. With a terminal on stdin and no argument it errors rather than
   waiting for input.
 - Surrounding whitespace is trimmed before storing. Empty input is rejected;
-  use `clear`. The stored value rejects control characters and is limited to
-  180 Unicode characters.
+  use `clear`. The stored value rejects control characters and Unicode line or
+  paragraph separators, and is limited to 180 Unicode characters.
 - `bay summary clear` is idempotent and succeeds when no summary is set.
 - `--json` on any form prints the shared bay record. `summary` is present when
   set and omitted when unset; an unset getter still fails and prints no stdout.
@@ -777,8 +779,9 @@ space. The date is the bay's creation date in UTC, to the day.
 
 The Summary column shows the bay's `summary`. When it has no summary, it shows
 the stripped first line of its `description`; when it has neither, it shows
-`-`. The displayed value has control characters replaced with spaces and is
-truncated to 60 characters with `...`. Archived listings show summaries too.
+`-`. For display, any line break ends the line, remaining control characters
+become spaces, and the value is truncated to 60 characters with `...`.
+Archived listings show summaries too.
 
 `--archived` reports the archive instead. Each row's name is the archive
 directory's name, including the date, which is exactly the argument
@@ -1144,9 +1147,9 @@ with no archive date and nothing to fill it in.
 Closing twice is not idempotent: the second attempt finds no bay at the live
 path and reports that. Two closes running at the same time pass the status
 check concurrently, but the lock serialises the manifest write and rename. The
-second fails when it finds the bay gone after acquiring the lock, with nothing
-lost. Re-reading the manifest under the lock also preserves a summary or
-description update that landed after the status check.
+second fails while acquiring the lock because the bay has moved or disappeared,
+with nothing lost. Re-reading the manifest under the lock also preserves a
+summary or description update that landed after the status check.
 
 ### The archive
 
@@ -1254,12 +1257,14 @@ $ bay restore 20261117T221412Z-fix-retry
    leaves behind as one too.
 2. Confirm that the workbays root is a directory, and report it against the root
    when it is missing or is not one.
-3. Confirm the entry in the archive is a bay, lock `.workbay.lock`, and read
-   its manifest.
-4. Refuse if the bay's name is already taken in the root, naming the path.
-5. Clear `archived_at` in the manifest and write it while holding the lock.
-6. Rename the bay out of the archive while still holding the lock.
-7. Ask the shell to follow the bay, when its working directory was in the entry.
+3. Confirm the entry in the archive is a bay.
+4. Refuse if the bay's name is already taken in the root, naming the path. This
+   check happens before locking, so a refusal creates nothing, and is repeated
+   under the lock.
+5. Lock `.workbay.lock` and read the manifest.
+6. Clear `archived_at` in the manifest and write it while holding the lock.
+7. Rename the bay out of the archive while still holding the lock.
+8. Ask the shell to follow the bay, when its working directory was in the entry.
 
 The bay's name is the argument with a leading archive date removed. A date is
 recognised by its shape, eight digits, `T`, six digits and `Z`, followed by a
