@@ -21,9 +21,25 @@ with them.
   libraries.
 - The bay's `AGENTS.md` applies everywhere in the bay. A project's own
   `AGENTS.md` applies inside that project; read it when you start work there.
+- The bay has a short `summary` and a longer `description` in its manifest. Read
+  them with `bay summary` and `bay description`; they say what the bay is for.
 - The coordinator is whoever is responsible for this bay's lifecycle: it
   created the bay, decides when the task is complete, and closes it. While you
   are working here it is not you.
+
+## Record what the bay is for
+
+- Once you understand the task, set or update the bay's summary and
+  description with `bay summary set` and `bay description set`. A parent session
+  may have set them at creation; rewrite them when the task turns out to be
+  different.
+- The summary is one short line for `bay list`. The description holds the
+  longer context, using multiple lines when useful. `set` without an argument
+  reads stdin, so a heredoc works for multiline text.
+- Use the commands, not a direct edit of `workbay.json`; they validate the
+  values and take the bay lock. Do not edit or delete `.workbay.lock` either.
+- Keep the summary useful to someone scanning the bay list, and update it when
+  the task's purpose changes.
 
 ## Decide what the bay needs
 
@@ -95,7 +111,7 @@ bay add git@github.com:owner/repo.git
 
 - Write into a project library by hand, another bay, or anything under
   `.archive`. Use `bay libraries update` to refresh a library.
-- Edit `workbay.json` or the bay's `AGENTS.md`.
+- Edit `workbay.json`, `.workbay.lock`, or the bay's `AGENTS.md`.
 - Create, close, restore, or configure this bay, or prune archived bays. Those
   are the coordinator's decisions, not yours.
 - Recreate or rename a project directory to work around an error.

@@ -6,7 +6,9 @@ this directory.
 
 ## What is here
 
-- `workbay.json` records when the bay was created. Leave it to `bay`.
+- `workbay.json` records when the bay was created and what it is for. Leave it
+  to `bay`; record its purpose with `bay summary set` and
+  `bay description set`.
 - Directories beside it are full checkouts of projects, with their own
   branches, stash, and config. Anything you create for notes or output is not a
   project.
@@ -27,7 +29,8 @@ this directory.
   there; ask whoever manages bays to restore it.
 - A project's own `AGENTS.md` applies inside that project. Where it disagrees
   with this file about that project, follow the project.
-- Do not edit `workbay.json` or this file; they belong to `bay`.
+- Do not edit `workbay.json`, `.workbay.lock`, or this file; they belong to
+  `bay`.
 - Do not run `bay close`. Creating, closing, restoring, and configuring this
   bay are decisions for whoever manages bays, made after work is pushed. Leave
   committed work pushed, or say clearly what is still only in this bay, which

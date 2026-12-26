@@ -4,8 +4,8 @@ A bay is the directory that holds one task's work. It contains the task's
 manifest, its agent instructions, and, as the task grows, the projects it
 touches. This document covers where bays live, what the manifest holds, how a
 command targets a bay, and how `bay create`, `bay add`, `bay projects`,
-`bay libraries update`, `bay list`, `bay cd`, `bay status`, `bay close`,
-`bay restore` and `bay prune` work.
+`bay libraries update`, `bay list`, `bay cd`, `bay status`, `bay summary`,
+`bay description`, `bay close`, `bay restore` and `bay prune` work.
 
 For why a bay holds a manifest rather than being recorded in an index, see
 [Locate bays by a manifest inside each bay](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
@@ -33,7 +33,9 @@ Every bay has a `workbay.json` manifest in its root:
 ```json
 {
   "version": 1,
-  "created_at": "2026-11-16T05:12:34Z"
+  "created_at": "2026-11-16T05:12:34Z",
+  "summary": "Retry failed invoice imports",
+  "description": "Investigate the retry path and add coverage."
 }
 ```
 
@@ -41,7 +43,20 @@ Every bay has a `workbay.json` manifest in its root:
 |---|---|---|
 | `version` | integer | Version of the manifest format, currently `1` |
 | `created_at` | string | When the bay was created, as RFC 3339 in UTC to the second |
+| `summary` | string, optional | A short single-line description of the bay's purpose |
+| `description` | string, optional | A longer free-form description of the bay |
 | `archived_at` | string, optional | When the bay was archived. Absent while the bay is live, except after a failed move, until the bay is closed again |
+
+`summary` and `description` are omitted when unset. `summary` is trimmed, is
+single line, contains no control characters or Unicode line or paragraph
+separators, and is at most 180 Unicode characters. `description` is trimmed,
+keeps newlines and tabs, and rejects other control characters. Both are set
+through `bay summary` and `bay description` or when creating a bay, not by
+hand; a hand-edited value that is empty, untrimmed, too long, or contains a
+disallowed character is reported as a warning while the manifest remains
+readable. Readers expose trimmed values and treat whitespace-only values as
+unset. Fields may be added without changing `version`, and older binaries
+preserve fields they do not know.
 
 The bay's name is the name of its directory. Nothing stores it, so a rename is
 a rename: every command reports and archives the bay under the name the
@@ -52,12 +67,28 @@ Only facts that cannot be derived from the disk are stored. The bay's name,
 the projects a bay holds, uncommitted changes, branches with commits on no
 remote, and whether a project's `HEAD` is detached are all read from the bay
 when they are needed. A stored copy would be a second answer to a question the
-disk already answers, and the copy is the one that goes stale.
+disk already answers, and the copy is the one that goes stale. The summary and
+description are stored because they are intent, not something the disk can
+answer. See
+[Record bay purpose as a summary and description](../decisions/2026-12-26-record-bay-purpose-as-summary-and-description.md).
 
 The manifest is written atomically: a temporary file in the bay, synced, then
 renamed over `workbay.json`, then the directory itself is synced. An
 interrupted write therefore leaves either the whole previous manifest or the
 whole new one, never a truncated one.
+
+Manifest mutations are serialised by an exclusive advisory lock on
+`.workbay.lock` in the bay root. The sidecar is created on first use, including
+during `bay create`, is recreated if removed, and is never unlinked, because an
+unlinked lock file would let concurrent writers lock different inodes. A
+writer waits up to 30 seconds for the lock, re-reads the manifest under it, and
+verifies that the bay path still names the same directory, since another
+command may have closed or restored the bay while it waited. `bay close` and
+`bay restore` hold the lock through the manifest write and directory rename.
+Readers do not lock; the atomic rename already exposes a complete manifest.
+The lock file moves with the bay and is removed with an archived bay on prune.
+See
+[Serialize manifest writes with a sidecar lock](../decisions/2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md).
 
 `version` identifies the manifest's shape. Workbay is pre-release, so the
 format can still change; a change that an existing manifest cannot be read
@@ -89,11 +120,11 @@ be real.
 ## Targeting a bay
 
 A command that acts on one existing bay targets the bay that holds the working
-directory by default. `bay add`, `bay status` and `bay close` take an optional
-`--bay <slug>` to target `<root>/<slug>` instead. A positional slug is not
-accepted by those commands. `bay cd <slug>` takes a required positional slug:
-moving to the bay the working directory is already in is not something worth
-asking for.
+directory by default. `bay add`, `bay status`, `bay close`, `bay summary` and
+`bay description` take an optional `--bay <slug>` to target `<root>/<slug>`
+instead. A positional slug is not accepted by those commands. `bay cd <slug>`
+takes a required positional slug: moving to the bay the working directory is
+already in is not something worth asking for.
 
 The working directory is mapped to a bay by its first path component below the
 root, so a command run anywhere inside a bay, including inside a project inside
@@ -119,21 +150,24 @@ is how an archived bay comes back. Recognising an archived bay as a target is
 deferred until something needs it; the archive's location is settled in
 [Archive bays inside the workbays root](../decisions/2026-11-17-archive-bays-inside-the-workbays-root.md).
 
-## `bay create [slug]`
+## `bay create [slug] [--summary <text>] [--description <text>]`
 
 `bay create` creates the bay directory, its agent instructions, and its
 manifest:
 
-1. Validate the slug when one is given. A name that could not be a single safe
-   directory name is rejected before anything is written. When the slug is
-   omitted, generate one as described under [Generated slugs](#generated-slugs).
+1. Validate the slug when one is given, and validate `--summary` and
+   `--description` when given, before anything is written. A name that could
+   not be a single safe directory name is rejected. `--description -` reads
+   the description from stdin. When the slug is omitted, generate one as
+   described under [Generated slugs](#generated-slugs).
 2. Resolve the workbays root from the configuration and create it if it is
    missing.
 3. Create `<root>/<slug>` exclusively, so an existing directory or file is an
    error that names the path. A generated slug that collides instead causes
    another name to be generated.
 4. Write `AGENTS.md`.
-5. Write the manifest.
+5. Create `.workbay.lock` if needed and write the manifest, including any
+   supplied summary or description.
 
 When the shell should follow the bay into existence, a directive is written
 last, after the success line, as described under [Moving the
@@ -211,10 +245,11 @@ The path is abbreviated with `~` when it is below the home directory.
 ```
 
 `path` is absolute, rendered lossily when it is not valid UTF-8. `created_at`
-and `archived_at` are the manifest's. `slug` is the bay's name, which is the
-name of its directory, and it is rendered lossily the same way `path` is.
-Fields may be added, so consumers must ignore keys they do not recognise;
-existing fields are not renamed or removed.
+and `archived_at` are the manifest's. `summary` and `description` are included
+when set and omitted otherwise. `slug` is the bay's name, which is the name of
+its directory, and it is rendered lossily the same way `path` is. Fields may be
+added, so consumers must ignore keys they do not recognise; existing fields are
+not renamed or removed.
 
 ### Moving the shell
 
@@ -262,6 +297,63 @@ created before this change, and bays restored from archives created before it,
 have no `AGENTS.md`; nothing backfills them yet. See
 [Agent guidance](agent-guidance.md) for the skills, installation, and version
 checks.
+
+## `bay summary [--bay <slug>]`
+
+`bay summary` reads or updates the bay's short single-line summary.
+
+```console
+$ bay summary --bay fix-retry
+Retry failed invoice imports
+
+$ bay summary set "Retry failed invoice imports" --bay fix-retry
+✓ Set summary for bay fix-retry
+
+$ bay summary clear --bay fix-retry
+✓ Cleared summary for bay fix-retry
+```
+
+- `bay summary` prints the stored summary as bare text and exits nonzero with a
+  message on stderr when it is unset.
+- `bay summary set [TEXT]` stores the argument, or reads stdin when no argument
+  is given. With a terminal on stdin and no argument it errors rather than
+  waiting for input.
+- Surrounding whitespace is trimmed before storing. Empty input is rejected;
+  use `clear`. The stored value rejects control characters and Unicode line or
+  paragraph separators, and is limited to 180 Unicode characters.
+- `bay summary clear` is idempotent and succeeds when no summary is set.
+- `--json` on any form prints the shared bay record. `summary` is present when
+  set and omitted when unset; an unset getter still fails and prints no stdout.
+
+## `bay description [--bay <slug>]`
+
+`bay description` reads or updates the bay's longer free-form description.
+
+```console
+$ bay description set --bay fix-retry <<'EOF'
+Investigate the retry path after a provider timeout.
+Add a regression test for the duplicate charge case.
+EOF
+✓ Set description for bay fix-retry
+
+$ bay description --bay fix-retry
+Investigate the retry path after a provider timeout.
+Add a regression test for the duplicate charge case.
+
+$ bay description clear --bay fix-retry
+✓ Cleared description for bay fix-retry
+```
+
+The rules match `bay summary`: a bare getter errors when unset, `set` accepts
+an argument or reads stdin, surrounding whitespace is trimmed, and `clear` is
+idempotent. The description has no length limit, keeps newlines and tabs, and
+rejects other control characters. `--json` prints the shared bay record with
+`description` present when set and omitted when unset. `bay create` also
+accepts `--description -` to read the initial description from stdin.
+
+Both commands target the current bay unless `--bay` names another live bay.
+They mutate the manifest under the `.workbay.lock` sidecar described under
+[The manifest](#the-manifest).
 
 ## `bay add <url|name> [--bay <slug>]`
 
@@ -673,9 +765,9 @@ its archive date.
 
 ```console
 $ bay list
-  Name            Created
-@ fix-retry       2026-12-01
-  invoice-import  2026-12-01
+  Name            Created     Summary
+@ fix-retry       2026-12-01  Retry failed invoice imports
+  invoice-import  2026-12-01  -
 
 2 bays in ~/workbays
 ```
@@ -686,14 +778,20 @@ marks the entry that holds the working directory, which no command targets;
 `bay restore` is how that entry comes back. The other rows are marked with a
 space. The date is the bay's creation date in UTC, to the day.
 
+The Summary column shows the bay's `summary`. When it has no summary, it shows
+the stripped first line of its `description`; when it has neither, it shows
+`-`. For display, any line break ends the line, remaining control characters
+become spaces, and the value is truncated to 60 characters with `...`.
+Archived listings show summaries too.
+
 `--archived` reports the archive instead. Each row's name is the archive
 directory's name, including the date, which is exactly the argument
 `bay restore` takes. The date column repeats the archive date in readable form.
 
 ```console
 $ bay list --archived
-  Name                       Archived
-  20261201T094822Z-old-task  2026-12-01
+  Name                       Archived    Summary
+  20261201T094822Z-old-task  2026-12-01  Old invoice import cleanup
 
 1 archived bay in ~/workbays/.archive
 ```
@@ -726,9 +824,10 @@ When nothing is there, the output is one line: `No bays in ~/workbays` or
 ```
 
 `path`, `version`, `slug` and `created_at` have the meaning they have in the
-other commands' output. `archived_at` is present whenever the manifest records
-one, which for a live bay means it was left by a close that failed after writing
-the date. An archived bay's `path` is the entry below `.archive`, and its `slug`
+other commands' output. `summary` and `description` are present when the
+manifest has them and omitted when unset. `archived_at` is present whenever the
+manifest records one, which for a live bay means it was left by a close that
+failed after writing the date. An archived bay's `path` is the entry below `.archive`, and its `slug`
 is the name it had before it was moved, without the archive date. The last
 component of `path` is the entry's name and therefore the argument `bay restore`
 takes. The `@` marker is human output only; a tool that needs it can compare
@@ -736,9 +835,10 @@ takes. The `@` marker is human output only; a tool that needs it can compare
 Fields may be added, so consumers must ignore keys they do not recognise.
 
 Warnings go to stderr and never change stdout, so `--json` stays parseable. That
-includes an entry that is not a bay, the two reconciliation cases above, and a
-manifest whose version this binary does not write; the last is also reported by
-the other commands.
+includes an entry that is not a bay, the two reconciliation cases above, a
+manifest whose version this binary does not write, and a stored summary or
+description that violates its validation rules; manifest warnings are also
+reported by the other commands.
 
 ## `bay cd <slug>`
 
@@ -923,8 +1023,11 @@ is called repeatedly by agents, and a fetch writes references.
 }
 ```
 
-`path` has the meaning it has in `bay create`'s output, and `archived_at` is
-added when the manifest records it. The human line then gains an archive date:
+`path` has the meaning it has in `bay create`'s output, optional `summary` and
+`description` are included when set, and `archived_at` is added when the
+manifest records it. Human output does not print the descriptions; use
+`bay summary` and `bay description` for that. The human line gains an archive
+date:
 
 ```console
 $ bay status --bay fix-retry
@@ -981,7 +1084,8 @@ an unrecognised version is part of the
    refuse and change nothing when it would.
 3. Create the archive directory if it is missing, and refuse if this bay's
    archive name is already taken.
-4. Write the manifest with `archived_at` set.
+4. Lock `.workbay.lock`, re-read the manifest, write it with `archived_at` set,
+   and keep the lock held through the rename.
 5. Rename the bay into the archive.
 6. Ask the shell to leave, when the working directory was inside the bay.
 
@@ -1042,11 +1146,11 @@ the failure mode that costs least. The other order would leave an archived bay
 with no archive date and nothing to fill it in.
 
 Closing twice is not idempotent: the second attempt finds no bay at the live
-path and reports that. Two closes running at the same time are not serialised,
-so one moves the bay and the other reports a failure, with nothing lost. They
-record their own archive dates, so if the two straddle a second boundary the
-directory name of the move that won and the date in the manifest it moved can
-differ by that second.
+path and reports that. Two closes running at the same time pass the status
+check concurrently, but the lock serialises the manifest write and rename. The
+second fails while acquiring the lock because the bay has moved or disappeared,
+with nothing lost. Re-reading the manifest under the lock also preserves a
+summary or description update that landed after the status check.
 
 ### The archive
 
@@ -1154,11 +1258,14 @@ $ bay restore 20261117T221412Z-fix-retry
    leaves behind as one too.
 2. Confirm that the workbays root is a directory, and report it against the root
    when it is missing or is not one.
-3. Confirm the entry in the archive is a bay and read its manifest.
-4. Refuse if the bay's name is already taken in the root, naming the path.
-5. Clear `archived_at` in the manifest and write it.
-6. Rename the bay out of the archive.
-7. Ask the shell to follow the bay, when its working directory was in the entry.
+3. Confirm the entry in the archive is a bay.
+4. Refuse if the bay's name is already taken in the root, naming the path. The
+   pre-lock check refuses without creating anything; it is repeated under the
+   lock for a destination that appears while waiting.
+5. Lock `.workbay.lock` and read the manifest.
+6. Clear `archived_at` in the manifest and write it while holding the lock.
+7. Rename the bay out of the archive while still holding the lock.
+8. Ask the shell to follow the bay, when its working directory was in the entry.
 
 The bay's name is the argument with a leading archive date removed. A date is
 recognised by its shape, eight digits, `T`, six digits and `Z`, followed by a
@@ -1192,7 +1299,8 @@ manifest still reads as archived, with nothing to repair it.
 ```
 
 `path` is the bay's live directory. `archived_at` is absent because the bay is
-live. Fields may be added, so consumers must ignore keys they do not recognise.
+live. `summary` and `description` are included when set and omitted otherwise.
+Fields may be added, so consumers must ignore keys they do not recognise.
 
 ### Moving the shell
 
@@ -1369,6 +1477,9 @@ These are deliberately absent until something needs them:
   command targets, including from a path that is not the configured root. A
   command that reports one will decode the bay's name from the archive
   directory name.
-- **Per-bay files beyond the manifest and instructions.** `bay create` writes
-  `AGENTS.md`. Sandbox configuration and other per-bay files wait for the
-  features that read them.
+- **Per-bay files beyond the manifest, instructions, and lock sidecar.**
+  `bay create` writes `AGENTS.md` and `.workbay.lock`. Sandbox configuration
+  and other per-bay files wait for the features that read them.
+- **A single overview command.** `bay show` could present a bay's identity and
+  both descriptions in one place, but `bay list`, `bay summary`, and
+  `bay description` cover the current uses, so it is deferred.

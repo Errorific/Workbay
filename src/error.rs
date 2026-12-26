@@ -96,6 +96,42 @@ pub enum Error {
     #[error("cannot generate a bay name: the word lists produced no usable name")]
     GeneratedSlugUnavailable,
 
+    /// A summary has no text after trimming.
+    #[error("summary must not be empty")]
+    SummaryEmpty,
+
+    /// A summary contains a control character.
+    #[error("summary contains a control character; use a single line without tabs or line breaks")]
+    SummaryControlCharacter,
+
+    /// A summary exceeds the allowed length.
+    #[error("summary is {chars} characters; the limit is {limit} characters")]
+    SummaryTooLong { chars: usize, limit: usize },
+
+    /// A description has no text after trimming.
+    #[error("description must not be empty")]
+    DescriptionEmpty,
+
+    /// A description contains a control character other than a newline or tab.
+    #[error("description contains a control character other than a newline or tab")]
+    DescriptionControlCharacter,
+
+    /// A getter was asked for a field the bay has not set.
+    #[error("{field} is not set for bay {name}")]
+    FieldNotSet { field: &'static str, name: String },
+
+    /// A set command had no text and stdin was a terminal.
+    #[error("no {field} given: pass text or pipe it on stdin")]
+    MissingText { field: &'static str },
+
+    /// Reading text from stdin failed.
+    #[error("reading {field} from stdin: {source}")]
+    ReadStandardInput {
+        field: &'static str,
+        #[source]
+        source: io::Error,
+    },
+
     /// A generated name does not have the shape bay generates.
     #[error(
         "cannot generate a bay name: {name:?} is not three distinct words of 3 to 7 lowercase letters"
@@ -133,6 +169,22 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+
+    /// A bay's mutation lock could not be opened or taken.
+    #[error("locking {}: {source}", path.display())]
+    LockBay {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// A bay's mutation lock was not released within the wait limit.
+    #[error("timed out waiting for bay lock {}", path.display())]
+    LockTimeout { path: PathBuf },
+
+    /// The bay path changed while waiting for its lock.
+    #[error("bay at {} changed while waiting for its lock; retry the command", path.display())]
+    LockPathChanged { path: PathBuf },
 
     /// A command that moves the shell was run with no shell listening for it,
     /// so no directory it named would be entered.

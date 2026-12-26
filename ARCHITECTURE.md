@@ -74,9 +74,9 @@ The major responsibilities are:
   directory. See
   [Bays](docs/design/bays.md).
 - **Manifest** -- the versioned marker that identifies a bay, holding its
-  creation date and, while archived, its archive date. Anything the disk can
-  answer, including the bay's name, is derived when it is needed rather than
-  stored.
+  creation date, optional summary and description, and, while archived, its
+  archive date. Anything the disk can answer, including the bay's name, is
+  derived when it is needed rather than stored.
 - **Agent guidance** -- the `AGENTS.md` seeded into a bay and the skills bundled
   into the binary, printed or installed into a user's skill store. See
   [Agent guidance](docs/design/agent-guidance.md).

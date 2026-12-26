@@ -74,9 +74,9 @@ record.
 |---|---|---|
 | 2026-11-02 | [Implement bay in Rust](2026-11-02-implement-bay-in-rust.md) | Accepted |
 | 2026-11-13 | [Store user configuration in an XDG TOML file](2026-11-13-store-user-configuration-in-xdg-toml.md) | Accepted |
-| 2026-11-16 | [Locate bays by a manifest inside each bay](2026-11-16-locate-bays-by-a-manifest-in-each-bay.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) |
+| 2026-11-16 | [Locate bays by a manifest inside each bay](2026-11-16-locate-bays-by-a-manifest-in-each-bay.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md), [Record bay purpose as a summary and description](2026-12-26-record-bay-purpose-as-summary-and-description.md) and [Serialize manifest writes with a sidecar lock](2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md) |
 | 2026-11-17 | [Archive bays inside the workbays root](2026-11-17-archive-bays-inside-the-workbays-root.md) | Accepted, narrowed by [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md), [Restore an archived bay](2026-11-30-restore-an-archived-bay.md) and [Prune archived bays by the manifest archive date](2026-12-20-prune-archived-bays-by-the-manifest-archive-date.md) |
-| 2026-11-18 | [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) | Accepted |
+| 2026-11-18 | [Name bays by their directory](2026-11-18-name-bays-by-their-directory.md) | Accepted, narrowed by [Record bay purpose as a summary and description](2026-12-26-record-bay-purpose-as-summary-and-description.md) |
 | 2026-11-25 | [Add projects by name from project libraries](2026-11-25-add-projects-by-name-from-project-libraries.md) | Accepted, narrowed by [Treat a branch as stored when a remote holds its commits or its content](2026-11-30-treat-a-branch-as-stored.md) and [Copy added projects from the remote default branch](2026-12-21-copy-added-projects-from-the-remote-default-branch.md) |
 | 2026-11-30 | [Restore an archived bay by its archive name](2026-11-30-restore-an-archived-bay.md) | Accepted |
 | 2026-11-30 | [Treat a branch as stored when a remote holds its commits or its content](2026-11-30-treat-a-branch-as-stored.md) | Accepted |
@@ -92,3 +92,5 @@ record.
 | 2026-12-21 | [Copy added projects from the remote default branch](2026-12-21-copy-added-projects-from-the-remote-default-branch.md) | Accepted |
 | 2026-12-21 | [Update project libraries from their remotes](2026-12-21-update-project-libraries-from-their-remotes.md) | Accepted |
 | 2026-12-26 | [Target a defaulted bay with an option](2026-12-26-target-a-defaulted-bay-with-an-option.md) | Accepted |
+| 2026-12-26 | [Record bay purpose as a summary and description](2026-12-26-record-bay-purpose-as-summary-and-description.md) | Accepted |
+| 2026-12-26 | [Serialize manifest writes with a sidecar lock](2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md) | Accepted |

@@ -32,6 +32,12 @@ const MAX_GENERATED_ATTEMPTS: usize = 32;
 /// Directory inside the workbays root that holds archived bays.
 pub const ARCHIVE_DIRECTORY: &str = ".archive";
 
+/// Width of the date column in `bay list`, for YYYY-MM-DD.
+const DATE_COLUMN_WIDTH: usize = 10;
+
+/// Maximum characters of summary shown by `bay list`.
+const SUMMARY_DISPLAY_WIDTH: usize = 60;
+
 /// A bay's name, valid as a single directory name.
 ///
 /// Names are limited to lowercase letters, digits, and hyphens because they
@@ -128,6 +134,10 @@ struct BayView {
     slug: String,
     created_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     archived_at: Option<Timestamp>,
 }
 
@@ -145,6 +155,8 @@ fn bay_view(path: &Path, name: &OsStr, manifest: &Manifest) -> BayView {
         version: manifest.version,
         slug: name.to_string_lossy().into_owned(),
         created_at: manifest.created_at,
+        summary: manifest::stored_summary(manifest).map(str::to_owned),
+        description: manifest::stored_description(manifest).map(str::to_owned),
         archived_at: manifest.archived_at,
     }
 }
@@ -291,6 +303,105 @@ impl Status {
 
         Ok(serde_json::to_string_pretty(&view)?)
     }
+}
+
+/// A bay's identity and manifest, as reported by the summary and description
+/// commands.
+#[derive(Debug)]
+pub struct Details {
+    /// The bay's directory.
+    pub path: PathBuf,
+    /// The bay's name, which is the name of its directory.
+    pub name: OsString,
+    /// The manifest read or written.
+    pub manifest: Manifest,
+}
+
+impl Details {
+    /// The stored summary, when set.
+    pub fn summary(&self) -> Option<&str> {
+        manifest::stored_summary(&self.manifest)
+    }
+
+    /// The stored description, when set.
+    pub fn description(&self) -> Option<&str> {
+        manifest::stored_description(&self.manifest)
+    }
+
+    /// Renders the bay as JSON using the shared bay shape.
+    pub fn to_json(&self) -> Result<String, Error> {
+        to_json(&self.path, &self.name, &self.manifest)
+    }
+}
+
+/// Reads a bay's identity and manifest for the summary and description
+/// commands.
+pub fn details(bay: &Path) -> Result<Details, Error> {
+    let path = require_bay(bay.to_path_buf())?;
+    let name = bay_name(&path);
+    let manifest = manifest::read(&path)?;
+
+    Ok(Details {
+        path,
+        name,
+        manifest,
+    })
+}
+
+/// Which text field a command is reading or changing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TextField {
+    Summary,
+    Description,
+}
+
+impl TextField {
+    fn validate(self, value: &str) -> Result<String, Error> {
+        match self {
+            Self::Summary => manifest::validate_summary(value),
+            Self::Description => manifest::validate_description(value),
+        }
+    }
+}
+
+/// Sets a bay's summary.
+pub fn set_summary(bay: &Path, value: &str) -> Result<Details, Error> {
+    update_text(bay, TextField::Summary, Some(value))
+}
+
+/// Clears a bay's summary.
+pub fn clear_summary(bay: &Path) -> Result<Details, Error> {
+    update_text(bay, TextField::Summary, None)
+}
+
+/// Sets a bay's description.
+pub fn set_description(bay: &Path, value: &str) -> Result<Details, Error> {
+    update_text(bay, TextField::Description, Some(value))
+}
+
+/// Clears a bay's description.
+pub fn clear_description(bay: &Path) -> Result<Details, Error> {
+    update_text(bay, TextField::Description, None)
+}
+
+fn update_text(bay: &Path, field: TextField, value: Option<&str>) -> Result<Details, Error> {
+    let value = value.map(|value| field.validate(value)).transpose()?;
+    let path = require_bay(bay.to_path_buf())?;
+    let name = bay_name(&path);
+    let _lock = manifest::Lock::acquire(&path)?;
+    let mut manifest = manifest::read(&path)?;
+
+    match field {
+        TextField::Summary => manifest.summary = value,
+        TextField::Description => manifest.description = value,
+    }
+    manifest::write(&path, &manifest)?;
+
+    Ok(Details {
+        path,
+        name,
+        manifest,
+    })
 }
 
 /// A bay that was archived by `bay close`.
@@ -486,10 +597,17 @@ impl Listing {
             .max()
             .unwrap_or("Name".len());
 
-        let mut out = format!("  {:<width$}  {heading}\n", "Name");
+        let mut out = format!(
+            "  {:<width$}  {:<DATE_COLUMN_WIDTH$}  Summary\n",
+            "Name", heading
+        );
         for (bay, name) in self.bays.iter().zip(&names) {
             let marker = if self.is_current(bay) { "@" } else { " " };
-            out.push_str(&format!("{marker} {name:<width$}  {}\n", self.date(bay)));
+            out.push_str(&format!(
+                "{marker} {name:<width$}  {:<DATE_COLUMN_WIDTH$}  {}\n",
+                self.date(bay),
+                list_summary(&bay.manifest)
+            ));
         }
         out.push('\n');
 
@@ -520,6 +638,37 @@ impl Listing {
 
         Ok(serde_json::to_string_pretty(&View { bays })?)
     }
+}
+
+/// The summary text `bay list` shows for a manifest.
+fn list_summary(manifest: &Manifest) -> String {
+    let text = manifest::stored_summary(manifest)
+        .and_then(first_display_line)
+        .or_else(|| manifest::stored_description(manifest).and_then(first_display_line));
+
+    match text {
+        Some(text) => truncate_chars(&text, SUMMARY_DISPLAY_WIDTH),
+        None => "-".to_owned(),
+    }
+}
+
+fn first_display_line(value: &str) -> Option<String> {
+    let line = value.split(manifest::is_line_break).next().unwrap_or("");
+    let cleaned: String = line
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn truncate_chars(value: &str, width: usize) -> String {
+    if value.chars().count() <= width {
+        return value.to_owned();
+    }
+    let mut out: String = value.chars().take(width.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
 }
 
 /// An archived bay old enough for `bay prune` to remove.
@@ -752,6 +901,7 @@ pub fn plan_prune(
         if let Some(warning) = manifest::version_warning(&path, &manifest) {
             warnings.push(warning);
         }
+        warnings.extend(manifest::content_warnings(&path, &manifest));
 
         let Some(archived_at) = manifest.archived_at else {
             warnings.push(format!(
@@ -800,9 +950,15 @@ pub fn plan_prune(
 /// a failure or a crash before it leaves a directory that bay does not treat as
 /// a bay. If writing any of the contents fails the directory is removed again,
 /// so a failed attempt does not block the next one.
-pub fn create(root: &Path, slug: &Slug) -> Result<Created, Error> {
-    create_with(root, slug, |bay, manifest| {
+pub fn create(
+    root: &Path,
+    slug: &Slug,
+    summary: Option<&str>,
+    description: Option<&str>,
+) -> Result<Created, Error> {
+    create_with(root, slug, summary, description, |bay, manifest| {
         agent::write_instructions(bay)?;
+        let _lock = manifest::Lock::acquire(bay)?;
         manifest::write(bay, manifest)
     })
 }
@@ -812,13 +968,17 @@ pub fn create(root: &Path, slug: &Slug) -> Result<Created, Error> {
 /// A generated name that collides with an existing path is replaced with
 /// another, so the created bay is unique among the live entries in the
 /// workbays root.
-pub fn create_generated(root: &Path) -> Result<Created, Error> {
+pub fn create_generated(
+    root: &Path,
+    summary: Option<&str>,
+    description: Option<&str>,
+) -> Result<Created, Error> {
     let petnames = generated_petnames()?;
     let mut rng = rand::rng();
     let namer = petnames.namer(GENERATED_WORD_COUNT, "-");
     let mut names = namer.iter(&mut rng);
 
-    create_generated_with(root, || {
+    create_generated_with(root, summary, description, || {
         let name = names.next().ok_or(Error::GeneratedSlugUnavailable)?;
         generated_slug(&name)
     })
@@ -826,11 +986,13 @@ pub fn create_generated(root: &Path) -> Result<Created, Error> {
 
 fn create_generated_with(
     root: &Path,
+    summary: Option<&str>,
+    description: Option<&str>,
     mut next_slug: impl FnMut() -> Result<Slug, Error>,
 ) -> Result<Created, Error> {
     for _ in 0..MAX_GENERATED_ATTEMPTS {
         let slug = next_slug()?;
-        match create(root, &slug) {
+        match create(root, &slug, summary, description) {
             Ok(created) => return Ok(created),
             Err(Error::BayExists { .. }) => continue,
             Err(error) => return Err(error),
@@ -893,11 +1055,20 @@ fn require_usable_generated_words(petnames: &Petnames<'_>) -> Result<(), Error> 
 fn create_with(
     root: &Path,
     slug: &Slug,
+    summary: Option<&str>,
+    description: Option<&str>,
     write_contents: impl FnOnce(&Path, &Manifest) -> Result<(), Error>,
 ) -> Result<Created, Error> {
+    let summary = summary.map(manifest::validate_summary).transpose()?;
+    let description = description
+        .map(manifest::validate_description)
+        .transpose()?;
+
     // Read the clock before creating anything, so a broken system clock cannot
     // leave a directory without a manifest behind.
-    let manifest = Manifest::new(now_to_the_second());
+    let mut manifest = Manifest::new(now_to_the_second());
+    manifest.summary = summary;
+    manifest.description = description;
 
     fs::create_dir_all(root).map_err(|source| Error::CreateWorkbaysRoot {
         path: root.to_path_buf(),
@@ -1048,7 +1219,19 @@ fn close_at(
     archived_at: Timestamp,
 ) -> Result<Archived, Error> {
     let status = status(bay)?;
+    close_from_status(root, status, force, archived_at)
+}
 
+/// Archives a bay after its status check has been taken.
+///
+/// The manifest is read again under the lock, so updates made after the status
+/// check are kept.
+fn close_from_status(
+    root: &Path,
+    status: Status,
+    force: bool,
+    archived_at: Timestamp,
+) -> Result<Archived, Error> {
     // A forced close archives what a plain close would have refused, and says
     // what that was once the bay is safely in the archive.
     let discarded = if status.is_safe_to_close() {
@@ -1067,10 +1250,7 @@ fn close_at(
     let warnings = status.warnings();
 
     let Status {
-        path: live,
-        name,
-        mut manifest,
-        ..
+        path: live, name, ..
     } = status;
 
     // The manifest and the directory name record the same moment, so
@@ -1097,6 +1277,12 @@ fn close_at(
             return Err(Error::ReadArchiveDestination { path, source });
         }
     }
+
+    // The manifest is re-read under the lock so a description update that
+    // landed after the status check is kept. The lock is held through the
+    // rename, so no writer can target the old path after the bay moves.
+    let _lock = manifest::Lock::acquire(&live)?;
+    let mut manifest = manifest::read(&live)?;
 
     // Record the archive date before moving the bay. A failure after this
     // leaves a live bay whose manifest says it was archived, which a repeated
@@ -1129,6 +1315,20 @@ pub(crate) fn archived_path(root: &Path, name: &ArchiveName) -> PathBuf {
     root.join(ARCHIVE_DIRECTORY).join(name.as_str())
 }
 
+/// Confirms that nothing already occupies the destination of a restore.
+fn require_restore_destination_available(to: &Path) -> Result<(), Error> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(Error::RestoreOccupied {
+            path: to.to_path_buf(),
+        }),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(Error::ReadRestoreDestination {
+            path: to.to_path_buf(),
+            source,
+        }),
+    }
+}
+
 /// Moves an archived bay back into the workbays root.
 ///
 /// The bay returns under the name it had before it was archived, which is the
@@ -1139,18 +1339,15 @@ pub fn restore(root: &Path, name: &ArchiveName) -> Result<Restored, Error> {
     let from = archived_path(root, name);
     require_root(root, &from)?;
     let from = require_bay(from)?;
-    let mut manifest = manifest::read(&from)?;
-
     let live_name = name.live_name();
     let to = root.join(live_name);
 
-    // A rename replaces an empty directory without complaint, so the
-    // destination is checked rather than left for the rename to reject.
-    match fs::symlink_metadata(&to) {
-        Ok(_) => return Err(Error::RestoreOccupied { path: to }),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
-        Err(source) => return Err(Error::ReadRestoreDestination { path: to, source }),
-    }
+    // Check before locking so a refused restore does not create a lock file in
+    // the archive, then check again under the lock for a concurrent restore.
+    require_restore_destination_available(&to)?;
+    let _lock = manifest::Lock::acquire(&from)?;
+    let mut manifest = manifest::read(&from)?;
+    require_restore_destination_available(&to)?;
 
     // A live bay records no archive date, so the manifest is made live before
     // the move. A failure after this leaves the bay in the archive without the
@@ -1541,7 +1738,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
 
-        let created = create(&root, &slug("fix-retry")).expect("creates");
+        let created = create(&root, &slug("fix-retry"), None, None).expect("creates");
 
         assert_eq!(created.path, root.join("fix-retry"));
         assert!(created.path.is_dir());
@@ -1565,7 +1762,7 @@ mod tests {
         fs::create_dir_all(&existing).expect("creates directory");
         fs::write(existing.join("notes.md"), "work in progress").expect("writes file");
 
-        let error = create(&root, &slug("fix-retry")).expect_err("refuses");
+        let error = create(&root, &slug("fix-retry"), None, None).expect_err("refuses");
 
         assert!(matches!(error, Error::BayExists { path } if path == existing));
         assert_eq!(
@@ -1582,7 +1779,7 @@ mod tests {
         fs::create_dir_all(&root).expect("creates root");
         fs::write(root.join("fix-retry"), "not a bay").expect("writes file");
 
-        let error = create(&root, &slug("fix-retry")).expect_err("refuses");
+        let error = create(&root, &slug("fix-retry"), None, None).expect_err("refuses");
 
         assert!(matches!(error, Error::BayExists { .. }));
     }
@@ -1592,7 +1789,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
 
-        let created = create_generated(&root).expect("creates");
+        let created = create_generated(&root, None, None).expect("creates");
 
         let name = created.name.to_str().expect("the name is UTF-8");
         assert!(Slug::parse(name).is_ok());
@@ -1701,8 +1898,10 @@ mod tests {
         fs::write(existing.join("notes.md"), "work in progress").expect("writes file");
         let mut candidates = [slug("oddly-calm-dog"), slug("luckily-able-ant")].into_iter();
 
-        let created = create_generated_with(&root, || Ok(candidates.next().expect("a candidate")))
-            .expect("creates");
+        let created = create_generated_with(&root, None, None, || {
+            Ok(candidates.next().expect("a candidate"))
+        })
+        .expect("creates");
 
         assert_eq!(created.name, OsString::from("luckily-able-ant"));
         assert_eq!(
@@ -1720,8 +1919,10 @@ mod tests {
         fs::write(&existing, "not a bay").expect("writes file");
         let mut candidates = [slug("oddly-calm-dog"), slug("luckily-able-ant")].into_iter();
 
-        let created = create_generated_with(&root, || Ok(candidates.next().expect("a candidate")))
-            .expect("creates");
+        let created = create_generated_with(&root, None, None, || {
+            Ok(candidates.next().expect("a candidate"))
+        })
+        .expect("creates");
 
         assert_eq!(created.name, OsString::from("luckily-able-ant"));
         assert_eq!(fs::read_to_string(&existing).expect("reads"), "not a bay");
@@ -1735,7 +1936,8 @@ mod tests {
         fs::create_dir_all(&existing).expect("creates directory");
         fs::write(existing.join("notes.md"), "work in progress").expect("writes file");
 
-        let error = create_generated_with(&root, || Ok(slug("fix-retry"))).expect_err("fails");
+        let error =
+            create_generated_with(&root, None, None, || Ok(slug("fix-retry"))).expect_err("fails");
 
         assert!(matches!(
             error,
@@ -1759,7 +1961,7 @@ mod tests {
         let root = directory.path().join("workbays");
         fs::write(&root, "not a directory").expect("writes file");
 
-        let error = create(&root, &slug("fix-retry")).expect_err("fails");
+        let error = create(&root, &slug("fix-retry"), None, None).expect_err("fails");
 
         assert!(matches!(error, Error::CreateWorkbaysRoot { path, .. } if path == root));
     }
@@ -1767,7 +1969,7 @@ mod tests {
     #[test]
     fn describes_the_created_bay_with_an_absolute_path() {
         let directory = TempDir::new().expect("temp dir");
-        let created = create(directory.path(), &slug("fix-retry")).expect("creates");
+        let created = create(directory.path(), &slug("fix-retry"), None, None).expect("creates");
 
         assert_eq!(
             created.describe(Some(OsString::from("/home/woba"))),
@@ -1794,7 +1996,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
 
-        let error = create_with(&root, &slug("fix-retry"), |bay, _| {
+        let error = create_with(&root, &slug("fix-retry"), None, None, |bay, _| {
             // Leave a manifest behind, as a failed directory sync after a
             // successful rename would.
             fs::write(bay.join(manifest::FILE_NAME), "{}").expect("writes a manifest");
@@ -1817,7 +2019,7 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let root = directory.path().join("workbays");
 
-        let error = create_with(&root, &slug("fix-retry"), |bay, _| {
+        let error = create_with(&root, &slug("fix-retry"), None, None, |bay, _| {
             Err(Error::WriteAgentInstructions {
                 path: bay.join(agent::INSTRUCTIONS_FILE_NAME),
                 source: io::Error::other("disk full"),
@@ -1835,7 +2037,7 @@ mod tests {
     #[test]
     fn json_names_the_bay_and_its_manifest_fields() {
         let directory = TempDir::new().expect("temp dir");
-        let created = create(directory.path(), &slug("fix-retry")).expect("creates");
+        let created = create(directory.path(), &slug("fix-retry"), None, None).expect("creates");
 
         let value: serde_json::Value =
             serde_json::from_str(&created.to_json().expect("renders")).expect("parses");
@@ -2562,6 +2764,10 @@ mod tests {
 
         assert!(matches!(error, Error::RestoreOccupied { path } if path == root.join("fix-retry")));
         assert!(archived.is_dir(), "a refused restore moved the bay");
+        assert!(
+            !archived.join(manifest::LOCK_FILE_NAME).exists(),
+            "a refused restore created a lock file in the archive"
+        );
         assert_eq!(
             manifest::read(&archived).expect("reads").archived_at,
             archived_manifest().archived_at,
@@ -2923,7 +3129,7 @@ mod tests {
         assert_eq!(
             listing.describe(None),
             format!(
-                "  Name   Created\n  alpha  2026-11-16\n  zebra  2026-11-16\n\n2 bays in {}",
+                "  Name   Created     Summary\n  alpha  2026-11-16  -\n  zebra  2026-11-16  -\n\n2 bays in {}",
                 root.display()
             )
         );
@@ -2940,7 +3146,7 @@ mod tests {
         assert_eq!(
             listing.describe(None),
             format!(
-                "  Name                        Archived\n  20261117T221412Z-fix-retry  2026-11-20\n\n1 archived bay in {}",
+                "  Name                        Archived    Summary\n  20261117T221412Z-fix-retry  2026-11-20  -\n\n1 archived bay in {}",
                 root.join(ARCHIVE_DIRECTORY).display()
             )
         );
@@ -3150,7 +3356,7 @@ mod tests {
         assert!(
             listing
                 .describe(None)
-                .contains("20261117T221412Z-fix-retry  -\n"),
+                .contains("20261117T221412Z-fix-retry  -           -\n"),
             "{}",
             listing.describe(None)
         );
@@ -3702,5 +3908,318 @@ mod tests {
                 "warnings": [],
             })
         );
+    }
+
+    #[test]
+    fn create_records_summary_and_description_and_creates_the_lock_file() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+
+        let created = create(
+            &root,
+            &slug("fix-retry"),
+            Some("Retry failed imports"),
+            Some("First line\nSecond line"),
+        )
+        .expect("creates");
+
+        assert_eq!(
+            created.manifest.summary.as_deref(),
+            Some("Retry failed imports")
+        );
+        assert_eq!(
+            created.manifest.description.as_deref(),
+            Some("First line\nSecond line")
+        );
+        assert!(created.path.join(manifest::LOCK_FILE_NAME).is_file());
+        let read = manifest::read(&created.path).expect("reads");
+        assert_eq!(read.summary.as_deref(), Some("Retry failed imports"));
+        assert_eq!(read.description.as_deref(), Some("First line\nSecond line"));
+    }
+
+    #[test]
+    fn setting_and_clearing_fields_preserves_the_other_and_unknown_fields() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+        let mut manifest = manifest::read(&bay).expect("reads");
+        manifest
+            .unknown
+            .insert("notes".to_owned(), serde_json::json!(["handover"]));
+        manifest::write(&bay, &manifest).expect("writes");
+        assert!(!bay.join(manifest::LOCK_FILE_NAME).exists());
+
+        let details = set_summary(&bay, "Retry failed imports").expect("sets summary");
+        assert_eq!(details.summary(), Some("Retry failed imports"));
+        assert!(bay.join(manifest::LOCK_FILE_NAME).is_file());
+
+        let details = set_description(&bay, "Long prose").expect("sets description");
+        assert_eq!(details.summary(), Some("Retry failed imports"));
+        assert_eq!(details.description(), Some("Long prose"));
+
+        let details = clear_summary(&bay).expect("clears summary");
+        assert_eq!(details.summary(), None);
+        assert_eq!(details.description(), Some("Long prose"));
+
+        let read = manifest::read(&bay).expect("reads");
+        assert_eq!(read.summary, None);
+        assert_eq!(read.description.as_deref(), Some("Long prose"));
+        assert_eq!(read.unknown["notes"], serde_json::json!(["handover"]));
+
+        let details = clear_description(&bay).expect("clears description");
+        assert_eq!(details.description(), None);
+    }
+
+    #[test]
+    fn close_and_restore_keep_summary_and_description() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+        set_summary(&bay, "Retry failed imports").expect("sets summary");
+        set_description(&bay, "Long prose").expect("sets description");
+
+        let archived = close(&root, &bay, false).expect("archives");
+        assert_eq!(
+            archived.manifest.summary.as_deref(),
+            Some("Retry failed imports")
+        );
+        assert_eq!(archived.manifest.description.as_deref(), Some("Long prose"));
+        assert!(archived.path.join(manifest::LOCK_FILE_NAME).is_file());
+
+        let name = archive_name(
+            archived
+                .path
+                .file_name()
+                .expect("archive entry has a name")
+                .to_str()
+                .expect("name is UTF-8"),
+        );
+        let restored = restore(&root, &name).expect("restores");
+        assert_eq!(
+            restored.manifest.summary.as_deref(),
+            Some("Retry failed imports")
+        );
+        assert_eq!(restored.manifest.description.as_deref(), Some("Long prose"));
+        assert!(
+            restored.path.join(manifest::LOCK_FILE_NAME).is_file(),
+            "the lock file did not move back with the restored bay"
+        );
+    }
+
+    #[test]
+    fn close_and_restore_of_a_lockless_bay_preserve_fields_and_move_the_lock() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+        let mut manifest = manifest::read(&bay).expect("reads");
+        manifest.summary = Some("Retry failed imports".to_owned());
+        manifest.description = Some("Long prose".to_owned());
+        manifest
+            .unknown
+            .insert("notes".to_owned(), serde_json::json!(["handover"]));
+        manifest::write(&bay, &manifest).expect("writes");
+        assert!(!bay.join(manifest::LOCK_FILE_NAME).exists());
+
+        let archived = close(&root, &bay, false).expect("archives");
+        assert!(archived.path.join(manifest::LOCK_FILE_NAME).is_file());
+        assert_eq!(
+            archived.manifest.summary.as_deref(),
+            Some("Retry failed imports")
+        );
+        assert_eq!(archived.manifest.description.as_deref(), Some("Long prose"));
+        assert_eq!(
+            archived.manifest.unknown["notes"],
+            serde_json::json!(["handover"])
+        );
+
+        let name = archive_name(
+            archived
+                .path
+                .file_name()
+                .expect("archive entry has a name")
+                .to_str()
+                .expect("name is UTF-8"),
+        );
+        let restored = restore(&root, &name).expect("restores");
+        assert!(restored.path.join(manifest::LOCK_FILE_NAME).is_file());
+        assert_eq!(
+            restored.manifest.summary.as_deref(),
+            Some("Retry failed imports")
+        );
+        assert_eq!(restored.manifest.description.as_deref(), Some("Long prose"));
+        assert_eq!(
+            restored.manifest.unknown["notes"],
+            serde_json::json!(["handover"])
+        );
+    }
+
+    #[test]
+    fn close_keeps_descriptions_updated_after_the_status_check() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+        let status = status(&bay).expect("checks the bay");
+        assert!(status.manifest.summary.is_none());
+        assert!(status.manifest.description.is_none());
+
+        set_summary(&bay, "Updated summary").expect("sets summary");
+        set_description(&bay, "Updated\nDescription").expect("sets description");
+
+        let archived = close_from_status(&root, status, false, now_to_the_second())
+            .expect("archives from the stale status");
+        assert_eq!(
+            archived.manifest.summary.as_deref(),
+            Some("Updated summary")
+        );
+        assert_eq!(
+            archived.manifest.description.as_deref(),
+            Some("Updated\nDescription")
+        );
+        let read = manifest::read(&archived.path).expect("reads archived manifest");
+        assert_eq!(read.summary.as_deref(), Some("Updated summary"));
+        assert_eq!(read.description.as_deref(), Some("Updated\nDescription"));
+    }
+
+    #[test]
+    fn concurrent_field_updates_preserve_both_fields() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+
+        for round in 0..10 {
+            let summary = format!("Summary {round}");
+            let description = format!("Description {round}");
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+            std::thread::scope(|scope| {
+                let summary_writer = {
+                    let barrier = std::sync::Arc::clone(&barrier);
+                    let bay = &bay;
+                    let summary = &summary;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        set_summary(bay, summary).expect("sets summary");
+                    })
+                };
+                let description_writer = {
+                    let barrier = std::sync::Arc::clone(&barrier);
+                    let bay = &bay;
+                    let description = &description;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        set_description(bay, description).expect("sets description");
+                    })
+                };
+                barrier.wait();
+                summary_writer
+                    .join()
+                    .expect("summary writer does not panic");
+                description_writer
+                    .join()
+                    .expect("description writer does not panic");
+            });
+
+            let read = manifest::read(&bay).expect("reads");
+            assert_eq!(read.summary.as_deref(), Some(summary.as_str()));
+            assert_eq!(read.description.as_deref(), Some(description.as_str()));
+        }
+    }
+
+    #[test]
+    fn public_mutations_validate_and_trim_descriptions() {
+        let directory = TempDir::new().expect("temp dir");
+        let root = directory.path().join("workbays");
+        let bay = root.join("fix-retry");
+        write_bay(&bay);
+
+        let error = set_summary(&bay, "line\nbreak").expect_err("rejects summary break");
+        assert!(matches!(error, Error::SummaryControlCharacter));
+        let error = set_description(&bay, "bad\u{7}").expect_err("rejects description control");
+        assert!(matches!(error, Error::DescriptionControlCharacter));
+        assert!(
+            !bay.join(manifest::LOCK_FILE_NAME).exists(),
+            "an invalid set created a lock file"
+        );
+
+        let details = set_summary(&bay, "  Trimmed summary  ").expect("sets summary");
+        assert_eq!(details.summary(), Some("Trimmed summary"));
+        assert_eq!(
+            manifest::read(&bay).expect("reads").summary.as_deref(),
+            Some("Trimmed summary")
+        );
+
+        let new_root = directory.path().join("other-workbays");
+        let error = create(&new_root, &slug("bad-summary"), Some("bad\nline"), None)
+            .expect_err("rejects summary");
+        assert!(matches!(error, Error::SummaryControlCharacter));
+        let error = create(&new_root, &slug("bad-description"), None, Some("bad\u{7}"))
+            .expect_err("rejects description");
+        assert!(matches!(error, Error::DescriptionControlCharacter));
+        assert!(!new_root.exists(), "invalid create left the root behind");
+
+        let created = create(
+            &new_root,
+            &slug("fix-retry"),
+            Some("  Summary  "),
+            Some("  Description  "),
+        )
+        .expect("creates");
+        assert_eq!(created.manifest.summary.as_deref(), Some("Summary"));
+        assert_eq!(created.manifest.description.as_deref(), Some("Description"));
+    }
+
+    #[test]
+    fn list_summary_falls_back_to_the_description_first_line_and_truncates() {
+        let mut manifest = manifest();
+        assert_eq!(list_summary(&manifest), "-");
+
+        manifest.description = Some("First line\nSecond line".to_owned());
+        assert_eq!(list_summary(&manifest), "First line");
+
+        manifest.summary = Some("  Stored summary  ".to_owned());
+        assert_eq!(list_summary(&manifest), "Stored summary");
+
+        manifest.summary = Some("a".repeat(60));
+        assert_eq!(list_summary(&manifest), "a".repeat(60));
+
+        manifest.summary = Some("a".repeat(61));
+        let summary = list_summary(&manifest);
+        assert_eq!(summary.chars().count(), 60);
+        assert!(summary.ends_with("..."), "{summary}");
+
+        manifest.summary = Some("one\u{2028}two".to_owned());
+        assert_eq!(list_summary(&manifest), "one");
+
+        manifest.summary = None;
+        manifest.description = Some("one\u{2029}two".to_owned());
+        assert_eq!(list_summary(&manifest), "one");
+    }
+
+    #[test]
+    fn json_reports_summary_and_description_and_omits_them_when_unset() {
+        let mut manifest = manifest();
+        let unset = bay_view(
+            Path::new("/home/woba/workbays/fix-retry"),
+            OsStr::new("fix-retry"),
+            &manifest,
+        );
+        let unset = serde_json::to_value(&unset).expect("renders");
+        assert!(unset.get("summary").is_none());
+        assert!(unset.get("description").is_none());
+
+        manifest.summary = Some("Retry failed imports".to_owned());
+        manifest.description = Some("Long prose".to_owned());
+        let set = bay_view(
+            Path::new("/home/woba/workbays/fix-retry"),
+            OsStr::new("fix-retry"),
+            &manifest,
+        );
+        let set = serde_json::to_value(&set).expect("renders");
+        assert_eq!(set["summary"], serde_json::json!("Retry failed imports"));
+        assert_eq!(set["description"], serde_json::json!("Long prose"));
     }
 }

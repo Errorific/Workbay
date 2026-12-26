@@ -12,8 +12,8 @@ Closing a bay moves its directory into `<root>/.archive`.
 ## How this skill fits
 
 This is the reference for the `bay` commands used to operate a bay: creating
-one, adding projects, checking status, closing or restoring it, updating
-project libraries, and pruning the archive.
+one, recording what it is for, adding projects, checking status, closing or
+restoring it, updating project libraries, and pruning the archive.
 
 `working-in-a-bay` is a separate skill about conduct inside a bay: which
 projects the task needs, how to add them, and what not to do to the bay you are
@@ -57,7 +57,9 @@ renamed or removed.
 
 | Command | Purpose |
 |---|---|
-| `bay create [slug] [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
+| `bay create [slug] [--summary <text>] [--description <text>] [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
+| `bay summary [set\|clear] [--bay <slug>]` | Read or update a bay's summary |
+| `bay description [set\|clear] [--bay <slug>]` | Read or update a bay's longer description |
 | `bay add <url\|name> [--bay <slug>]` | Add a project to a bay |
 | `bay projects` | List the projects in the configured project libraries |
 | `bay libraries update [--library <path>]` | Refresh projects in the configured project libraries |
@@ -103,7 +105,12 @@ not treat as a bay; a failed create removes the directory again.
   an existing path is replaced with another name, up to 32 attempts; a supplied
   name that already has a directory or file at its path is an error. Nothing is
   overwritten.
-- `--json` prints the bay's `path`, `version`, `slug`, and `created_at`.
+- `--summary TEXT` and `--description TEXT` record the bay's purpose when it is
+  known; `--description -` reads stdin. They follow the same validation as the
+  `bay summary` and `bay description` set commands and are checked before the
+  bay is created.
+- `--json` prints the shared bay record: `path`, `version`, `slug`, `created_at`,
+  and `summary` or `description` when set.
 - It warns on stderr when an installed skill stub is not the bundled one. The
   warning does not fail the create, and the `check_installed_skills` setting
   turns it off, along with the store read behind it.
@@ -115,6 +122,25 @@ not treat as a bay; a failed create removes the directory again.
   naming the bay. An agent passes `--no-cd`, because nothing of its own reads a
   directive, and a configured move would otherwise warn on every create.
 - `--cd` and `--no-cd` together are refused as a malformed command.
+
+### `bay summary` and `bay description`
+
+Read, set, or clear the two descriptions stored in the manifest. Both default
+to the bay holding the working directory and take `--bay <slug>`.
+
+- A bare getter prints the stored text. If it is unset the command prints an
+  error on stderr and exits nonzero with empty stdout.
+- `set [TEXT]` stores the argument, or reads stdin when no argument is given.
+  With a terminal on stdin and no argument it errors instead of waiting.
+- `clear` removes the value and succeeds when it is already unset.
+- Values are trimmed; empty values are rejected. The summary is single-line,
+  rejects all control characters and Unicode line or paragraph separators, and
+  is limited to 180 Unicode characters. The description keeps newlines and
+  tabs, rejects other control characters, and has no length limit.
+- `--json` prints the shared bay record, with `summary` and `description`
+  present when set and omitted otherwise. An unset getter still fails.
+- Mutations serialise through `.workbay.lock` in the bay. Never edit or delete
+  it, and never edit the manifest directly.
 
 ### `bay add <url|name> [--bay <slug>]`
 
@@ -175,6 +201,9 @@ Reads directory entries and manifests and runs no git command.
 - The `@` marks the bay the working directory is in. In a live listing the
   date is when the bay was created; in an archived listing it is when the bay
   was archived, or `-` when the manifest records none.
+- The Summary column shows the summary, or the trimmed first line of the
+  description when there is no summary, or `-`. The displayed value is
+  truncated to 60 characters with `...`. Archived listings show summaries too.
 - A directory that is not a bay is reported on stderr rather than listed. A
   missing root is an empty listing, not an error.
 - `--archived` lists the archive instead. In the table each name is the argument
@@ -210,9 +239,11 @@ server; the warning says so.
 A dirty report is still a success and exits 0; a non-zero status means the
 command itself failed. Read the output, or use `--json`, to decide anything. The
 JSON carries the bay's `path`, `version`, `slug`,
-`created_at`, a `status` of `clean` or `dirty`, and a `projects` array whose
-entries carry `name`, `path`, `url`, `remotes`, `status`, `changes`, `stashes`,
-`branches`, `detached`, and `unreadable`.
+`created_at`, optional `summary` and `description`, a `status` of `clean` or
+`dirty`, and a `projects` array whose entries carry `name`, `path`, `url`,
+`remotes`, `status`, `changes`, `stashes`, `branches`, `detached`, and
+`unreadable`. Human status output does not print the descriptions; use
+`bay summary` or `bay description` for those.
 
 ### `bay close [--bay <slug>] [--force]`
 
@@ -298,8 +329,9 @@ retention period.
 - Never write files directly into a project library, a bay you are not working
   in, or anything under `.archive`. Change a library only with `bay libraries
   update`, and a bay through `bay`.
-- Never edit `workbay.json` or a bay's `AGENTS.md`. `bay` owns both, and the
-  manifest is what makes a directory a bay.
+- Never edit `workbay.json`, `.workbay.lock`, or a bay's `AGENTS.md`. `bay`
+  owns them, and the manifest is what makes a directory a bay. Use
+  `bay summary` and `bay description` to change the descriptions.
 - Never delete, move, or rename a bay directory by hand. A bay is its directory,
   and a hand-made name outside the slug grammar cannot be named on the command
   line.

@@ -6,6 +6,7 @@ references:
   - 2026-11-16-locate-bays-by-a-manifest-in-each-bay.md
   - 2026-11-17-archive-bays-inside-the-workbays-root.md
   - ../design/bays.md
+  - 2026-12-26-record-bay-purpose-as-summary-and-description.md
 superseded_by: null
 ---
 
