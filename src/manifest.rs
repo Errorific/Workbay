@@ -252,6 +252,28 @@ fn lock_directory_id(bay: &Path) -> Result<DirectoryId, Error> {
     })
 }
 
+/// Confirms `bay` is still the directory the lock was opened for.
+fn verify_lock_directory(bay: &Path, identity: DirectoryId) -> Result<(), Error> {
+    if lock_directory_id(bay)? == identity {
+        return Ok(());
+    }
+    Err(Error::LockPathChanged {
+        path: bay.to_path_buf(),
+    })
+}
+
+/// Waits before the next lock attempt, failing once the deadline passes.
+fn wait_for_retry(lock_path: &Path, deadline: Instant, retry: Duration) -> Result<(), Error> {
+    let now = Instant::now();
+    if now >= deadline {
+        return Err(Error::LockTimeout {
+            path: lock_path.to_path_buf(),
+        });
+    }
+    thread::sleep(retry.min(deadline.duration_since(now)));
+    Ok(())
+}
+
 impl Lock {
     /// Locks `bay`'s manifest sidecar, creating it if needed.
     pub fn acquire(bay: &Path) -> Result<Self, Error> {
@@ -282,20 +304,11 @@ impl Lock {
 
             match file.try_lock() {
                 Ok(()) => {
-                    let current = lock_directory_id(bay)?;
-                    if current != identity {
-                        return Err(Error::LockPathChanged {
-                            path: bay.to_path_buf(),
-                        });
-                    }
+                    verify_lock_directory(bay, identity)?;
                     return Ok(Self { _file: file });
                 }
                 Err(TryLockError::WouldBlock) => {
-                    let now = Instant::now();
-                    if now >= deadline {
-                        return Err(Error::LockTimeout { path: lock_path });
-                    }
-                    thread::sleep(retry.min(deadline.duration_since(now)));
+                    wait_for_retry(&lock_path, deadline, retry)?;
                 }
                 Err(TryLockError::Error(source)) => {
                     return Err(Error::LockBay {

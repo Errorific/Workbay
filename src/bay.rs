@@ -704,21 +704,7 @@ impl PrunePlan {
     /// naming what was removed before the failure and what could not be.
     pub fn execute(self, dry_run: bool) -> Result<Pruned, Error> {
         if !dry_run {
-            let mut removed = Vec::new();
-            for bay in &self.bays {
-                if let Err(source) = fs::remove_dir_all(&bay.path) {
-                    return Err(Error::RemoveArchivedBay {
-                        path: bay.path.clone(),
-                        removed: if removed.is_empty() {
-                            "none".to_owned()
-                        } else {
-                            removed.join(", ")
-                        },
-                        source,
-                    });
-                }
-                removed.push(bay_name(&bay.path).to_string_lossy().into_owned());
-            }
+            remove_planned_bays(&self.bays)?;
         }
 
         Ok(Pruned {
@@ -729,6 +715,29 @@ impl PrunePlan {
             bays: self.bays,
             warnings: self.warnings,
         })
+    }
+}
+
+fn remove_planned_bays(bays: &[PrunableBay]) -> Result<(), Error> {
+    let mut removed = Vec::new();
+    for bay in bays {
+        if let Err(source) = fs::remove_dir_all(&bay.path) {
+            return Err(Error::RemoveArchivedBay {
+                path: bay.path.clone(),
+                removed: removed_message(&removed),
+                source,
+            });
+        }
+        removed.push(bay_name(&bay.path).to_string_lossy().into_owned());
+    }
+    Ok(())
+}
+
+fn removed_message(removed: &[String]) -> String {
+    if removed.is_empty() {
+        "none".to_owned()
+    } else {
+        removed.join(", ")
     }
 }
 
@@ -4092,41 +4101,39 @@ mod tests {
         write_bay(&bay);
 
         for round in 0..10 {
-            let summary = format!("Summary {round}");
-            let description = format!("Description {round}");
-            let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-            std::thread::scope(|scope| {
-                let summary_writer = {
-                    let barrier = std::sync::Arc::clone(&barrier);
-                    let bay = &bay;
-                    let summary = &summary;
-                    scope.spawn(move || {
-                        barrier.wait();
-                        set_summary(bay, summary).expect("sets summary");
-                    })
-                };
-                let description_writer = {
-                    let barrier = std::sync::Arc::clone(&barrier);
-                    let bay = &bay;
-                    let description = &description;
-                    scope.spawn(move || {
-                        barrier.wait();
-                        set_description(bay, description).expect("sets description");
-                    })
-                };
-                barrier.wait();
-                summary_writer
-                    .join()
-                    .expect("summary writer does not panic");
-                description_writer
-                    .join()
-                    .expect("description writer does not panic");
-            });
-
-            let read = manifest::read(&bay).expect("reads");
-            assert_eq!(read.summary.as_deref(), Some(summary.as_str()));
-            assert_eq!(read.description.as_deref(), Some(description.as_str()));
+            assert_concurrent_update_round(&bay, round);
         }
+    }
+
+    fn assert_concurrent_update_round(bay: &Path, round: usize) {
+        let summary = format!("Summary {round}");
+        let description = format!("Description {round}");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let summary_ref = &summary;
+        let description_ref = &description;
+        std::thread::scope(|scope| {
+            let summary_barrier = std::sync::Arc::clone(&barrier);
+            let description_barrier = std::sync::Arc::clone(&barrier);
+            let summary_writer = scope.spawn(move || {
+                summary_barrier.wait();
+                set_summary(bay, summary_ref).expect("sets summary");
+            });
+            let description_writer = scope.spawn(move || {
+                description_barrier.wait();
+                set_description(bay, description_ref).expect("sets description");
+            });
+            barrier.wait();
+            summary_writer
+                .join()
+                .expect("summary writer does not panic");
+            description_writer
+                .join()
+                .expect("description writer does not panic");
+        });
+
+        let read = manifest::read(bay).expect("reads");
+        assert_eq!(read.summary.as_deref(), Some(summary.as_str()));
+        assert_eq!(read.description.as_deref(), Some(description.as_str()));
     }
 
     #[test]

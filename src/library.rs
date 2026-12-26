@@ -669,21 +669,25 @@ fn fast_forward_refusal(stderr: &str) -> Option<(bool, Option<&str>)> {
     let mut path = None;
     let mut listing_paths = false;
     for line in stderr.lines() {
-        if line == UNTRACKED || line == DIRECTORIES {
-            kind = Some(true);
+        let refusal = match line {
+            UNTRACKED | DIRECTORIES => Some(true),
+            LOCAL_CHANGES => Some(false),
+            _ => None,
+        };
+        if let Some(untracked) = refusal {
+            kind = Some(untracked);
             listing_paths = true;
-        } else if line == LOCAL_CHANGES {
-            kind = Some(false);
-            listing_paths = true;
-        } else if listing_paths {
-            match line.strip_prefix('\t') {
-                Some(candidate) => {
-                    if path.is_none() && !candidate.is_empty() {
-                        path = Some(candidate);
-                    }
-                }
-                None => listing_paths = false,
-            }
+            continue;
+        }
+        if !listing_paths {
+            continue;
+        }
+        let Some(candidate) = line.strip_prefix('\t') else {
+            listing_paths = false;
+            continue;
+        };
+        if path.is_none() && !candidate.is_empty() {
+            path = Some(candidate);
         }
     }
 
