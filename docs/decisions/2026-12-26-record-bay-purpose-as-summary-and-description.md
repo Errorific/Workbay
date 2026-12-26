@@ -48,7 +48,7 @@ Coordinating those writes is recorded separately in
   directly as text files.
 - Cons: splits day-to-day bay information across additional files. Every
   listing reads extra files, external tools need another file contract, and
-  archive, restore, and prune must carry or remove more paths.
+  updating a description cannot be atomic with any manifest update.
 
 ### Two fields in the manifest
 
@@ -83,8 +83,9 @@ unset. `bay list` shows the summary, falling back to the first line of the
 description, truncated to 60 characters.
 
 The manifest is the storage location because descriptions are underivable bay
-intent, and keeping them with the bay's identity avoids a second contract for
-external tools and the lifecycle of separate files. This extends the manifest
+intent. Keeping them with the bay's identity avoids a second contract for
+external tools, avoids extra files read on every listing, and lets description
+and manifest updates share one atomic record. This extends the manifest
 beyond the marker and dates recorded by earlier decisions; it does not by
 itself establish that every underivable detail must live in the manifest.
 

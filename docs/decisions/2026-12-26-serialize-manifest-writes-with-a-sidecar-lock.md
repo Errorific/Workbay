@@ -69,22 +69,30 @@ advisory lock. The sidecar is created lazily on first use, including during
 if a user deletes it. A writer retries `try_lock` until it acquires the lock or
 30 seconds pass, then reports a timeout naming the lock path.
 
-After acquiring the lock, a writer verifies that the bay path still refers to
-the same directory, because `bay close` or `bay restore` may have moved it
-while the writer waited. A missing or moved bay fails with a path-changed error
-rather than creating or mutating the wrong directory.
+Lock acquisition records the identity of the directory at the bay path when
+acquisition begins. After acquiring the lock, the writer verifies that the path
+still refers to that same directory, because `bay close` or `bay restore` may
+have moved it while the writer waited. A missing or replaced bay fails with a
+path-changed error before any manifest read or write.
+
+The identity check is scoped to lock acquisition, not to earlier checks the
+caller made. Opening or creating `.workbay.lock` happens before the comparison,
+so a replacement directory at the path can receive a lock file, or a waiter can
+time out on its held lock, before the mismatch is reported.
 
 `bay close` and `bay restore` hold the lock across their manifest write and
-directory rename. `bay restore` checks destination occupancy before locking so
-a refusal creates nothing in the archive, then repeats the check under the
-lock. All manifest mutations, including future fields, use the same lock helper
-and path revalidation. Readers stay lock-free.
+directory rename. `bay restore` checks destination occupancy before locking,
+so a refusal at that point creates nothing; it repeats the check under the lock
+for a destination that appears while waiting, after the lock sidecar may have
+been created in the archive. All manifest mutations, including future fields,
+use the same lock helper and path revalidation. Readers stay lock-free.
 
 ## Consequences
 
 - Concurrent field updates cannot overwrite each other, and updates that land
-  after a close or restore status check survive into the manifest the move
-  writes.
+  after `bay close` has completed its status check survive into the archived
+  manifest. `bay restore` reads and writes the manifest under the same lock
+  rather than using a separate status check.
 - The kernel releases the lock on process exit or crash, so there is no stale
   lock state to detect or clear.
 - `.workbay.lock` is visible in the bay directory, including in listings that
