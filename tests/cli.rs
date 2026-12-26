@@ -9548,6 +9548,13 @@ fn summary_and_description_target_the_working_bay() {
         &["summary", "clear", "--bay", "beta"],
     ));
     assert_eq!(stdout, "✓ Cleared summary for bay beta\n");
+    assert_eq!(
+        success(&run_in(
+            directory.path(),
+            &["summary", "clear", "--bay", "beta"],
+        )),
+        "✓ Cleared summary for bay beta\n"
+    );
     let stdout = success(&run_in(
         directory.path(),
         &["description", "clear", "--bay", "beta"],
