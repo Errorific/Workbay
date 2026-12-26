@@ -90,7 +90,7 @@ fn create_bay(directory: &Path, name: &str) {
 /// Creates a bay and closes it again, returning the archive entry's name.
 fn archived_bay(directory: &Path, name: &str) -> String {
     create_bay(directory, name);
-    success(&run_in(directory, &["close", name]));
+    success(&run_in(directory, &["close", "--bay", name]));
 
     let archive = workbays_root(directory).join(".archive");
     let suffix = format!("-{name}");
@@ -188,16 +188,15 @@ fn status_completes_bay_names() {
     create_bay(directory.path(), "beta");
 
     assert_eq!(
-        complete(directory.path(), &["bay", "status", "a"]),
+        complete(directory.path(), &["bay", "status", "--bay", "a"]),
         ["alpha"]
     );
 
-    // The raw lines, in the order clap writes them: the values, then one line
-    // per option. Only the values are compared, so clap's own wording for an
-    // option is not pinned here, but a value that is lost, reordered, or turned
-    // into an option still shows up.
+    // An empty word after the command offers the flags in clap's order. Only
+    // the values are compared, so clap's own wording is not pinned here, but a
+    // flag that is lost, reordered, or turned into a bay name still shows up.
     let values = candidate_values(complete_lines(directory.path(), &["bay", "status", ""]));
-    assert_eq!(values, ["alpha", "beta", "--json", "--help"]);
+    assert_eq!(values, ["--bay", "--json", "--help"]);
 }
 
 #[test]
@@ -206,9 +205,19 @@ fn close_completes_bay_names() {
     create_bay(directory.path(), "alpha");
 
     assert_eq!(
-        complete(directory.path(), &["bay", "close", "a"]),
+        complete(directory.path(), &["bay", "close", "--bay", "a"]),
         ["alpha"]
     );
+}
+
+#[test]
+fn positional_bay_names_are_not_completed() {
+    let directory = TempDir::new().expect("creates a temporary directory");
+    create_bay(directory.path(), "alpha");
+
+    assert!(complete(directory.path(), &["bay", "status", "a"]).is_empty());
+    assert!(complete(directory.path(), &["bay", "close", "a"]).is_empty());
+    assert!(complete(directory.path(), &["bay", "add", "rocket", "a"]).is_empty());
 }
 
 #[test]
@@ -244,7 +253,7 @@ fn completion_does_not_create_the_workbays_root() {
 
     // No configuration file and no bays: the default root below the home
     // directory does not exist, and completion must not create it.
-    assert!(complete(directory.path(), &["bay", "status", ""]).is_empty());
+    assert!(complete(directory.path(), &["bay", "status", "--bay", ""]).is_empty());
     assert!(
         !workbays_root(directory.path()).exists(),
         "completion created the workbays root"
@@ -259,7 +268,7 @@ fn a_configuration_that_cannot_be_loaded_offers_nothing() {
 
     // A configuration error is not a completion error: nothing is offered, and
     // [`complete_lines`] asserts the run printed nothing to stderr.
-    assert!(complete(directory.path(), &["bay", "status", ""]).is_empty());
+    assert!(complete(directory.path(), &["bay", "status", "--bay", ""]).is_empty());
 }
 
 #[test]
@@ -269,7 +278,7 @@ fn a_directory_that_is_not_a_bay_is_not_offered() {
     fs::create_dir_all(workbays_root(directory.path()).join("stray")).expect("creates a directory");
 
     assert_eq!(
-        complete(directory.path(), &["bay", "status", ""]),
+        complete(directory.path(), &["bay", "status", "--bay", ""]),
         ["alpha"]
     );
 }
@@ -280,7 +289,7 @@ fn add_completes_bay_names_for_the_bay_to_add_to() {
     create_bay(directory.path(), "alpha");
 
     assert_eq!(
-        complete(directory.path(), &["bay", "add", "rocket", "a"]),
+        complete(directory.path(), &["bay", "add", "rocket", "--bay", "a"]),
         ["alpha"]
     );
 }
@@ -377,7 +386,7 @@ fn add_offers_no_projects_when_the_word_is_already_a_url() {
 fn restore_completes_archived_names() {
     let directory = TempDir::new().expect("creates a temporary directory");
     create_bay(directory.path(), "alpha");
-    success(&run_in(directory.path(), &["close", "alpha"]));
+    success(&run_in(directory.path(), &["close", "--bay", "alpha"]));
 
     // The name on disk is the name the command accepts, so the candidate has to
     // be exactly it: an inferred shape would accept a wrong archive date.
@@ -784,9 +793,9 @@ fn the_wrapper_runs_the_binary_and_reports_its_status() {
 eval "$(bay shell init zsh)"
 print -r -- "$(type -w bay)"
 bay --version
-bay status alpha >/dev/null
+bay status --bay alpha >/dev/null
 print -r -- "found: $?"
-bay status missing >/dev/null 2>&1
+bay status --bay missing >/dev/null 2>&1
 print -r -- "missing: $?"
 "#,
     );
@@ -839,7 +848,7 @@ fn completion_through_the_wrapper_answers_the_shell() {
             r#"
 eval "$(bay shell init zsh)"
 path=('{}' $path)
-COMPLETE=zsh _CLAP_COMPLETE_INDEX=2 bay -- bay status a
+COMPLETE=zsh _CLAP_COMPLETE_INDEX=3 bay -- bay status --bay a
 "#,
             shim.display()
         ),
@@ -1159,7 +1168,7 @@ fn the_wrapper_takes_the_shell_out_of_a_closed_bay() {
         r#"
 eval "$(bay shell init zsh)"
 cd "$HOME/workbays/alpha"
-bay close alpha
+bay close --bay alpha
 print -r -- "closed status: $?"
 print -r -- "moved: $PWD"
 "#,
@@ -1292,7 +1301,7 @@ fn the_wrapper_leaves_the_shell_where_it_was_without_a_directive() {
         directory.path(),
         r#"
 eval "$(bay shell init zsh)"
-bay status alpha >/dev/null
+bay status --bay alpha >/dev/null
 print -r -- "directory: $PWD"
 "#,
     );

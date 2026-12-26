@@ -91,3 +91,4 @@ record.
 | 2026-12-20 | [Prune archived bays by the manifest archive date](2026-12-20-prune-archived-bays-by-the-manifest-archive-date.md) | Accepted |
 | 2026-12-21 | [Copy added projects from the remote default branch](2026-12-21-copy-added-projects-from-the-remote-default-branch.md) | Accepted |
 | 2026-12-21 | [Update project libraries from their remotes](2026-12-21-update-project-libraries-from-their-remotes.md) | Accepted |
+| 2026-12-26 | [Target a defaulted bay with an option](2026-12-26-target-a-defaulted-bay-with-an-option.md) | Accepted |

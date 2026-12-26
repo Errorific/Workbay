@@ -29,9 +29,9 @@ accepts.
 
 | Type | Completes |
 |---|---|
-| `bay cd <TAB>`, `bay status <TAB>`, `bay close <TAB>` | Live bay names |
+| `bay cd <TAB>`, `bay status --bay <TAB>`, `bay close --bay <TAB>` | Live bay names |
 | `bay add <TAB>` | Project names from your libraries, with the library each comes from |
-| `bay add <project> <TAB>` | Live bay names |
+| `bay add <project> --bay <TAB>` | Live bay names |
 | `bay restore <TAB>` | Archived bay names, including their archive date |
 
 Nothing completes for the slug `bay create` takes, because when supplied it is
@@ -160,7 +160,7 @@ cd_after_close_target = "~/src"
 
 ```console
 $ bay create scratch
-$ bay status scr<TAB>
+$ bay status --bay scr<TAB>
 ```
 
 That should complete `scratch`. If nothing completes, check that `compdef`
@@ -177,7 +177,7 @@ lines above are out of order or missing.
 To ask the binary what a completion would offer, without a shell, run:
 
 ```console
-$ COMPLETE=zsh _CLAP_COMPLETE_INDEX=2 bay -- bay status scr
+$ COMPLETE=zsh _CLAP_COMPLETE_INDEX=3 bay -- bay status --bay scr
 scratch
 ```
 

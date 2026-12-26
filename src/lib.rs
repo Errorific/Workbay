@@ -61,8 +61,8 @@ pub enum Command {
         #[arg(add = ArgValueCompleter::new(completion::project_target))]
         target: String,
         /// Bay to add it to, defaulting to the bay holding the working directory
-        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
-        slug: Option<String>,
+        #[arg(long, value_name = "SLUG", add = ArgValueCandidates::new(completion::bay_names))]
+        bay: Option<String>,
         /// Render the added project as JSON
         #[arg(long)]
         json: bool,
@@ -100,8 +100,8 @@ pub enum Command {
     /// Report a bay and what its projects hold that exists nowhere else
     Status {
         /// Bay to report, defaulting to the bay holding the working directory
-        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
-        slug: Option<String>,
+        #[arg(long, value_name = "SLUG", add = ArgValueCandidates::new(completion::bay_names))]
+        bay: Option<String>,
         /// Render the bay as JSON
         #[arg(long)]
         json: bool,
@@ -109,8 +109,8 @@ pub enum Command {
     /// Archive a bay, refusing if status finds work that is not safely stored
     Close {
         /// Bay to close, defaulting to the bay holding the working directory
-        #[arg(add = ArgValueCandidates::new(completion::bay_names))]
-        slug: Option<String>,
+        #[arg(long, value_name = "SLUG", add = ArgValueCandidates::new(completion::bay_names))]
+        bay: Option<String>,
         /// Archive the bay even if status finds work that is not safely stored
         #[arg(long)]
         force: bool,
@@ -357,14 +357,14 @@ impl Cli {
             }
             Command::Add {
                 target: value,
-                slug,
+                bay,
                 json,
             } => {
                 // A value written as a URL is validated before the bay is
                 // resolved, so a URL bay cannot clone is reported before
                 // anything else is looked at.
                 let request = AddTarget::parse(&value)?;
-                let (resolved, _, path) = target(slug.as_deref())?;
+                let (resolved, _, path) = target(bay.as_deref())?;
 
                 let added = match request {
                     AddTarget::Url(repo) => repo::add(&path, &repo)?,
@@ -469,8 +469,8 @@ impl Cli {
                     warn_manifest_version(&bay.path, &bay.manifest);
                 }
             }
-            Command::Status { slug, json } => {
-                let (_, _, path) = target(slug.as_deref())?;
+            Command::Status { bay, json } => {
+                let (_, _, path) = target(bay.as_deref())?;
                 let status = bay::status(&path)?;
 
                 if json {
@@ -485,13 +485,13 @@ impl Cli {
                 warn_manifest_version(&path, &status.manifest);
             }
             Command::Close {
-                slug,
+                bay,
                 force,
                 cd,
                 no_cd,
                 json,
             } => {
-                let (resolved, root, path) = target(slug.as_deref())?;
+                let (resolved, root, path) = target(bay.as_deref())?;
 
                 // A bay is archived by renaming its directory, so a process
                 // whose working directory is inside it keeps that directory,

@@ -381,7 +381,10 @@ fn bay_with_project(directory: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let library = directory.join("src");
     write_library_config(directory, &[&library]);
     success(&run_in(directory, &["create", "fix-retry"]));
-    success(&run_in(directory, &["add", "project-x", "fix-retry"]));
+    success(&run_in(
+        directory,
+        &["add", "project-x", "--bay", "fix-retry"],
+    ));
 
     let bay = workbays_root(directory).join("fix-retry");
     let project = bay.join("project-x");
@@ -1399,7 +1402,7 @@ fn list_marks_the_bay_that_holds_the_working_directory() {
 fn list_archived_reports_the_name_restore_takes() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
-    success(&run_in(directory.path(), &["close", "fix-retry"]));
+    success(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     let archived = only_archived(directory.path());
     let name = archived
         .file_name()
@@ -1426,7 +1429,7 @@ fn list_archived_reports_the_name_restore_takes() {
 fn list_archived_prints_the_bays_as_json() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
-    success(&run_in(directory.path(), &["close", "fix-retry"]));
+    success(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     let archived = only_archived(directory.path());
     let created_at = manifest_field(&archived, "created_at");
     let archived_at = manifest_field(&archived, "archived_at");
@@ -1549,7 +1552,7 @@ fn list_archived_writes_nothing() {
     fs::write(project.join("dirty.txt"), "uncommitted\n").expect("writes a dirty file");
     success_reporting(&run_in(
         directory.path(),
-        &["close", "fix-retry", "--force"],
+        &["close", "--bay", "fix-retry", "--force"],
     ));
     let before = snapshot(directory.path());
 
@@ -1569,7 +1572,7 @@ fn list_archived_writes_nothing() {
 fn list_warns_about_an_archived_bay_that_records_no_archive_date() {
     let directory = TempDir::new().expect("temp dir");
     success(&run_in(directory.path(), &["create", "fix-retry"]));
-    success(&run_in(directory.path(), &["close", "fix-retry"]));
+    success(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     let archived = only_archived(directory.path());
     let created_at = manifest_field(&archived, "created_at");
     fs::write(
@@ -2632,7 +2635,12 @@ fn add_clones_a_repository_into_the_bay() {
         directory.path(),
         directory.path(),
         &git_config,
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert_eq!(
@@ -2676,7 +2684,12 @@ fn add_checks_out_the_remotes_default_branch() {
         directory.path(),
         directory.path(),
         &git_config,
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert_eq!(
@@ -2705,6 +2718,7 @@ fn add_prints_the_project_as_json() {
         &[
             "add",
             "https://example.invalid/repo.git",
+            "--bay",
             "fix-retry",
             "--json",
         ],
@@ -2758,7 +2772,12 @@ fn add_refuses_an_existing_project_directory() {
 
     let stderr = failure(&run_in(
         directory.path(),
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert_eq!(
@@ -2783,7 +2802,12 @@ fn add_refuses_a_file_where_the_project_belongs() {
 
     let stderr = failure(&run_in(
         directory.path(),
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert_eq!(
@@ -2817,7 +2841,12 @@ fn add_removes_the_directory_when_the_clone_fails() {
         directory.path(),
         directory.path(),
         &git_config,
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert!(
@@ -2882,7 +2911,12 @@ fn add_removes_a_clone_that_failed_after_writing_files() {
         directory.path(),
         directory.path(),
         &git_config,
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert!(
@@ -2915,7 +2949,10 @@ fn add_rejects_urls_bay_cannot_clone() {
         "git://example.invalid/repo.git",
         "http://example.invalid/repo.git",
     ] {
-        let stderr = failure(&run_in(directory.path(), &["add", url, "fix-retry"]));
+        let stderr = failure(&run_in(
+            directory.path(),
+            &["add", url, "--bay", "fix-retry"],
+        ));
 
         assert_eq!(
             stderr,
@@ -2936,7 +2973,10 @@ fn add_rejects_a_repository_name_that_cannot_be_a_directory() {
     let directory = TempDir::new().expect("temp dir");
     let url = "https://example.invalid/.hidden";
 
-    let stderr = failure(&run_in(directory.path(), &["add", url, "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", url, "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -2954,7 +2994,10 @@ fn add_rejects_a_repository_name_that_cannot_be_a_directory() {
 fn add_rejects_a_transport_that_runs_a_command() {
     let directory = TempDir::new().expect("temp dir");
 
-    let stderr = failure(&run_in(directory.path(), &["add", "ext::sh", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "ext::sh", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -2968,7 +3011,12 @@ fn add_rejects_an_invalid_slug() {
 
     let stderr = failure(&run_in(
         directory.path(),
-        &["add", "https://example.invalid/repo.git", "Fix-Retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "Fix-Retry",
+        ],
     ));
 
     assert!(
@@ -2985,7 +3033,12 @@ fn add_fails_for_a_bay_that_is_not_there() {
 
     let stderr = failure(&run_in(
         directory.path(),
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert_eq!(
@@ -3000,7 +3053,12 @@ fn add_fails_without_a_home_directory() {
 
     let stderr = failure(&run_without_home(
         directory.path(),
-        &["add", "https://example.invalid/repo.git", "fix-retry"],
+        &[
+            "add",
+            "https://example.invalid/repo.git",
+            "--bay",
+            "fix-retry",
+        ],
     ));
 
     assert_eq!(
@@ -3020,7 +3078,10 @@ fn add_copies_a_project_from_the_library() {
     let bay = workbays_root(directory.path()).join("fix-retry");
     let manifest = fs::read_to_string(bay.join("workbay.json")).expect("reads the manifest");
 
-    let stdout = success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stdout = success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stdout,
@@ -3083,7 +3144,10 @@ fn add_copies_only_tracked_entries_and_discards_uncommitted_changes() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         fs::read_to_string(bay.join("README.md")).expect("reads"),
@@ -3124,7 +3188,10 @@ fn add_copies_a_tracked_symlink_whose_target_is_missing() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         fs::read_link(bay.join("dangling")).expect("reads the link"),
@@ -3177,7 +3244,10 @@ fn add_by_name_starts_from_origin_when_the_local_default_branch_differs() {
     let bay = workbays_root(directory.path()).join("fix-retry");
 
     for name in ["ahead", "behind", "diverged"] {
-        success(&run_in(directory.path(), &["add", name, "fix-retry"]));
+        success(&run_in(
+            directory.path(),
+            &["add", name, "--bay", "fix-retry"],
+        ));
     }
 
     let remote_tip = |remote: &Path| git_stdout(remote, &["rev-parse", "refs/heads/main"]);
@@ -3238,7 +3308,10 @@ fn add_by_name_starts_on_the_default_branch_and_drops_inherited_work() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
@@ -3307,7 +3380,10 @@ fn add_by_name_uses_the_branch_the_remote_records_as_default() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
@@ -3327,7 +3403,10 @@ fn add_by_name_falls_back_to_master() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
@@ -3345,7 +3424,10 @@ fn add_by_name_fails_when_no_default_branch_is_known() {
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let bay = workbays_root(directory.path()).join("fix-retry");
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -3372,7 +3454,10 @@ fn add_by_name_refuses_a_repository_that_is_busy() {
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let bay = workbays_root(directory.path()).join("fix-retry");
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -3398,7 +3483,10 @@ fn add_by_name_refuses_a_repository_without_commits() {
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let bay = workbays_root(directory.path()).join("fix-retry");
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -3425,8 +3513,10 @@ fn add_by_name_warns_when_the_source_has_no_origin() {
         .join("fix-retry")
         .join("repo");
 
-    let (stdout, stderr) =
-        success_reporting(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stdout,
@@ -3454,7 +3544,7 @@ fn add_by_name_reports_the_project_as_json() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["add", "repo", "fix-retry", "--json"],
+        &["add", "repo", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
 
@@ -3482,7 +3572,10 @@ fn add_by_name_searches_libraries_in_order() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["remote", "get-url", "origin"]).trim(),
@@ -3505,7 +3598,10 @@ fn add_by_name_skips_missing_libraries_and_plain_directories() {
     write_library_config(directory.path(), &[&missing, &plain, &real]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stdout = success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stdout = success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stdout.ends_with("from ~/real/repo\n"),
@@ -3534,7 +3630,10 @@ fn add_by_name_does_not_treat_a_worktree_as_a_project() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -3563,7 +3662,10 @@ fn add_cleans_ignored_files_inside_a_tracked_directory() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         bay.join("src/main.rs").exists(),
@@ -3608,7 +3710,10 @@ fn add_cleans_an_initialised_submodule() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         !bay.join("vendor/junk.txt").exists(),
@@ -3660,8 +3765,10 @@ fn add_does_not_recurse_into_submodules_when_recording_local_branches() {
         .join("fix-retry")
         .join("repo");
 
-    let (stdout, stderr) =
-        success_reporting(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stdout,
@@ -3719,7 +3826,10 @@ fn add_reports_a_submodule_that_does_not_match_the_default_branch() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stderr.contains(
@@ -3740,7 +3850,10 @@ fn add_does_not_let_the_copied_configuration_update_submodules() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stderr.contains("the submodule vendor does not match the default branch"),
@@ -3777,7 +3890,10 @@ fn add_refuses_a_source_whose_module_directories_are_linked() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stderr.contains("is a link, so the copy would share it with the source"),
@@ -3815,7 +3931,10 @@ fn add_refuses_a_source_whose_submodule_git_directory_is_linked() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stderr.contains("is not a directory, so the copy is not self-contained"),
@@ -3844,7 +3963,10 @@ fn add_reports_a_worktree_created_inside_a_tracked_directory() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stderr.contains("vendor/linked is an untracked repository, which git will not remove"),
@@ -3890,7 +4012,10 @@ fn add_drops_worktree_registrations_from_a_submodule() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay.join("vendor"), &["worktree", "list"])
@@ -3918,7 +4043,10 @@ fn add_reports_an_untracked_repository_inside_the_source() {
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let bay = workbays_root(directory.path()).join("fix-retry");
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -3948,7 +4076,10 @@ fn add_reports_an_untracked_repository_below_an_untracked_directory() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert!(
         stderr.contains("vendor/sub/thing is an untracked repository, which git will not remove"),
@@ -3974,7 +4105,10 @@ fn add_ignores_a_hook_that_would_abort_the_copy() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
@@ -4007,7 +4141,10 @@ fn add_ignores_a_hook_that_would_abort_the_local_fetch() {
         .join("fix-retry")
         .join("repo");
 
-    let (_, stderr) = success_reporting(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let (_, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
     assert!(
         stderr.contains("has no remote"),
         "unexpected stderr: {stderr}"
@@ -4053,7 +4190,10 @@ fn add_by_name_does_not_warn_about_a_source_that_has_a_remote() {
 
     // A remote other than `origin` is still somewhere to push, so the project
     // gets neither the warning nor a fetch of the checkout it came from.
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(
@@ -4088,7 +4228,10 @@ fn add_drops_worktree_registrations_from_the_copy() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     let worktrees = git_stdout(&bay, &["worktree", "list"]);
     assert_eq!(
@@ -4132,7 +4275,10 @@ fn add_by_name_uses_the_branch_origin_head_names_when_it_exists_locally() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
@@ -4154,7 +4300,10 @@ fn add_by_name_prefers_main_over_master() {
         .join("fix-retry")
         .join("repo");
 
-    success(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         git_stdout(&bay, &["symbolic-ref", "--short", "HEAD"]).trim(),
@@ -4173,7 +4322,10 @@ fn add_by_name_refuses_a_repository_mid_rebase() {
     success(&run_in(directory.path(), &["create", "fix-retry"]));
     let bay = workbays_root(directory.path()).join("fix-retry");
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -4197,7 +4349,10 @@ fn add_by_name_ignores_a_bare_repository() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -4221,7 +4376,10 @@ fn add_by_name_ignores_a_checkout_whose_git_directory_is_a_symlink() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -4241,7 +4399,10 @@ fn add_by_name_ignores_a_directory_inside_a_checkout() {
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -4265,7 +4426,10 @@ fn add_by_name_fails_when_no_library_is_configured() {
     );
     success(&run_in(directory.path(), &["create", "fix-retry"]));
 
-    let stderr = failure(&run_in(directory.path(), &["add", "repo", "fix-retry"]));
+    let stderr = failure(&run_in(
+        directory.path(),
+        &["add", "repo", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -4282,7 +4446,7 @@ fn add_rejects_a_name_that_is_a_path() {
 
     let stderr = failure(&run_in(
         directory.path(),
-        &["add", "../escape", "fix-retry"],
+        &["add", "../escape", "--bay", "fix-retry"],
     ));
 
     assert_eq!(
@@ -4303,12 +4467,36 @@ fn status_reports_a_bay_named_on_the_command_line() {
     let stdout = success(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry"],
+        &["status", "--bay", "fix-retry"],
     ));
 
     assert_eq!(
         stdout,
         format!("✓ Bay fix-retry at ~/workbays/fix-retry, created {created_at}\n")
+    );
+}
+
+#[test]
+fn optional_bay_commands_reject_a_positional_bay() {
+    let directory = TempDir::new().expect("temp dir");
+    success(&run_in(directory.path(), &["create", "fix-retry"]));
+    let bay = workbays_root(directory.path()).join("fix-retry");
+
+    for arguments in [
+        &["add", "repo", "fix-retry"][..],
+        &["status", "fix-retry"][..],
+        &["close", "fix-retry"][..],
+    ] {
+        let stderr = failure(&run_in(directory.path(), arguments));
+        assert!(
+            stderr.contains("unexpected argument 'fix-retry'"),
+            "unexpected stderr for {arguments:?}: {stderr}"
+        );
+    }
+
+    assert!(
+        bay.is_dir(),
+        "a rejected positional command changed the bay"
     );
 }
 
@@ -4361,7 +4549,7 @@ fn status_reports_a_bay_renamed_by_hand_under_its_directory_name() {
     let stdout = success(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry-two"],
+        &["status", "--bay", "fix-retry-two"],
     ));
 
     assert_eq!(
@@ -4431,7 +4619,7 @@ fn status_prints_the_bay_as_json() {
     let stdout = success(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
 
@@ -4458,7 +4646,7 @@ fn status_fails_for_a_bay_that_is_not_there() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry"],
+        &["status", "--bay", "fix-retry"],
     ));
 
     assert_eq!(stderr, format!("bay: no bay at {}\n", bay.display()));
@@ -4473,7 +4661,7 @@ fn status_names_a_missing_workbays_root() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry"],
+        &["status", "--bay", "fix-retry"],
     ));
 
     assert_eq!(
@@ -4495,7 +4683,7 @@ fn status_fails_for_a_directory_that_is_not_a_bay() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "notes"],
+        &["status", "--bay", "notes"],
     ));
 
     assert_eq!(
@@ -4554,7 +4742,7 @@ fn status_rejects_an_invalid_slug() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "Fix-Retry"],
+        &["status", "--bay", "Fix-Retry"],
     ));
 
     assert_eq!(
@@ -4574,7 +4762,7 @@ fn status_names_the_manifest_it_cannot_parse() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry"],
+        &["status", "--bay", "fix-retry"],
     ));
 
     // The wording after the path comes from the pinned JSON parser rather than
@@ -4681,7 +4869,7 @@ fn status_fails_for_a_symbolic_link_in_the_root() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["status", "fix-retry"],
+        &["status", "--bay", "fix-retry"],
     ));
 
     assert_eq!(
@@ -4734,7 +4922,7 @@ fn status_does_not_change_a_project() {
         &["for-each-ref", "--format=%(refname) %(objectname)"],
     );
 
-    success(&run_in(directory.path(), &["status", "fix-retry"]));
+    success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         refs,
@@ -4757,7 +4945,7 @@ fn status_reports_a_clean_project() {
     let (bay, project, remote) = bay_with_project(directory.path());
     let created_at = manifest_field(&bay, "created_at");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -4768,7 +4956,7 @@ fn status_reports_a_clean_project() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
 
@@ -4818,7 +5006,7 @@ fn status_reports_uncommitted_changes_and_leaves_out_ignored_files() {
     fs::create_dir_all(project.join("ignored")).expect("creates an ignored directory");
     fs::write(project.join("ignored").join("output"), "x").expect("writes an ignored file");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -4844,7 +5032,7 @@ fn status_does_not_report_a_file_git_ignores() {
     fs::create_dir_all(project.join("ignored")).expect("creates an ignored directory");
     fs::write(project.join("ignored").join("output"), "x").expect("writes an ignored file");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -4864,7 +5052,7 @@ fn status_stops_listing_changes_after_ten_and_still_counts_them() {
             .expect("writes an untracked file");
     }
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout.lines().last().expect("a last line"),
         "    ... and 2 more",
@@ -4878,7 +5066,7 @@ fn status_stops_listing_changes_after_ten_and_still_counts_them() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(
@@ -4920,7 +5108,7 @@ fn status_reports_a_submodule_that_moved_or_changed() {
 
     // A submodule in sync with the commit the project records is not a
     // finding, so a check that reported every submodule would be caught here.
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -4942,7 +5130,7 @@ fn status_reports_a_submodule_that_moved_or_changed() {
         recorded,
         "the submodule did not move off the commit the project records"
     );
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -4961,7 +5149,7 @@ fn status_reports_a_submodule_that_moved_or_changed() {
         "the submodule did not return to the commit the project records"
     );
     fs::write(submodule.join("README.md"), "changed\n").expect("modifies a tracked file");
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -4979,7 +5167,7 @@ fn status_reports_a_submodule_that_moved_or_changed() {
         "the submodule is not back to its committed content"
     );
     fs::write(submodule.join("untracked.txt"), "scratch\n").expect("writes an untracked file");
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5005,7 +5193,7 @@ fn status_reports_stashes_and_close_refuses_them() {
     );
     let second = git_stdout(&project, &["rev-parse", "stash@{0}"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5015,7 +5203,7 @@ fn status_reports_stashes_and_close_refuses_them() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(
@@ -5039,7 +5227,7 @@ fn status_reports_stashes_and_close_refuses_them() {
         ])
     );
 
-    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     assert_eq!(
         stderr,
         format!(
@@ -5051,7 +5239,7 @@ fn status_reports_stashes_and_close_refuses_them() {
 
     let (_, stderr) = success_reporting(&run_in(
         directory.path(),
-        &["close", "fix-retry", "--force"],
+        &["close", "--bay", "fix-retry", "--force"],
     ));
     assert_eq!(
         stderr,
@@ -5078,7 +5266,7 @@ fn status_reports_a_stash_whose_change_is_on_a_remote() {
     git_in(&project, &["commit", "--quiet", "-am", "landed upstream"]);
     git_in(&project, &["push", "--quiet", "origin", "main"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5097,7 +5285,7 @@ fn status_does_not_report_a_stash_after_it_is_dropped() {
     git_in(&project, &["stash", "push", "--quiet", "-m", "a stash"]);
     git_in(&project, &["stash", "drop", "--quiet"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5116,7 +5304,7 @@ fn status_reports_a_branch_whose_commits_are_on_no_remote() {
     fs::write(project.join("README.md"), "branch work\n").expect("writes a file");
     git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5126,7 +5314,7 @@ fn status_reports_a_branch_whose_commits_are_on_no_remote() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(
@@ -5140,7 +5328,7 @@ fn status_reports_a_branch_whose_commits_are_on_no_remote() {
     );
 
     git_in(&project, &["push", "--quiet", "-u", "origin", "fix-retry"]);
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5160,7 +5348,7 @@ fn status_does_not_report_a_branch_squash_merged_into_the_remote() {
     git_in(&project, &["commit", "--quiet", "-am", "branch work"]);
     squash_merge_upstream(directory.path(), &project, &remote, "fix-retry");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5188,7 +5376,7 @@ fn status_reports_a_branch_with_a_commit_added_after_the_squash() {
         &["commit", "--quiet", "-m", "work after the squash"],
     );
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5219,7 +5407,7 @@ fn status_does_not_count_a_branch_that_only_the_local_remote_holds() {
         &["switch", "--quiet", "-c", "from-local", "local/other-work"],
     );
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5241,7 +5429,7 @@ fn status_reports_a_detached_head_holding_a_commit_on_no_remote() {
     let commit = git_stdout(&project, &["rev-parse", "HEAD"]);
     let commit = commit.trim();
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5252,7 +5440,7 @@ fn status_reports_a_detached_head_holding_a_commit_on_no_remote() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(
@@ -5269,7 +5457,7 @@ fn status_does_not_report_a_detached_head_at_a_published_commit() {
 
     git_in(&project, &["switch", "--quiet", "--detach", "origin/main"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5292,7 +5480,7 @@ fn status_reports_a_project_it_cannot_inspect() {
     fs::write(bay.join("broken").join(".git"), "gitdir: ../elsewhere\n")
         .expect("writes the git file");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5304,7 +5492,7 @@ fn status_reports_a_project_it_cannot_inspect() {
     // not also claim to have no remote.
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(value["projects"][0]["remotes"], serde_json::json!([]));
@@ -5325,7 +5513,7 @@ fn status_reports_nothing_it_read_before_a_project_broke() {
 
     let stdout = success(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     let project = &value["projects"][0];
@@ -5372,7 +5560,7 @@ fn status_does_not_merge_against_a_default_branch_that_is_not_a_remote() {
         ],
     );
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5391,7 +5579,7 @@ fn status_does_not_report_a_directory_that_is_not_a_project() {
     fs::create_dir_all(bay.join("scratch")).expect("creates a scratch directory");
     fs::write(bay.join("notes.md"), "notes\n").expect("writes a file in the bay root");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5413,7 +5601,10 @@ fn bay_with_local_only_project(directory: &Path) -> (PathBuf, PathBuf) {
     let library = directory.join("src");
     write_library_config(directory, &[&library]);
     success(&run_in(directory, &["create", "fix-retry"]));
-    let (_, stderr) = success_reporting(&run_in(directory, &["add", "no-origin", "fix-retry"]));
+    let (_, stderr) = success_reporting(&run_in(
+        directory,
+        &["add", "no-origin", "--bay", "fix-retry"],
+    ));
     assert!(
         stderr.contains("has no remote"),
         "unexpected stderr: {stderr}"
@@ -5453,7 +5644,8 @@ fn status_checks_a_project_against_the_local_checkout_it_came_from() {
         "refs/remotes/local/main"
     );
 
-    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5467,7 +5659,7 @@ fn status_checks_a_project_against_the_local_checkout_it_came_from() {
 
     let (stdout, stderr) = success_reporting(&run_in(
         directory.path(),
-        &["status", "fix-retry", "--json"],
+        &["status", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
     assert_eq!(
@@ -5487,8 +5679,10 @@ fn close_warns_about_a_project_stored_only_in_a_local_checkout() {
     let directory = TempDir::new().expect("temp dir");
     bay_with_local_only_project(directory.path());
 
-    let (stdout, stderr) =
-        success_reporting(&run_in(directory.path(), &["close", "fix-retry", "--json"]));
+    let (stdout, stderr) = success_reporting(&run_in(
+        directory.path(),
+        &["close", "--bay", "fix-retry", "--json"],
+    ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("the output is not JSON");
 
     assert_eq!(
@@ -5513,7 +5707,8 @@ fn status_reports_a_commit_the_local_checkout_does_not_have() {
     fs::write(project.join("README.md"), "changed\n").expect("writes a file");
     git_in(&project, &["commit", "--quiet", "-am", "local work"]);
 
-    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5522,7 +5717,7 @@ fn status_reports_a_commit_the_local_checkout_does_not_have() {
     );
     assert_eq!(stderr, "");
 
-    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     assert_eq!(
         stderr,
         format!(
@@ -5574,7 +5769,8 @@ fn status_does_not_report_a_branch_squash_merged_into_the_local_checkout() {
     // Containment is judged against what this bay last fetched.
     git_in(&project, &["fetch", "--quiet", "local"]);
 
-    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5596,7 +5792,7 @@ fn close_forced_on_a_local_only_project_says_nothing_about_storage() {
 
     let (stdout, stderr) = success_reporting(&run_in(
         directory.path(),
-        &["close", "fix-retry", "--force", "--json"],
+        &["close", "--bay", "fix-retry", "--force", "--json"],
     ));
     let value: serde_json::Value =
         serde_json::from_str(&stdout).expect("the warning spoiled the JSON on stdout");
@@ -5623,7 +5819,8 @@ fn status_reports_a_project_with_no_remote_at_all() {
     let handmade = bay.join("handmade");
     create_repo(&handmade);
 
-    let (stdout, stderr) = success_reporting(&run_in(directory.path(), &["status", "fix-retry"]));
+    let (stdout, stderr) =
+        success_reporting(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5632,7 +5829,7 @@ fn status_reports_a_project_with_no_remote_at_all() {
     );
     assert_eq!(stderr, "");
 
-    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     assert_eq!(
         stderr,
         format!(
@@ -5656,7 +5853,7 @@ fn status_does_not_let_a_tag_hide_an_unpushed_branch() {
     // archived with its work nowhere else.
     git_in(&project, &["tag", "wip", "origin/main"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5694,7 +5891,7 @@ fn status_reports_a_branch_git_cannot_merge_into_the_remote() {
     git_in(&other, &["push", "--quiet", "origin", "main"]);
     git_in(&project, &["fetch", "--quiet", "origin"]);
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
 
     assert_eq!(
         stdout,
@@ -5712,15 +5909,21 @@ fn status_reports_every_project_in_order() {
     let library = directory.path().join("src");
     write_library_config(directory.path(), &[&library]);
     success(&run_in(directory.path(), &["create", "fix-retry"]));
-    success(&run_in(directory.path(), &["add", "beta", "fix-retry"]));
-    success(&run_in(directory.path(), &["add", "alpha", "fix-retry"]));
+    success(&run_in(
+        directory.path(),
+        &["add", "beta", "--bay", "fix-retry"],
+    ));
+    success(&run_in(
+        directory.path(),
+        &["add", "alpha", "--bay", "fix-retry"],
+    ));
 
     let bay = workbays_root(directory.path()).join("fix-retry");
     let created_at = manifest_field(&bay, "created_at");
     fs::write(bay.join("beta").join("README.md"), "beta\n").expect("writes a file");
     fs::write(bay.join("alpha").join("README.md"), "alpha\n").expect("writes a file");
 
-    let stdout = success(&run_in(directory.path(), &["status", "fix-retry"]));
+    let stdout = success(&run_in(directory.path(), &["status", "--bay", "fix-retry"]));
     assert_eq!(
         stdout,
         format!(
@@ -5728,7 +5931,7 @@ fn status_reports_every_project_in_order() {
         )
     );
 
-    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
     assert_eq!(
         stderr,
         format!(
@@ -5745,7 +5948,7 @@ fn close_refuses_a_bay_with_a_project_it_cannot_inspect() {
     fs::remove_dir_all(project.join(".git")).expect("removes the git directory");
     fs::write(project.join(".git"), "gitdir: ../elsewhere\n").expect("writes the git file");
 
-    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
 
     assert_eq!(
         stderr,
@@ -5765,7 +5968,7 @@ fn close_refuses_a_bay_holding_work_and_changes_nothing() {
 
     fs::write(project.join("README.md"), "changed\n").expect("modifies a tracked file");
 
-    let stderr = failure(&run_in(directory.path(), &["close", "fix-retry"]));
+    let stderr = failure(&run_in(directory.path(), &["close", "--bay", "fix-retry"]));
 
     assert_eq!(
         stderr,
@@ -5795,7 +5998,7 @@ fn close_forced_archives_a_dirty_bay_and_says_what_it_discarded() {
 
     let (_, stderr) = success_reporting(&run_in(
         directory.path(),
-        &["close", "fix-retry", "--force"],
+        &["close", "--bay", "fix-retry", "--force"],
     ));
 
     assert_eq!(
@@ -5814,7 +6017,7 @@ fn status_reports_an_invalid_slug_before_the_configuration() {
     // slug error proves which of the two is checked first.
     let stderr = failure(&run_without_home(
         directory.path(),
-        &["status", "Fix-Retry"],
+        &["status", "--bay", "Fix-Retry"],
     ));
 
     assert!(
@@ -5829,7 +6032,7 @@ fn status_fails_without_a_home_directory() {
 
     let stderr = failure(&run_without_home(
         directory.path(),
-        &["status", "fix-retry"],
+        &["status", "--bay", "fix-retry"],
     ));
 
     assert_eq!(
@@ -5869,7 +6072,11 @@ fn close_not_moved_warning(directory: &Path, reason: &str) -> String {
 /// Creates a bay and closes it again, returning the archive entry's name.
 fn archived_bay(directory: &Path) -> String {
     success(&run_in(directory, &["create", "fix-retry"]));
-    success_reporting(&run_from(directory, directory, &["close", "fix-retry"]));
+    success_reporting(&run_from(
+        directory,
+        directory,
+        &["close", "--bay", "fix-retry"],
+    ));
     let archived_at = manifest_field(&only_archived(directory), "archived_at");
 
     format!("{}-fix-retry", archive_stamp(&archived_at))
@@ -5917,7 +6124,7 @@ fn close_archives_the_bay_named_on_the_command_line() {
     let stdout = success(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
 
     let archived = only_archived(directory.path());
@@ -5967,7 +6174,7 @@ fn close_prints_the_archived_bay_as_json() {
     let stdout = success(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry", "--json"],
+        &["close", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("the output is not JSON");
 
@@ -5996,7 +6203,7 @@ fn close_from_inside_the_bay_still_prints_parseable_json() {
     let (stdout, stderr) = success_reporting(&run_from(
         directory.path(),
         &bay,
-        &["close", "fix-retry", "--json"],
+        &["close", "--bay", "fix-retry", "--json"],
     ));
     let value: serde_json::Value =
         serde_json::from_str(&stdout).expect("the warnings spoiled the JSON on stdout");
@@ -6019,7 +6226,7 @@ fn close_takes_the_shell_out_of_the_archive_by_default() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry"])
+            .args(["close", "--bay", "fix-retry"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6045,7 +6252,7 @@ fn close_from_outside_the_bay_writes_no_directive() {
     let (_, stderr) = success_reporting(
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
-            .args(["close", "fix-retry", "--cd"])
+            .args(["close", "--bay", "fix-retry", "--cd"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6071,7 +6278,7 @@ fn close_with_cd_warns_that_the_shell_did_not_move() {
     let (_, stderr) = success_reporting(&run_from(
         directory.path(),
         &bay,
-        &["close", "fix-retry", "--cd"],
+        &["close", "--bay", "fix-retry", "--cd"],
     ));
 
     assert_eq!(
@@ -6092,7 +6299,11 @@ fn close_warns_when_the_configuration_asked_for_a_move_it_could_not_make() {
 
     // The warning is about a move that could not happen, not about who asked
     // for it, so a configured move reports exactly what an explicit one does.
-    let (_, stderr) = success_reporting(&run_from(directory.path(), &bay, &["close", "fix-retry"]));
+    let (_, stderr) = success_reporting(&run_from(
+        directory.path(),
+        &bay,
+        &["close", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -6111,7 +6322,11 @@ fn close_that_stayed_at_the_default_says_nothing_about_a_move_it_could_not_make(
 
     // Nothing asked for the move, so the only thing worth saying is that the
     // working directory now points into the archive.
-    let (_, stderr) = success_reporting(&run_from(directory.path(), &bay, &["close", "fix-retry"]));
+    let (_, stderr) = success_reporting(&run_from(
+        directory.path(),
+        &bay,
+        &["close", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(stderr, CLOSE_LEFT_BEHIND_WARNING);
 }
@@ -6128,7 +6343,7 @@ fn close_with_no_cd_leaves_the_shell_where_the_configuration_would_move_it() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry", "--no-cd"])
+            .args(["close", "--bay", "fix-retry", "--no-cd"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6153,7 +6368,7 @@ fn close_leaves_the_shell_where_the_configuration_declines_to_move_it() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry"])
+            .args(["close", "--bay", "fix-retry"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6177,7 +6392,7 @@ fn close_with_cd_moves_the_shell_the_configuration_declines_to_move() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry", "--cd"])
+            .args(["close", "--bay", "fix-retry", "--cd"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6203,7 +6418,7 @@ fn close_from_inside_the_bay_with_json_still_moves_the_shell() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry", "--json"])
+            .args(["close", "--bay", "fix-retry", "--json"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6237,7 +6452,7 @@ fn close_warns_about_a_configured_directory_that_is_not_a_directory() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry"])
+            .args(["close", "--bay", "fix-retry"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6271,7 +6486,7 @@ fn close_advises_the_home_directory_when_the_configured_one_cannot_be_used() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry"])
+            .args(["close", "--bay", "fix-retry"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6300,7 +6515,7 @@ fn close_advises_the_configured_directory_when_the_move_is_declined() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry", "--no-cd"])
+            .args(["close", "--bay", "fix-retry", "--no-cd"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6330,7 +6545,11 @@ fn close_stays_quiet_about_a_move_only_the_target_asked_for() {
     // No directive file, so the shell cannot be moved. Naming a destination is
     // not asking for the move, so this prints the warning an unconfigured close
     // prints, with the configured destination named as where to go.
-    let (_, stderr) = success_reporting(&run_from(directory.path(), &bay, &["close", "fix-retry"]));
+    let (_, stderr) = success_reporting(&run_from(
+        directory.path(),
+        &bay,
+        &["close", "--bay", "fix-retry"],
+    ));
 
     assert_eq!(
         stderr,
@@ -6347,7 +6566,7 @@ fn close_refuses_cd_and_no_cd_together() {
     let stderr = failure(&run_from(
         directory.path(),
         &bay,
-        &["close", "fix-retry", "--cd", "--no-cd"],
+        &["close", "--bay", "fix-retry", "--cd", "--no-cd"],
     ));
 
     assert!(
@@ -6374,7 +6593,7 @@ fn close_moves_the_shell_to_the_configured_directory() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry"])
+            .args(["close", "--bay", "fix-retry"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6402,7 +6621,7 @@ fn close_warns_about_a_configured_directory_that_is_not_there() {
         &bay_command(directory.path())
             .env("BAY_DIRECTIVE_FILE", &directive)
             .current_dir(&bay)
-            .args(["close", "fix-retry"])
+            .args(["close", "--bay", "fix-retry"])
             .output()
             .expect("failed to run bay"),
     );
@@ -6445,7 +6664,7 @@ fn close_without_a_home_says_where_the_shell_belongs() {
         .env_remove("HOME")
         .env("BAY_DIRECTIVE_FILE", &directive)
         .current_dir(&bay)
-        .args(["close", "fix-retry"])
+        .args(["close", "--bay", "fix-retry"])
         .output()
         .expect("failed to run bay");
     let (_, stderr) = success_reporting(&output);
@@ -6479,7 +6698,7 @@ fn close_warns_about_a_manifest_version_it_does_not_know() {
     let (_, stderr) = success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
 
     let archived = only_archived(directory.path());
@@ -6509,7 +6728,7 @@ fn close_forced_json_carries_what_it_discarded() {
 
     let (stdout, stderr) = success_reporting(&run_in(
         directory.path(),
-        &["close", "fix-retry", "--force", "--json"],
+        &["close", "--bay", "fix-retry", "--force", "--json"],
     ));
     let value: serde_json::Value =
         serde_json::from_str(&stdout).expect("the warning spoiled the JSON on stdout");
@@ -6542,7 +6761,7 @@ fn close_forced_archives_a_clean_bay_without_a_warning() {
     success(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry", "--force"],
+        &["close", "--bay", "fix-retry", "--force"],
     ));
 
     assert!(
@@ -6562,7 +6781,7 @@ fn close_fails_for_a_bay_that_is_not_there() {
     let stderr = failure(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
 
     assert_eq!(stderr, format!("bay: no bay at {}\n", bay.display()));
@@ -6581,7 +6800,7 @@ fn close_for_a_missing_bay_changes_nothing() {
     failure(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "not-a-bay"],
+        &["close", "--bay", "not-a-bay"],
     ));
 
     assert_eq!(
@@ -6597,7 +6816,10 @@ fn close_rejects_an_invalid_slug_before_the_configuration() {
 
     // With no usable HOME the configuration cannot be resolved either, so the
     // slug error proves which of the two is checked first.
-    let stderr = failure(&run_without_home(directory.path(), &["close", "Fix-Retry"]));
+    let stderr = failure(&run_without_home(
+        directory.path(),
+        &["close", "--bay", "Fix-Retry"],
+    ));
 
     assert!(
         stderr.starts_with("bay: invalid slug \"Fix-Retry\":"),
@@ -6614,7 +6836,7 @@ fn restore_returns_the_bay_to_the_root() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
     let name = format!("{}-fix-retry", archive_stamp(&archived_at));
@@ -6650,7 +6872,7 @@ fn restore_prints_the_restored_bay_as_json() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
     let name = format!("{}-fix-retry", archive_stamp(&archived_at));
@@ -6692,7 +6914,7 @@ fn restore_refuses_a_name_the_root_already_holds() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
     let name = format!("{}-fix-retry", archive_stamp(&archived_at));
@@ -6724,7 +6946,7 @@ fn a_restored_bay_reports_without_an_archive_date() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
     let name = format!("{}-fix-retry", archive_stamp(&archived_at));
@@ -6791,7 +7013,7 @@ fn restore_warns_about_a_manifest_version_it_does_not_know() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived = only_archived(directory.path());
     fs::write(
@@ -7161,7 +7383,7 @@ fn restore_with_cd_leaves_the_json_record_unchanged() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived_at = manifest_field(&only_archived(directory.path()), "archived_at");
     let name = format!("{}-fix-retry", archive_stamp(&archived_at));
@@ -7206,7 +7428,7 @@ fn status_from_inside_the_archive_reports_the_archive() {
     success_reporting(&run_from(
         directory.path(),
         directory.path(),
-        &["close", "fix-retry"],
+        &["close", "--bay", "fix-retry"],
     ));
     let archived = only_archived(directory.path());
 

@@ -138,13 +138,13 @@ The initial command set:
 | Command | Purpose |
 |---|---|
 | `bay create [slug] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
-| `bay add <url\|name>` | Add a project to a bay, by URL or from a project library |
+| `bay add <url\|name> [--bay <slug>]` | Add a project to a bay, by URL or from a project library |
 | `bay projects` | List the projects in the configured project libraries |
 | `bay libraries update [--library <path>]` | Fetch and fast-forward projects in the configured project libraries |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
-| `bay status [slug]` | Report a bay and anything in its projects that exists nowhere else |
-| `bay close [slug] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
+| `bay status [--bay <slug>]` | Report a bay and anything in its projects that exists nowhere else |
+| `bay close [--bay <slug>] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back in the workbays root |
 | `bay prune [--days <DAYS>] [--dry-run]` | Permanently remove archived bays older than the retention period |
 | `bay skills list` | List every bundled agent skill and what it covers |
@@ -155,7 +155,10 @@ The initial command set:
 | `bay skills remove` | Remove installed agent skill stubs |
 | `bay shell init <shell>` | Print the shell integration that completes bay names and enables directory changes |
 
-The command set is landing one command at a time. `bay list` reports the bays
+The command set is landing one command at a time. Commands that act on an
+existing bay target the one holding the working directory, and `bay add`,
+`bay status`, and `bay close` take `--bay <slug>` to choose another. `bay cd`
+takes the bay it moves into as its argument. `bay list` reports the bays
 that exist, so a bay can be found without already knowing its name. `bay projects`
 lists the checkouts in the configured project libraries, so a project name for
 `bay add` can be found without listing those directories by hand. `bay add`
@@ -193,7 +196,7 @@ Adding a project puts it in the bay under the repository's name. A URL is
 cloned from the remote:
 
 ```console
-$ bay add git@github.com:owner/repo.git fix-retry
+$ bay add git@github.com:owner/repo.git --bay fix-retry
 ✓ Added project repo to ~/workbays/fix-retry/repo from git@github.com:owner/repo.git
 ```
 
@@ -211,7 +214,7 @@ path = "~/src"
 ```
 
 ```console
-$ bay add daily-note-calendar fix-retry
+$ bay add daily-note-calendar --bay fix-retry
 ✓ Added project daily-note-calendar to ~/workbays/fix-retry/daily-note-calendar from ~/src/daily-note-calendar
 ```
 
@@ -304,20 +307,20 @@ a restore rather than the work. It refuses while a project still holds work that
 is not stored anywhere else, naming what it found:
 
 ```console
-$ bay close fix-retry
+$ bay close --bay fix-retry
 bay: refusing to close bay /home/woba/workbays/fix-retry: repo has 2 uncommitted changes; use --force to archive it anyway
 ```
 
 Once nothing is left, or with `--force`, the bay is archived:
 
 ```console
-$ bay close fix-retry
+$ bay close --bay fix-retry
 ✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
 ```
 
-`bay close` with no slug closes the bay the working directory is in. A
-`--force` close archives a bay that `status` reports as unsafe to discard, and
-says what it discarded.
+`bay close` targets the bay the working directory is in unless `--bay` names
+another. A `--force` close archives a bay that `status` reports as unsafe to
+discard, and says what it discarded.
 
 Closing a bay you are inside leaves your shell holding a directory that no
 longer exists, so `bay close` moves the shell to your home directory by default,
