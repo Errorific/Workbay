@@ -38,11 +38,12 @@ renamed or removed.
 
 ## Finding the bay a command targets
 
-- `bay add`, `bay status`, and `bay close` take an optional slug. With one they
-  target `<root>/<slug>`; without one they target the bay holding the working
-  directory, which is the first path component below the root, so running from
-  inside a project inside a bay targets that bay. `bay cd` takes a required
-  slug.
+- `bay add`, `bay status`, and `bay close` take the bay as an optional
+  `--bay <slug>` option. With one they target `<root>/<slug>`; without one they
+  target the bay holding the working directory, which is the first path
+  component below the root, so running from inside a project inside a bay
+  targets that bay. They do not accept a positional bay slug. `bay cd <slug>`
+  takes a required positional slug.
 - A slug is validated exactly as `bay create` validates one, so `../elsewhere`
   cannot name a directory outside the root.
 - The root itself is not a bay, nothing outside the root is a bay, and an
@@ -57,13 +58,13 @@ renamed or removed.
 | Command | Purpose |
 |---|---|
 | `bay create [slug] [--cd\|--no-cd]` | Create a bay, its instructions, and its manifest |
-| `bay add <url\|name> [slug]` | Add a project to a bay |
+| `bay add <url\|name> [--bay <slug>]` | Add a project to a bay |
 | `bay projects` | List the projects in the configured project libraries |
 | `bay libraries update [--library <path>]` | Refresh projects in the configured project libraries |
 | `bay list [--archived]` | List live or archived bays |
 | `bay cd <slug>` | Move the shell into a bay (see `workbay-admin`) |
-| `bay status [slug]` | Report what a bay holds that exists nowhere else |
-| `bay close [slug] [--force] [--cd\|--no-cd]` | Archive a bay |
+| `bay status [--bay <slug>]` | Report what a bay holds that exists nowhere else |
+| `bay close [--bay <slug>] [--force] [--cd\|--no-cd]` | Archive a bay |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back |
 | `bay prune [--days <N>] [--dry-run]` | Permanently remove expired archived bays |
 | `bay config init\|show` | Write or report the user configuration (see `workbay-admin`) |
@@ -115,7 +116,7 @@ not treat as a bay; a failed create removes the directory again.
   directive, and a configured move would otherwise warn on every create.
 - `--cd` and `--no-cd` together are refused as a malformed command.
 
-### `bay add <url|name> [slug]`
+### `bay add <url|name> [--bay <slug>]`
 
 Adds one project to a bay. A target written as a URL is cloned; anything else is
 the name of a project in a configured library.
@@ -183,7 +184,7 @@ Reads directory entries and manifests and runs no git command.
   the name without the archive date, so take the restore argument from the last
   component of `path`.
 
-### `bay status [slug]`
+### `bay status [--bay <slug>]`
 
 Reports, per project, what exists nowhere else:
 
@@ -213,7 +214,7 @@ JSON carries the bay's `path`, `version`, `slug`,
 entries carry `name`, `path`, `url`, `remotes`, `status`, `changes`, `stashes`,
 `branches`, `detached`, and `unreadable`.
 
-### `bay close [slug] [--force]`
+### `bay close [--bay <slug>] [--force]`
 
 Archives a bay by moving its directory to
 `<root>/.archive/<UTC timestamp>-<name>`, where the name is the bay's directory

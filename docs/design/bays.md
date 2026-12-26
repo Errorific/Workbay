@@ -88,11 +88,12 @@ be real.
 
 ## Targeting a bay
 
-A command that acts on one bay takes an optional slug. With a slug it targets
-`<root>/<slug>`; without one it targets the bay that holds the working
-directory. `bay add`, `bay status` and `bay close` follow this rule. `bay cd`
-takes a required slug: moving to the bay the working directory is already in is
-not something worth asking for.
+A command that acts on one existing bay targets the bay that holds the working
+directory by default. `bay add`, `bay status` and `bay close` take an optional
+`--bay <slug>` to target `<root>/<slug>` instead. A positional slug is not
+accepted by those commands. `bay cd <slug>` takes a required positional slug:
+moving to the bay the working directory is already in is not something worth
+asking for.
 
 The working directory is mapped to a bay by its first path component below the
 root, so a command run anywhere inside a bay, including inside a project inside
@@ -105,8 +106,8 @@ A target is confirmed by its manifest, so a slug with no directory behind it, a
 directory with no `workbay.json`, a workbays root that is missing or is not a
 directory, and a working directory outside the root each report a distinct
 error rather than being treated as an empty bay. Reading a bay never creates
-the root; only `bay create` does that. A slug given to a command is validated
-exactly as `bay create` validates one, which also stops a value such as
+the root; only `bay create` does that. A slug given on the command line is
+validated exactly as `bay create` validates one, which also stops a value such as
 `../elsewhere` from naming a directory outside the root. A bay renamed by hand
 to a name outside that grammar therefore cannot be named on the command line;
 it is reached by the working directory instead.
@@ -262,9 +263,9 @@ have no `AGENTS.md`; nothing backfills them yet. See
 [Agent guidance](agent-guidance.md) for the skills, installation, and version
 checks.
 
-## `bay add <url|name>`
+## `bay add <url|name> [--bay <slug>]`
 
-`bay add` puts a project into the bay a command targets. The argument is a
+`bay add` puts a project into the bay it targets. The argument is a
 repository URL when it is written as one, and the name of a project in one of
 the configured libraries otherwise. A value is written as a URL when it contains
 `://`, begins with a transport helper prefix such as `ext::`, or has the scp-like
@@ -419,19 +420,19 @@ is an error. A name given on the command line follows the same rule.
 ### Output
 
 ```console
-$ bay add git@github.com:owner/repo.git fix-retry
+$ bay add git@github.com:owner/repo.git --bay fix-retry
 ✓ Added project repo to ~/workbays/fix-retry/repo from git@github.com:owner/repo.git
 ```
 
 ```console
-$ bay add daily-note-calendar fix-retry
+$ bay add daily-note-calendar --bay fix-retry
 ✓ Added project daily-note-calendar to ~/workbays/fix-retry/daily-note-calendar from ~/src/daily-note-calendar
 ```
 
 A source with no remote to push to is still added, with a warning on stderr:
 
 ```console
-$ bay add cadence-journal fix-retry
+$ bay add cadence-journal --bay fix-retry
 ✓ Added project cadence-journal to ~/workbays/fix-retry/cadence-journal from ~/src/cadence-journal
 warning: ~/src/cadence-journal has no remote, so the project's only remote is the checkout it came from
 ```
@@ -782,14 +783,14 @@ shell to read.
 leaves the shell below the archive, and the command moves it into a live bay
 instead of a hand-written `cd`.
 
-## `bay status [slug]`
+## `bay status [--bay <slug>]`
 
 `bay status` reports the bay a command targets, the manifest read from it, and
 what each of its projects holds that exists nowhere else. It changes no
 reference, no tracked file, and no manifest.
 
 ```console
-$ bay status fix-retry
+$ bay status --bay fix-retry
 ✓ Bay fix-retry at ~/workbays/fix-retry, created 2026-11-16T05:12:34Z
   repo: clean
   other: dirty
@@ -926,7 +927,7 @@ is called repeatedly by agents, and a fetch writes references.
 added when the manifest records it. The human line then gains an archive date:
 
 ```console
-$ bay status fix-retry
+$ bay status --bay fix-retry
 ✓ Bay fix-retry at ~/workbays/fix-retry, created 2026-11-16T05:12:34Z, archived 2026-11-20T01:02:03Z
 ```
 
@@ -971,7 +972,7 @@ because that needs a newer `bay` rather than a repaired manifest. Tolerance of
 an unrecognised version is part of the
 [manifest decision](../decisions/2026-11-16-locate-bays-by-a-manifest-in-each-bay.md).
 
-## `bay close [slug]`
+## `bay close [--bay <slug>]`
 
 `bay close` archives the bay a command targets:
 
@@ -985,7 +986,7 @@ an unrecognised version is part of the
 6. Ask the shell to leave, when the working directory was inside the bay.
 
 ```console
-$ bay close fix-retry
+$ bay close --bay fix-retry
 ✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
 ```
 
@@ -993,7 +994,7 @@ When the check finds work that exists nowhere else, close refuses, names what it
 found, and changes nothing:
 
 ```console
-$ bay close fix-retry
+$ bay close --bay fix-retry
 bay: refusing to close bay /home/woba/workbays/fix-retry: repo has 2 uncommitted changes, 1 branch with commits on no remote; use --force to archive it anyway
 ```
 
@@ -1001,7 +1002,7 @@ bay: refusing to close bay /home/woba/workbays/fix-retry: repo has 2 uncommitted
 in the archive:
 
 ```console
-$ bay close fix-retry --force
+$ bay close --bay fix-retry --force
 ✓ Archived bay fix-retry to ~/workbays/.archive/20261117T221412Z-fix-retry
 warning: forced close archived work that is not stored anywhere else: repo has 2 uncommitted changes, 1 branch with commits on no remote
 ```

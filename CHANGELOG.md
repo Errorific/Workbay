@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Breaking: `bay add`, `bay status`, and `bay close` take an optional
+  `--bay <slug>` option instead of a positional bay slug, and reject a
+  positional bay. Without `--bay` they still target the bay holding the working
+  directory. `bay cd <slug>`, `bay create [slug]`, and `bay restore <name>`
+  keep their positional arguments. The bundled `workbay` guide and shell
+  completion follow the option.
 - `bay add <name>` now starts a copied project's local default branch at the
   fetched `refs/remotes/origin/<default>` commit when `origin` has that branch,
   instead of copying the library checkout's local default branch. The source is
