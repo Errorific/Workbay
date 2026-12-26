@@ -69,7 +69,8 @@ remote, and whether a project's `HEAD` is detached are all read from the bay
 when they are needed. A stored copy would be a second answer to a question the
 disk already answers, and the copy is the one that goes stale. The summary and
 description are stored because they are intent, not something the disk can
-answer.
+answer. See
+[Record bay purpose as a summary and description](../decisions/2026-12-26-record-bay-purpose-as-summary-and-description.md).
 
 The manifest is written atomically: a temporary file in the bay, synced, then
 renamed over `workbay.json`, then the directory itself is synced. An
@@ -87,7 +88,7 @@ command may have closed or restored the bay while it waited. `bay close` and
 Readers do not lock; the atomic rename already exposes a complete manifest.
 The lock file moves with the bay and is removed with an archived bay on prune.
 See
-[Store bay descriptions and serialize manifest writes with a sidecar lock](../decisions/2026-12-26-store-bay-descriptions-and-lock-manifest-writes.md).
+[Serialize manifest writes with a sidecar lock](../decisions/2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md).
 
 `version` identifies the manifest's shape. Workbay is pre-release, so the
 format can still change; a change that an existing manifest cannot be read

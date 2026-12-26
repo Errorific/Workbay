@@ -7,7 +7,8 @@ references:
   - ../design/configuration.md
   - 2026-11-13-store-user-configuration-in-xdg-toml.md
   - 2026-11-18-name-bays-by-their-directory.md
-  - 2026-12-26-store-bay-descriptions-and-lock-manifest-writes.md
+  - 2026-12-26-record-bay-purpose-as-summary-and-description.md
+  - 2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md
 superseded_by: null
 ---
 
