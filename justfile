@@ -31,7 +31,7 @@ release *args:
 
 # Check bundled skill stubs against a base ref.
 stub-revisions ref="origin/HEAD":
-    sh scripts/check-stub-revisions.sh --since "{{ref}}"
+    sh scripts/check-stub-revisions.sh --since {{quote(ref)}}
 
 # Run all quality gates.
 check: lint test

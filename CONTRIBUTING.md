@@ -56,7 +56,8 @@ Start with these documents, each of which has a distinct responsibility:
   them automatically the first time you run `cargo` in the repository.
 - [mise](https://mise.jdx.dev/) to install the pinned `just` version. Run
   `mise install` once in the repository; with mise's shell integration enabled,
-  `just` is then on your `PATH`.
+  `just` is then on your `PATH`. Without shell integration, run recipes from
+  the repository root through `mise exec -- just`.
 - `git`
 
 ### Common Tasks
