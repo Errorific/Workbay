@@ -1,9 +1,12 @@
 //! The manifest that marks a directory as a bay.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -19,6 +22,18 @@ const TEMP_FILE_NAME: &str = ".workbay.json.tmp";
 /// Version of the manifest format written by this binary.
 pub const VERSION: u32 = 1;
 
+/// Longest summary accepted, in Unicode characters.
+pub const SUMMARY_MAX_CHARS: usize = 180;
+
+/// Sidecar file whose lock serialises manifest mutations in a bay.
+pub const LOCK_FILE_NAME: &str = ".workbay.lock";
+
+/// How long a command waits for a bay's manifest lock.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a command sleeps between attempts to take the lock.
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
 /// The record that identifies a bay and its dates.
 ///
 /// Only facts that cannot be derived from the bay's contents are stored. The
@@ -31,6 +46,12 @@ pub struct Manifest {
     pub version: u32,
     /// When the bay was created.
     pub created_at: Timestamp,
+    /// Short, single-line description. Absent when the bay has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Longer free-form description. Absent when the bay has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// When the bay was archived. Absent while the bay is live, except after a
     /// failed `bay close`, until the bay is closed again.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,8 +70,214 @@ impl Manifest {
         Self {
             version: VERSION,
             created_at,
+            summary: None,
+            description: None,
             archived_at: None,
             unknown: BTreeMap::new(),
+        }
+    }
+}
+
+/// Validates and normalises a summary for storing.
+///
+/// Surrounding whitespace is trimmed. The stored value is single-line, free of
+/// control characters, and at most [`SUMMARY_MAX_CHARS`] Unicode characters.
+pub fn validate_summary(value: &str) -> Result<String, Error> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(Error::SummaryEmpty);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::SummaryControlCharacter);
+    }
+    let chars = trimmed.chars().count();
+    if chars > SUMMARY_MAX_CHARS {
+        return Err(Error::SummaryTooLong {
+            chars,
+            limit: SUMMARY_MAX_CHARS,
+        });
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Validates and normalises a description for storing.
+///
+/// Surrounding whitespace is trimmed. Newlines and tabs are kept; other
+/// control characters are rejected.
+pub fn validate_description(value: &str) -> Result<String, Error> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(Error::DescriptionEmpty);
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(Error::DescriptionControlCharacter);
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// The stored summary when it is usable as a value.
+///
+/// An empty or whitespace-only value is treated as unset; the manifest
+/// warnings report it as invalid.
+pub fn stored_summary(manifest: &Manifest) -> Option<&str> {
+    manifest
+        .summary
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+}
+
+/// The stored description when it is usable as a value.
+pub fn stored_description(manifest: &Manifest) -> Option<&str> {
+    manifest
+        .description
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+}
+
+/// Warnings about stored summary or description values that violate the
+/// manifest contract.
+///
+/// The manifest remains readable and the bay remains usable. Callers print
+/// these on stderr so JSON output stays parseable.
+pub fn content_warnings(bay: &Path, manifest: &Manifest) -> Vec<String> {
+    let path = bay.join(FILE_NAME);
+    let mut warnings = Vec::new();
+
+    if let Some(summary) = &manifest.summary
+        && let Some(problem) = stored_summary_problem(summary)
+    {
+        warnings.push(format!("{}: {problem}", path.display()));
+    }
+    if let Some(description) = &manifest.description
+        && let Some(problem) = stored_description_problem(description)
+    {
+        warnings.push(format!("{}: {problem}", path.display()));
+    }
+
+    warnings
+}
+
+fn stored_summary_problem(value: &str) -> Option<String> {
+    if value.trim().is_empty() {
+        return Some("summary is empty; omit the field to leave it unset".to_owned());
+    }
+    if value.chars().any(char::is_control) {
+        return Some("summary contains a control character".to_owned());
+    }
+    let chars = value.chars().count();
+    if chars > SUMMARY_MAX_CHARS {
+        return Some(format!(
+            "summary is {chars} characters; the limit is {SUMMARY_MAX_CHARS}"
+        ));
+    }
+    None
+}
+
+fn stored_description_problem(value: &str) -> Option<String> {
+    if value.trim().is_empty() {
+        return Some("description is empty; omit the field to leave it unset".to_owned());
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Some(
+            "description contains a control character other than a newline or tab".to_owned(),
+        );
+    }
+    None
+}
+
+/// A held exclusive lock on a bay's manifest mutation sidecar.
+///
+/// The sidecar is never replaced or unlinked, so its inode stays the same for
+/// the bay's lifetime and every writer coordinates on the same lock. The
+/// kernel releases the lock when the file is closed or the process exits.
+#[derive(Debug)]
+pub struct Lock {
+    _file: File,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct DirectoryId {
+    dev: u64,
+    ino: u64,
+}
+
+fn directory_id(path: &Path) -> io::Result<DirectoryId> {
+    let metadata = fs::metadata(path)?;
+    Ok(DirectoryId {
+        dev: metadata.dev(),
+        ino: metadata.ino(),
+    })
+}
+
+impl Lock {
+    /// Locks `bay`'s manifest sidecar, creating it if needed.
+    pub fn acquire(bay: &Path) -> Result<Self, Error> {
+        Self::acquire_with(bay, LOCK_TIMEOUT, LOCK_RETRY)
+    }
+
+    fn acquire_with(bay: &Path, timeout: Duration, retry: Duration) -> Result<Self, Error> {
+        let identity = directory_id(bay).map_err(|source| Error::LockBay {
+            path: bay.to_path_buf(),
+            source,
+        })?;
+        let lock_path = bay.join(LOCK_FILE_NAME);
+        let deadline = Instant::now() + timeout;
+
+        loop {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&lock_path)
+                .map_err(|source| match source.kind() {
+                    io::ErrorKind::NotFound => Error::LockPathChanged {
+                        path: bay.to_path_buf(),
+                    },
+                    _ => Error::LockBay {
+                        path: lock_path.clone(),
+                        source,
+                    },
+                })?;
+
+            match file.try_lock() {
+                Ok(()) => {
+                    let current = directory_id(bay).map_err(|source| match source.kind() {
+                        io::ErrorKind::NotFound => Error::LockPathChanged {
+                            path: bay.to_path_buf(),
+                        },
+                        _ => Error::LockBay {
+                            path: bay.to_path_buf(),
+                            source,
+                        },
+                    })?;
+                    if current != identity {
+                        return Err(Error::LockPathChanged {
+                            path: bay.to_path_buf(),
+                        });
+                    }
+                    return Ok(Self { _file: file });
+                }
+                Err(TryLockError::WouldBlock) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(Error::LockTimeout { path: lock_path });
+                    }
+                    thread::sleep(retry.min(deadline.duration_since(now)));
+                }
+                Err(TryLockError::Error(source)) => {
+                    return Err(Error::LockBay {
+                        path: lock_path,
+                        source,
+                    });
+                }
+            }
         }
     }
 }
@@ -329,5 +556,192 @@ mod tests {
         let error = write(&bay, &manifest()).expect_err("fails");
 
         assert!(matches!(error, Error::WriteManifest { path, .. } if path == bay.join(FILE_NAME)));
+    }
+
+    #[test]
+    fn summary_is_trimmed_and_validated() {
+        assert_eq!(
+            validate_summary("  Retry failed imports  ").expect("valid"),
+            "Retry failed imports"
+        );
+
+        let longest = "é".repeat(SUMMARY_MAX_CHARS);
+        assert_eq!(validate_summary(&longest).expect("valid"), longest);
+
+        let too_long = "a".repeat(SUMMARY_MAX_CHARS + 1);
+        assert!(matches!(
+            validate_summary(&too_long),
+            Err(Error::SummaryTooLong { chars, limit })
+                if chars == SUMMARY_MAX_CHARS + 1 && limit == SUMMARY_MAX_CHARS
+        ));
+        assert!(matches!(validate_summary("   "), Err(Error::SummaryEmpty)));
+        for value in ["one\ntwo", "one\ttwo", "one\u{7}two"] {
+            assert!(
+                matches!(validate_summary(value), Err(Error::SummaryControlCharacter)),
+                "accepted {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn description_is_trimmed_and_keeps_newlines_and_tabs() {
+        assert_eq!(
+            validate_description("  first line\n\tsecond line  ").expect("valid"),
+            "first line\n\tsecond line"
+        );
+        assert!(matches!(
+            validate_description("  \n\t "),
+            Err(Error::DescriptionEmpty)
+        ));
+        for value in ["bad\u{7}", "bad\rcarriage"] {
+            assert!(
+                matches!(
+                    validate_description(value),
+                    Err(Error::DescriptionControlCharacter)
+                ),
+                "accepted {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_fields_are_optional_and_round_trip() {
+        let mut with_fields = manifest();
+        with_fields.summary = Some("Retry failed imports".to_owned());
+        with_fields.description = Some("First line\nSecond line".to_owned());
+        let json = serde_json::to_string(&with_fields).expect("renders");
+        assert!(
+            json.contains("\"summary\":\"Retry failed imports\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"description\":\"First line\\nSecond line\""),
+            "{json}"
+        );
+
+        let directory = TempDir::new().expect("temp dir");
+        write(directory.path(), &with_fields).expect("writes");
+        let parsed = read(directory.path()).expect("reads");
+        assert_eq!(parsed.summary.as_deref(), Some("Retry failed imports"));
+        assert_eq!(
+            parsed.description.as_deref(),
+            Some("First line\nSecond line")
+        );
+    }
+
+    #[test]
+    fn content_warnings_report_invalid_stored_values() {
+        let bay = Path::new("/home/woba/workbays/fix-retry");
+        let mut manifest = manifest();
+        manifest.summary = Some("bad\nsummary".to_owned());
+        manifest.description = Some("  ".to_owned());
+
+        let warnings = content_warnings(bay, &manifest);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("summary contains a control character")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("description is empty")),
+            "{warnings:?}"
+        );
+
+        manifest.summary = Some("a".repeat(SUMMARY_MAX_CHARS + 1));
+        manifest.description = Some("bad\u{7}".to_owned());
+        let warnings = content_warnings(bay, &manifest);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("the limit is 180")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("other than a newline or tab")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn empty_stored_values_are_treated_as_unset() {
+        let mut manifest = manifest();
+        manifest.summary = Some("  ".to_owned());
+        manifest.description = Some("".to_owned());
+
+        assert!(stored_summary(&manifest).is_none());
+        assert!(stored_description(&manifest).is_none());
+    }
+
+    #[test]
+    fn lock_file_is_created_and_left_in_place() {
+        let directory = TempDir::new().expect("temp dir");
+        let lock_path = directory.path().join(LOCK_FILE_NAME);
+
+        let lock = Lock::acquire(directory.path()).expect("locks");
+        assert!(lock_path.is_file(), "the lock file was not created");
+        drop(lock);
+        assert!(lock_path.is_file(), "the lock file was removed");
+        Lock::acquire(directory.path()).expect("locks again");
+    }
+
+    #[test]
+    fn lock_contention_times_out_and_release_allows_retry() {
+        let directory = TempDir::new().expect("temp dir");
+        let held = Lock::acquire(directory.path()).expect("locks");
+
+        let error = Lock::acquire_with(
+            directory.path(),
+            Duration::from_millis(30),
+            Duration::from_millis(5),
+        )
+        .expect_err("must not acquire a held lock");
+
+        assert!(
+            matches!(error, Error::LockTimeout { ref path } if *path == directory.path().join(LOCK_FILE_NAME)),
+            "unexpected error: {error:?}"
+        );
+
+        drop(held);
+        Lock::acquire_with(
+            directory.path(),
+            Duration::from_millis(100),
+            Duration::from_millis(5),
+        )
+        .expect("acquires after release");
+    }
+
+    #[test]
+    fn waiter_fails_when_the_bay_moves_before_the_lock_is_released() {
+        let directory = TempDir::new().expect("temp dir");
+        let bay = directory.path().join("bay");
+        fs::create_dir(&bay).expect("creates bay");
+        let moved = directory.path().join("moved");
+        let held = Lock::acquire(&bay).expect("locks");
+
+        let waiter_bay = bay.clone();
+        let waiter = thread::spawn(move || {
+            Lock::acquire_with(
+                &waiter_bay,
+                Duration::from_secs(2),
+                Duration::from_millis(5),
+            )
+        });
+        thread::sleep(Duration::from_millis(30));
+        fs::rename(&bay, &moved).expect("moves bay");
+        drop(held);
+
+        let error = waiter
+            .join()
+            .expect("waiter does not panic")
+            .expect_err("waiter must not enter the moved bay");
+        assert!(
+            matches!(error, Error::LockPathChanged { ref path } if *path == bay),
+            "unexpected error: {error:?}"
+        );
     }
 }

@@ -6,7 +6,9 @@ this directory.
 
 ## What is here
 
-- `workbay.json` records when the bay was created. Leave it to `bay`.
+- `workbay.json` records when the bay was created and what it is for. Leave it
+  to `bay`; record its purpose with `bay summary set` and
+  `bay description set`.
 - Directories beside it are full checkouts of projects, with their own
   branches, stash, and config. Anything you create for notes or output is not a
   project.

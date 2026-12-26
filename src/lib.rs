@@ -16,10 +16,10 @@ mod git;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use jiff::Timestamp;
 
@@ -41,6 +41,17 @@ pub enum Command {
         ///
         /// When omitted, bay generates a name from three random words.
         slug: Option<String>,
+        /// Short single-line summary shown in bay listings
+        ///
+        /// Surrounding whitespace is trimmed. The value must be single-line,
+        /// free of control characters, and at most 180 characters.
+        #[arg(long, value_name = "TEXT")]
+        summary: Option<String>,
+        /// Longer free-form description of the bay
+        ///
+        /// Read from stdin when given `-`.
+        #[arg(long, value_name = "TEXT")]
+        description: Option<String>,
         /// Move the shell into the new bay after creating it
         ///
         /// This needs the shell integration, which is the line `bay shell init
@@ -55,6 +66,10 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Read or update a bay's short single-line summary
+    Summary(TextFieldCommand),
+    /// Read or update a bay's longer description
+    Description(TextFieldCommand),
     /// Add a project to a bay, from a URL or from a project library
     Add {
         /// Repository URL, or the name of a project in a project library
@@ -180,6 +195,31 @@ pub enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+}
+
+/// Arguments shared by the summary and description commands.
+#[derive(Debug, Args)]
+pub struct TextFieldCommand {
+    #[command(subcommand)]
+    pub action: Option<TextFieldAction>,
+    /// Bay to target, defaulting to the bay holding the working directory
+    #[arg(long, value_name = "SLUG", global = true, add = ArgValueCandidates::new(completion::bay_names))]
+    pub bay: Option<String>,
+    /// Render the bay as JSON
+    #[arg(long, global = true)]
+    pub json: bool,
+}
+
+/// The operations a summary or description command can perform.
+#[derive(Debug, Subcommand)]
+pub enum TextFieldAction {
+    /// Set the value, reading stdin when no text argument is given
+    Set {
+        /// Text to store; stdin is read when omitted
+        text: Option<String>,
+    },
+    /// Remove the stored value
+    Clear,
 }
 
 #[derive(Debug, Subcommand)]
@@ -317,11 +357,26 @@ impl Cli {
         match self.command {
             Command::Create {
                 slug,
+                summary,
+                description,
                 cd,
                 no_cd,
                 json,
             } => {
                 let slug = slug.as_deref().map(bay::Slug::parse).transpose()?;
+                let summary = summary
+                    .as_deref()
+                    .map(manifest::validate_summary)
+                    .transpose()?;
+                let description = match description.as_deref() {
+                    Some("-") => Some(read_stdin("description")?),
+                    Some(value) => Some(value.to_owned()),
+                    None => None,
+                };
+                let description = description
+                    .as_deref()
+                    .map(manifest::validate_description)
+                    .transpose()?;
                 let resolved = config::load()?;
                 let root = resolved.config.absolute_workbays_root()?;
                 let home = env::var_os("HOME");
@@ -329,8 +384,12 @@ impl Cli {
                 // move, declined it, or left the decision to the configuration.
                 let cd = !no_cd && (cd || resolved.config.cd_after_create());
                 let created = match slug {
-                    Some(slug) => bay::create(root, &slug)?,
-                    None => bay::create_generated(root)?,
+                    Some(slug) => {
+                        bay::create(root, &slug, summary.as_deref(), description.as_deref())?
+                    }
+                    None => {
+                        bay::create_generated(root, summary.as_deref(), description.as_deref())?
+                    }
                 };
 
                 if json {
@@ -355,6 +414,8 @@ impl Cli {
                     }
                 }
             }
+            Command::Summary(command) => handle_text_field(command, TextField::Summary)?,
+            Command::Description(command) => handle_text_field(command, TextField::Description)?,
             Command::Add {
                 target: value,
                 bay,
@@ -466,7 +527,7 @@ impl Cli {
                     eprintln!("warning: {warning}");
                 }
                 for bay in &listing.bays {
-                    warn_manifest_version(&bay.path, &bay.manifest);
+                    warn_manifest(&bay.path, &bay.manifest);
                 }
             }
             Command::Status { bay, json } => {
@@ -482,7 +543,7 @@ impl Cli {
                 for warning in status.warnings() {
                     eprintln!("warning: {warning}");
                 }
-                warn_manifest_version(&path, &status.manifest);
+                warn_manifest(&path, &status.manifest);
             }
             Command::Close {
                 bay,
@@ -531,7 +592,7 @@ impl Cli {
                 if left_behind {
                     leave_the_archive(&resolved, move_shell, &archived);
                 }
-                warn_manifest_version(&archived.path, &archived.manifest);
+                warn_manifest(&archived.path, &archived.manifest);
             }
             Command::Restore {
                 name,
@@ -572,7 +633,7 @@ impl Cli {
                 }
 
                 follow_the_restored_bay(&restored, left_behind, move_shell);
-                warn_manifest_version(&restored.path, &restored.manifest);
+                warn_manifest(&restored.path, &restored.manifest);
             }
             Command::Prune {
                 days,
@@ -851,14 +912,123 @@ fn warn_not_moved(action: &str, reason: &str) {
     eprintln!("warning: {action}, but the shell did not change directory: {reason}");
 }
 
-/// Warns when a manifest records a version this binary does not write.
+/// Warns about a manifest this binary does not fully agree with.
 ///
-/// The warning names the bay the manifest was read from, which for `bay close`
-/// is the archive, because that is where the manifest is once close returns.
-fn warn_manifest_version(bay: &Path, manifest: &manifest::Manifest) {
+/// Warnings name the manifest path and go to stderr so JSON output stays
+/// parseable. They cover a version this binary does not write and stored
+/// summary or description values that violate the manifest contract.
+fn warn_manifest(bay: &Path, manifest: &manifest::Manifest) {
     if let Some(warning) = manifest::version_warning(bay, manifest) {
         eprintln!("warning: {warning}");
     }
+    for warning in manifest::content_warnings(bay, manifest) {
+        eprintln!("warning: {warning}");
+    }
+}
+
+/// Which text field the summary or description commands operate on.
+#[derive(Clone, Copy, Debug)]
+enum TextField {
+    Summary,
+    Description,
+}
+
+impl TextField {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Summary => "summary",
+            Self::Description => "description",
+        }
+    }
+
+    fn validate(self, value: &str) -> Result<String, Error> {
+        match self {
+            Self::Summary => manifest::validate_summary(value),
+            Self::Description => manifest::validate_description(value),
+        }
+    }
+}
+
+/// Runs `bay summary` or `bay description`.
+fn handle_text_field(command: TextFieldCommand, field: TextField) -> Result<(), Error> {
+    match command.action {
+        None => {
+            let (_, _, path) = target(command.bay.as_deref())?;
+            let details = bay::details(&path)?;
+            warn_manifest(&details.path, &details.manifest);
+            let value = match field {
+                TextField::Summary => details.summary(),
+                TextField::Description => details.description(),
+            }
+            .ok_or_else(|| Error::FieldNotSet {
+                field: field.name(),
+                name: details.name.to_string_lossy().into_owned(),
+            })?;
+
+            if command.json {
+                println!("{}", details.to_json()?);
+            } else {
+                println!("{value}");
+            }
+        }
+        Some(TextFieldAction::Set { text }) => {
+            let raw = match text {
+                Some(value) => value,
+                None => read_piped_stdin(field.name())?,
+            };
+            let value = field.validate(&raw)?;
+            let (_, _, path) = target(command.bay.as_deref())?;
+            let details = match field {
+                TextField::Summary => bay::set_summary(&path, &value)?,
+                TextField::Description => bay::set_description(&path, &value)?,
+            };
+            if command.json {
+                println!("{}", details.to_json()?);
+            } else {
+                println!(
+                    "✓ Set {} for bay {}",
+                    field.name(),
+                    details.name.to_string_lossy()
+                );
+            }
+            warn_manifest(&details.path, &details.manifest);
+        }
+        Some(TextFieldAction::Clear) => {
+            let (_, _, path) = target(command.bay.as_deref())?;
+            let details = match field {
+                TextField::Summary => bay::clear_summary(&path)?,
+                TextField::Description => bay::clear_description(&path)?,
+            };
+            if command.json {
+                println!("{}", details.to_json()?);
+            } else {
+                println!(
+                    "✓ Cleared {} for bay {}",
+                    field.name(),
+                    details.name.to_string_lossy()
+                );
+            }
+            warn_manifest(&details.path, &details.manifest);
+        }
+    }
+
+    Ok(())
+}
+
+/// Reads stdin when a set command was given no text argument.
+fn read_piped_stdin(field: &'static str) -> Result<String, Error> {
+    if io::stdin().is_terminal() {
+        return Err(Error::MissingText { field });
+    }
+    read_stdin(field)
+}
+
+fn read_stdin(field: &'static str) -> Result<String, Error> {
+    let mut value = String::new();
+    io::stdin()
+        .read_to_string(&mut value)
+        .map_err(|source| Error::ReadStandardInput { field, source })?;
+    Ok(value)
 }
 
 /// Parses a positive whole number of days for `bay prune --days`.

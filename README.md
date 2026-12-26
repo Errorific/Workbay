@@ -137,11 +137,13 @@ The initial command set:
 
 | Command | Purpose |
 |---|---|
-| `bay create [slug] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
+| `bay create [slug] [--summary <text>] [--description <text>] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name> [--bay <slug>]` | Add a project to a bay, by URL or from a project library |
 | `bay projects` | List the projects in the configured project libraries |
 | `bay libraries update [--library <path>]` | Fetch and fast-forward projects in the configured project libraries |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
+| `bay summary [set\|clear] [--bay <slug>]` | Read or update a bay's short single-line summary |
+| `bay description [set\|clear] [--bay <slug>]` | Read or update a bay's longer description |
 | `bay cd <slug>` | Move the shell into a bay, with the shell integration installed |
 | `bay status [--bay <slug>]` | Report a bay and anything in its projects that exists nowhere else |
 | `bay close [--bay <slug>] [--cd\|--no-cd]` | Archive a bay, refusing if `status` finds unsafe work |
@@ -157,9 +159,11 @@ The initial command set:
 
 The command set is landing one command at a time. Commands that act on an
 existing bay target the one holding the working directory, and `bay add`,
-`bay status`, and `bay close` take `--bay <slug>` to choose another. `bay cd`
-takes the bay it moves into as its argument. `bay list` reports the bays
-that exist, so a bay can be found without already knowing its name. `bay projects`
+`bay status`, `bay close`, `bay summary`, and `bay description` take
+`--bay <slug>` to choose another. `bay cd` takes the bay it moves into as its
+argument. `bay list` reports the bays that exist, so a bay can be found without
+already knowing its name. Each bay can carry a one-line summary and a longer
+description, written by a person or agent after the task is understood. `bay projects`
 lists the checkouts in the configured project libraries, so a project name for
 `bay add` can be found without listing those directories by hand. `bay add`
 either clones from the URL it is given or copies a checkout from a project
@@ -181,7 +185,8 @@ $ bay create fix-retry
 
 When no slug is given, `bay create` generates one from three random words,
 such as `oddly-calm-dog`, and retries when the name already exists among the
-live bays.
+live bays. `--summary` and `--description` can record the bay's purpose at
+creation; `--description -` reads stdin.
 
 `bay create --cd` also moves the shell into the new bay, which needs the [shell
 integration](#shell-integration). Setting `cd_after_create = true` in the
@@ -262,24 +267,44 @@ exits nonzero after it. `--json` reports the same results for tools. Update is
 the only command that writes to a library.
 
 Listing the bays takes no name. The `@` marks the bay the working directory is
-in, and the date is when the bay was created:
+in, the date is when the bay was created, and Summary shows the bay's summary
+or the first line of its description when it has no summary:
 
 ```console
 $ bay list
-  Name            Created
-@ fix-retry       2026-12-01
-  invoice-import  2026-12-01
+  Name            Created     Summary
+@ fix-retry       2026-12-01  Retry failed invoice imports
+  invoice-import  2026-12-01  -
 
 2 bays in ~/workbays
 ```
+
+A bay's purpose can be recorded once it is known. `bay summary` and
+`bay description` read it, `set` writes it, and `clear` removes it. `set`
+without an argument reads stdin, which is convenient for a multiline
+description:
+
+```console
+$ bay summary set "Retry failed invoice imports" --bay fix-retry
+✓ Set summary for bay fix-retry
+$ bay description set --bay fix-retry <<'EOF'
+Investigate the retry path after a provider timeout.
+Add a regression test for the duplicate charge case.
+EOF
+✓ Set description for bay fix-retry
+```
+
+The summary is single-line and limited to 180 characters; the description is
+free-form multiline text. Asking for an unset value fails on stderr, and
+`--json` reports the bay record with whichever fields are set.
 
 `bay list --archived` reports the archive instead, where each row's name is the
 argument `bay restore` takes:
 
 ```console
 $ bay list --archived
-  Name                       Archived
-  20261201T094822Z-old-task  2026-12-01
+  Name                       Archived    Summary
+  20261201T094822Z-old-task  2026-12-01  Old invoice import cleanup
 
 1 archived bay in ~/workbays/.archive
 ```
@@ -364,8 +389,9 @@ from each archived bay's manifest `archived_at`; an entry whose archive date is
 missing or invalid, or that is not a bay, is reported and kept. If the shell is
 inside an entry being removed, the command warns before deleting it.
 
-`bay cd` and `bay shell init` are the only commands without `--json`, because
-neither reports a result a tool would read: one moves the shell, the other prints
+`bay status` and every other bay record include `summary` and `description`
+when set and omit them when unset. `bay cd` and `bay shell init` are the only
+commands without `--json`, because neither reports a result a tool would read: one moves the shell, the other prints
 integration for a person to evaluate.
 
 ### Agent guidance
@@ -373,7 +399,9 @@ integration for a person to evaluate.
 `bay create` writes an `AGENTS.md` into the bay's root. It tells an agent that
 the directory is a workbay, what the project checkouts are, where it is safe to
 write, that it should load the `working-in-a-bay` skill before adding projects,
-and that creating or closing bays is not its decision. The text is built in for
+and that creating or closing bays is not its decision. The bundled guidance
+also tells agents to record a bay's purpose with `bay summary` and
+`bay description`, which they may update through those commands. The text is built in for
 now and will become configurable.
 
 `bay` bundles three skills. `workbay` is the reference for the commands used to
