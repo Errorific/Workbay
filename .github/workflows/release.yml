@@ -80,6 +80,8 @@ jobs:
       artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Installs just, pinned in mise.toml and mise.lock.
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       # Installs the toolchain and components pinned in rust-toolchain.toml
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
@@ -92,8 +94,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       # A target that cannot pass its own tests must not be published.
-      - run: cargo test --locked --target ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: just test --target ${{ matrix.target }}
+      - run: just release --target ${{ matrix.target }}
       - name: Package
         env:
           TAG: ${{ github.ref_name }}
