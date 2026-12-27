@@ -439,29 +439,13 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
         reason: None,
     };
 
-    let remotes = match git::line(path, &["remote"]) {
-        Ok(remotes) => remotes,
-        Err(reason) => {
-            update.reason = Some(reason);
+    let branch = match fetch_origin_branch(path) {
+        Ok(Some(branch)) => branch,
+        Ok(None) => {
+            update.status = UpdateStatus::Skipped;
+            update.reason = Some("no origin remote".to_owned());
             return update;
         }
-    };
-    if !remotes.lines().any(|remote| remote == "origin") {
-        update.status = UpdateStatus::Skipped;
-        update.reason = Some("no origin remote".to_owned());
-        return update;
-    }
-
-    if let Err(reason) = run_hookless(
-        path,
-        &["fetch", "--quiet", "--no-recurse-submodules", "origin"],
-    ) {
-        update.reason = Some(reason);
-        return update;
-    }
-
-    let branch = match default_branch(path) {
-        Ok(branch) => branch,
         Err(reason) => {
             update.reason = Some(reason);
             return update;
@@ -469,6 +453,42 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
     };
     update.branch = Some(branch.clone());
 
+    match update_branch(path, &branch) {
+        Ok(BranchOutcome::Updated) => update.status = UpdateStatus::Updated,
+        Ok(BranchOutcome::UpToDate) => update.status = UpdateStatus::UpToDate,
+        Ok(BranchOutcome::Fetched(reason)) => {
+            update.status = UpdateStatus::Fetched;
+            update.reason = Some(reason);
+        }
+        Err(reason) => update.reason = Some(reason),
+    }
+    update
+}
+
+/// Fetches `origin` and returns its default branch, or `None` when the
+/// repository has no `origin` remote.
+fn fetch_origin_branch(path: &Path) -> Result<Option<String>, String> {
+    let remotes = git::line(path, &["remote"])?;
+    if !remotes.lines().any(|remote| remote == "origin") {
+        return Ok(None);
+    }
+
+    run_hookless(
+        path,
+        &["fetch", "--quiet", "--no-recurse-submodules", "origin"],
+    )?;
+    default_branch(path).map(Some)
+}
+
+/// What happened when comparing the local default branch with its remote.
+enum BranchOutcome {
+    Updated,
+    UpToDate,
+    Fetched(String),
+}
+
+/// Updates the local default branch from `origin` when that is safe.
+fn update_branch(path: &Path, branch: &str) -> Result<BranchOutcome, String> {
     let remote_ref = format!("refs/remotes/origin/{branch}");
     let remote_tip = match git::line(
         path,
@@ -476,124 +496,82 @@ fn update_project(name: &str, path: &Path) -> ProjectUpdate {
     ) {
         Ok(tip) => tip,
         Err(_) => {
-            update.status = UpdateStatus::Fetched;
-            update.reason = Some(format!("origin has no {branch} branch"));
-            return update;
+            return Ok(BranchOutcome::Fetched(format!(
+                "origin has no {branch} branch"
+            )));
         }
     };
 
-    if !has_branch(path, &branch) {
-        update.status = UpdateStatus::Fetched;
-        update.reason = Some(format!("no local {branch} branch"));
-        return update;
+    if !has_branch(path, branch) {
+        return Ok(BranchOutcome::Fetched(format!("no local {branch} branch")));
     }
 
     let branch_ref = format!("refs/heads/{branch}");
-    let local_tip = match git::line(
+    let local_tip = git::line(
         path,
         &["rev-parse", "--verify", "--quiet", branch_ref.as_str()],
-    ) {
-        Ok(tip) => tip,
-        Err(reason) => {
-            update.reason = Some(reason);
-            return update;
-        }
-    };
+    )?;
 
     if local_tip == remote_tip {
-        update.status = UpdateStatus::UpToDate;
-        return update;
+        return Ok(BranchOutcome::UpToDate);
     }
 
-    let local_is_ancestor = match is_ancestor(path, &local_tip, &remote_tip) {
-        Ok(is_ancestor) => is_ancestor,
-        Err(reason) => {
-            update.reason = Some(reason);
-            return update;
-        }
-    };
-    if !local_is_ancestor {
-        let remote_is_ancestor = match is_ancestor(path, &remote_tip, &local_tip) {
-            Ok(is_ancestor) => is_ancestor,
-            Err(reason) => {
-                update.reason = Some(reason);
-                return update;
-            }
-        };
-        update.status = UpdateStatus::Fetched;
-        update.reason = Some(if remote_is_ancestor {
+    if !is_ancestor(path, &local_tip, &remote_tip)? {
+        let reason = if is_ancestor(path, &remote_tip, &local_tip)? {
             format!("local {branch} is ahead of origin/{branch}")
         } else {
             format!("local {branch} has diverged from origin/{branch}")
-        });
-        return update;
+        };
+        return Ok(BranchOutcome::Fetched(reason));
     }
 
+    fast_forward_branch(
+        path,
+        branch,
+        &remote_ref,
+        &branch_ref,
+        &local_tip,
+        &remote_tip,
+    )
+}
+
+/// Fast-forwards a branch already known to be an ancestor of `remote_tip`.
+fn fast_forward_branch(
+    path: &Path,
+    branch: &str,
+    remote_ref: &str,
+    branch_ref: &str,
+    local_tip: &str,
+    remote_tip: &str,
+) -> Result<BranchOutcome, String> {
     if let Some(marker) = busy_marker(path) {
-        update.status = UpdateStatus::Fetched;
-        update.reason = Some(format!(
+        return Ok(BranchOutcome::Fetched(format!(
             "the checkout is in the middle of an operation ({marker})"
-        ));
-        return update;
+        )));
     }
 
     let head_branch = git::line(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
-    if head_branch.as_deref() == Some(branch.as_str()) {
-        match has_changes(path) {
-            Ok(true) => {
-                update.status = UpdateStatus::Fetched;
-                update.reason = Some("the working tree has changes".to_owned());
-                return update;
-            }
-            Ok(false) => {}
-            Err(reason) => {
-                update.reason = Some(reason);
-                return update;
-            }
+    if head_branch.as_deref() == Some(branch) {
+        if has_changes(path)? {
+            return Ok(BranchOutcome::Fetched(
+                "the working tree has changes".to_owned(),
+            ));
         }
 
-        match fast_forward_checked_out(path, &remote_ref) {
-            Ok(FastForward::Updated) => {}
-            Ok(FastForward::Skipped(reason)) => {
-                update.status = UpdateStatus::Fetched;
-                update.reason = Some(reason);
-                return update;
-            }
-            Err(reason) => {
-                update.reason = Some(reason);
-                return update;
-            }
-        }
-    } else {
-        match checked_out_in_worktree(path, &branch) {
-            Ok(true) => {
-                update.status = UpdateStatus::Fetched;
-                update.reason = Some(format!("{branch} is checked out in another worktree"));
-                return update;
-            }
-            Ok(false) => {}
-            Err(reason) => {
-                update.reason = Some(reason);
-                return update;
-            }
-        }
-
-        if let Err(reason) = run_hookless(
-            path,
-            &[
-                "update-ref",
-                branch_ref.as_str(),
-                remote_tip.as_str(),
-                local_tip.as_str(),
-            ],
-        ) {
-            update.reason = Some(reason);
-            return update;
-        }
+        return match fast_forward_checked_out(path, remote_ref)? {
+            FastForward::Updated => Ok(BranchOutcome::Updated),
+            FastForward::Skipped(reason) => Ok(BranchOutcome::Fetched(reason)),
+        };
     }
 
-    update.status = UpdateStatus::Updated;
-    update
+    if checked_out_in_worktree(path, branch)? {
+        return Ok(BranchOutcome::Fetched(format!(
+            "{branch} is checked out in another worktree"
+        )));
+    }
+
+    run_hookless(path, &["update-ref", branch_ref, remote_tip, local_tip])?;
+    Ok(BranchOutcome::Updated)
 }
 
 /// Whether git reports `ancestor` as an ancestor of `descendant`.
