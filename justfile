@@ -21,6 +21,10 @@ lint: fmt-check clippy
 test *args:
     cargo test --locked {{args}}
 
+# Check Rust file code-line limits with tokei.
+size:
+    sh scripts/check-file-sizes.sh
+
 # Build the debug binary.
 build:
     cargo build --locked
@@ -34,4 +38,4 @@ stub-revisions ref="origin/HEAD":
     sh scripts/check-stub-revisions.sh --since {{quote(ref)}}
 
 # Run all quality gates.
-check: lint test
+check: lint size test

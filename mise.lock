@@ -48,3 +48,8 @@ checksum = "sha256:a23fd42ff359286f4e5144c95d577c5dcda5f8ad4087c0c57ed03178c71ad
 checksum_source = "mise-versions"
 url = "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/casey/just/releases/assets/908892111"
+
+[[tools.tokei]]
+version = "15.0.0"
+backend = "cargo:tokei"
+specifiers = ["15.0.0"]

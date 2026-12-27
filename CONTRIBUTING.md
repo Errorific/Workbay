@@ -66,10 +66,11 @@ Start with these documents, each of which has a distinct responsibility:
 just build                  # Debug build
 just release                # Size-tuned release binary
 just test                   # Run all tests
+just size                   # Check Rust file code-line limits
 just fmt                    # Format Rust sources
 just fmt-check              # Check formatting
 just lint                   # Formatting and Clippy checks
-just check                  # Run lint and tests
+just check                  # Run lint, size, and tests
 just stub-revisions         # Check skill stubs against origin/HEAD
 ```
 
@@ -114,6 +115,13 @@ just stub-revisions         # Check skill stubs against origin/HEAD
 - The safety check guards against data loss, so every condition it reports
   needs a test showing it is detected, and a test showing the safe case passes.
 - Test output must be clean: no unexpected warnings or errors.
+- Rust files are capped by code lines, not raw lines, so comments and blank
+  lines do not count: 500 code lines for a production file under `src/` and
+  1,000 for a test file. A test file is any `.rs` file under a `tests/`
+  directory, including an extracted inline test module kept beside its module,
+  or a file named `tests.rs`. `just size` runs `scripts/check-file-sizes.sh`,
+  which reads tokei's counts and reports code, comment, blank, and total lines
+  for every file over its limit.
 - CI runs `just check` on Linux and macOS, in parallel on the same commit.
   macOS is the primary platform and the only platform where
   `#[cfg(target_os = "macos")]` code is compiled, so a change that passes on
