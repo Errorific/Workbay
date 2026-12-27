@@ -428,11 +428,8 @@ impl Resolved {
                 Setting::WorkbaysRoot => {
                     out.push_str(&format!(
                         "\n{label}: {}",
-                        self.config.workbays_root.display()
+                        display_path(&self.config.workbays_root)
                     ));
-                    if !self.config.workbays_root.is_absolute() {
-                        out.push_str(UNEXPANDED);
-                    }
                 }
                 Setting::ArchiveRetentionDays => {
                     out.push_str(&format!(
@@ -441,17 +438,8 @@ impl Resolved {
                     ));
                 }
                 Setting::ProjectLibrary => {
-                    if self.config.project_library.is_empty() {
-                        out.push_str(&format!("\n{label}: (none)"));
-                    } else {
-                        out.push_str(&format!("\n{label}:"));
-                        for path in &self.config.project_library {
-                            out.push_str(&format!("\n  - {}", path.display()));
-                            if !path.is_absolute() {
-                                out.push_str(UNEXPANDED);
-                            }
-                        }
-                    }
+                    out.push_str(&format!("\n{label}:"));
+                    self.describe_project_library(&mut out);
                 }
                 Setting::CdAfterCreate => {
                     out.push_str(&format!("\n{label}: {}", self.config.cd_after_create));
@@ -465,11 +453,8 @@ impl Resolved {
                 Setting::CdAfterCloseTarget => {
                     out.push_str(&format!(
                         "\n{label}: {}",
-                        self.config.cd_after_close_target.display()
+                        display_path(&self.config.cd_after_close_target)
                     ));
-                    if !self.config.cd_after_close_target.is_absolute() {
-                        out.push_str(UNEXPANDED);
-                    }
                 }
                 Setting::CheckInstalledSkills => {
                     out.push_str(&format!(
@@ -483,6 +468,16 @@ impl Resolved {
         out
     }
 
+    fn describe_project_library(&self, out: &mut String) {
+        if self.config.project_library.is_empty() {
+            out.push_str(" (none)");
+            return;
+        }
+        for path in &self.config.project_library {
+            out.push_str(&format!("\n  - {}", display_path(path)));
+        }
+    }
+
     /// A setting's name with where its value came from.
     fn label(&self, setting: Setting) -> String {
         format!(
@@ -494,6 +489,14 @@ impl Resolved {
                 "default"
             }
         )
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    if path.is_absolute() {
+        path.display().to_string()
+    } else {
+        format!("{}{UNEXPANDED}", path.display())
     }
 }
 
