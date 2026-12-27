@@ -24,6 +24,14 @@ fn every_setting_has_one_documented_section() {
     );
 }
 
+#[test]
+fn the_project_library_section_is_last() {
+    assert_eq!(
+        template::documented_settings().last(),
+        Some(Setting::ProjectLibrary)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_at_a_candidate_temporary_path_is_not_followed() {

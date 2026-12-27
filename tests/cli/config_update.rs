@@ -5,6 +5,23 @@ use tempfile::TempDir;
 
 use crate::support::*;
 
+/// Names of temporary files left beside `path` by `bay config update`.
+fn temp_siblings(path: &std::path::Path) -> Vec<String> {
+    let parent = path.parent().expect("path has a parent");
+    let file_name = path
+        .file_name()
+        .expect("path has a file name")
+        .to_string_lossy();
+    let prefix = format!(".{file_name}.");
+
+    fs::read_dir(parent)
+        .expect("reads the directory")
+        .map(|entry| entry.expect("reads a directory entry").file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(&prefix) && name.ends_with(".tmp"))
+        .collect()
+}
+
 #[test]
 fn config_update_rewrites_the_file_with_the_template_and_keeps_settings() {
     let directory = TempDir::new().expect("temp dir");
@@ -77,7 +94,7 @@ fn config_update_writes_the_same_file_again_and_reports_the_path_as_json() {
         "updating twice changed the file"
     );
     assert!(
-        !path.with_file_name(".config.toml.tmp").exists(),
+        temp_siblings(&path).is_empty(),
         "a temporary file was left behind"
     );
 }
@@ -136,9 +153,7 @@ fn config_update_print_prints_without_writing_the_file() {
         "--print changed the configuration file"
     );
     assert!(
-        !config_path(directory.path())
-            .with_file_name(".config.toml.tmp")
-            .exists(),
+        temp_siblings(&config_path(directory.path())).is_empty(),
         "a temporary file was left behind"
     );
 }
@@ -453,4 +468,32 @@ fn config_update_keeps_unknown_top_level_settings_out_of_library_tables() {
         Some("~/src")
     );
     assert_eq!(library.get("extra"), Some(&toml::Value::Integer(7)));
+}
+
+#[test]
+fn config_update_removes_its_temporary_file_when_replacing_fails() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(directory.path(), "cd_after_create = true\n");
+    let target = directory.path().join("target");
+    fs::create_dir(&target).expect("creates a directory where the output file goes");
+
+    let stderr = failure(&run_in(
+        directory.path(),
+        &[
+            "config",
+            "update",
+            "--output-file",
+            target.to_str().expect("target is UTF-8"),
+        ],
+    ));
+
+    assert!(
+        stderr.starts_with(&format!("bay: writing config file {}: ", target.display())),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        temp_siblings(&target).is_empty(),
+        "a temporary file was left behind after the failed replace"
+    );
+    assert!(target.is_dir(), "the target directory was changed");
 }
