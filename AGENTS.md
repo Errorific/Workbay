@@ -16,9 +16,10 @@ closed. Its invariants protect against losing work.
 ## Commands
 
 Workbay is a Rust project with its toolchain pinned in `rust-toolchain.toml`.
-`just` is pinned in `mise.toml` and `mise.lock`. Run `just check` from the
-repository root before considering a change complete. It runs `just lint`
-(formatting and Clippy) and `just test`. `just --list` shows the other recipes.
+`just` and `tokei` are pinned in `mise.toml` and `mise.lock`. Run `just check`
+from the repository root before considering a change complete. It runs
+`just lint` (formatting and Clippy), `just size` (Rust file code-line limits),
+and `just test`. `just --list` shows the other recipes.
 
 If `just` is not already available, install the pinned version from the
 repository with `mise install`, and run recipes through `mise exec -- just ...`

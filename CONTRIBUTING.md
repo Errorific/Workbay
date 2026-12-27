@@ -29,8 +29,8 @@ Start with these documents, each of which has a distinct responsibility:
 | `Cargo.toml`          | Package manifest and release profile     |
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
 | `justfile`            | Project task recipes                     |
-| `mise.toml`           | Pinned `just` version                    |
-| `mise.lock`           | Locked `just` downloads and checksums    |
+| `mise.toml`           | Pinned `just` and `tokei` versions       |
+| `mise.lock`           | Locked tool downloads and checksums      |
 | `src/lib.rs`          | Library holding all `bay` logic          |
 | `src/main.rs`         | Thin entry point for the `bay` binary    |
 | `skills/`             | Stubs for the bundled agent skills       |
@@ -54,10 +54,10 @@ Start with these documents, each of which has a distinct responsibility:
 - [rustup](https://rustup.rs/). The toolchain version and the `rustfmt` and
   `clippy` components are pinned in `rust-toolchain.toml`, and rustup installs
   them automatically the first time you run `cargo` in the repository.
-- [mise](https://mise.jdx.dev/) to install the pinned `just` version. Run
-  `mise install` once in the repository; with mise's shell integration enabled,
-  `just` is then on your `PATH`. Without shell integration, run recipes from
-  the repository root through `mise exec -- just`.
+- [mise](https://mise.jdx.dev/) to install the pinned tools (`just` and
+  `tokei`). Run `mise install` once in the repository; with mise's shell
+  integration enabled, `just` is then on your `PATH`. Without shell integration,
+  run recipes from the repository root through `mise exec -- just`.
 - `git`
 
 ### Common Tasks
@@ -66,10 +66,11 @@ Start with these documents, each of which has a distinct responsibility:
 just build                  # Debug build
 just release                # Size-tuned release binary
 just test                   # Run all tests
+just size                   # Check Rust file code-line limits
 just fmt                    # Format Rust sources
 just fmt-check              # Check formatting
 just lint                   # Formatting and Clippy checks
-just check                  # Run lint and tests
+just check                  # Run lint, size, and tests
 just stub-revisions         # Check skill stubs against origin/HEAD
 ```
 
@@ -114,6 +115,13 @@ just stub-revisions         # Check skill stubs against origin/HEAD
 - The safety check guards against data loss, so every condition it reports
   needs a test showing it is detected, and a test showing the safe case passes.
 - Test output must be clean: no unexpected warnings or errors.
+- Rust files are capped by code lines, not raw lines, so comments and blank
+  lines do not count: 500 code lines for a production file under `src/` and
+  1,000 for a test file. A test file is any `.rs` file under a `tests/`
+  directory, including an extracted inline test module kept beside its module,
+  or a file named `tests.rs`. `just size` runs `scripts/check-file-sizes.sh`,
+  which reads tokei's counts and reports code, comment, blank, and total lines
+  for every file over its limit.
 - CI runs `just check` on Linux and macOS, in parallel on the same commit.
   macOS is the primary platform and the only platform where
   `#[cfg(target_os = "macos")]` code is compiled, so a change that passes on

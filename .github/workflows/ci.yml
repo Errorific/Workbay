@@ -22,7 +22,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      # Installs just, pinned in mise.toml and mise.lock.
+      # Installs just and tokei, pinned in mise.toml and mise.lock.
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       # Installs the toolchain and components pinned in rust-toolchain.toml
       - run: rustup toolchain install
@@ -46,7 +46,11 @@ jobs:
           # A shallow clone has neither the release tags nor the base branch the
           # check compares a stub against.
           fetch-depth: 0
+      # Installs just, pinned in mise.toml and mise.lock. The stub check does
+      # not run the file-size gate, so tokei is left out.
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install_args: just
       - name: Check that every stub the change touched bumped its revision
         env:
           BASE: ${{ github.base_ref }}
