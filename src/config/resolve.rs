@@ -11,7 +11,7 @@ use super::{
     DEFAULT_ARCHIVE_RETENTION_DAYS, DEFAULT_CD_AFTER_CLOSE_TARGET,
     DEFAULT_LIBRARY_UPDATE_FAILURE_THRESHOLD, DEFAULT_LIBRARY_UPDATE_THREADS,
     DEFAULT_WORKBAYS_ROOT, FILE_NAME, FileConfig, PROJECT_LIBRARY_SETTING, Resolved, Setting,
-    TEMPLATE, WORKBAYS_ROOT_SETTING,
+    WORKBAYS_ROOT_SETTING, template,
 };
 
 /// Interprets an environment variable as a directory.
@@ -30,7 +30,7 @@ fn absolute_directory(value: Option<OsString>) -> Option<PathBuf> {
 /// This is the one place that knows which file field is which setting, so the
 /// record of what the file named is built here rather than being tracked by
 /// every field separately.
-fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
+pub(super) fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
     let mut set = BTreeSet::new();
 
     let root = match file.workbays_root {
@@ -273,7 +273,9 @@ pub(super) fn seed_at(path: &Path) -> Result<(), Error> {
         Err(source) => return Err(write_error(source)),
     };
 
-    if let Err(source) = file.write_all(TEMPLATE.as_bytes()) {
+    let template = template::render(&mut toml::Table::new())?;
+
+    if let Err(source) = file.write_all(template.as_bytes()) {
         drop(file);
         // A partial file would make the next attempt fail as already existing.
         // A process killed mid-write still leaves one, and the template is

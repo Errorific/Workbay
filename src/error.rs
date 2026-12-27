@@ -82,6 +82,32 @@ pub enum Error {
         source: io::Error,
     },
 
+    /// Updating the configuration needs an existing file to read.
+    #[error("config file {} does not exist; run bay config init first", path.display())]
+    ConfigMissing { path: PathBuf },
+
+    /// Updating the configuration would write through a symbolic link.
+    #[error(
+        "config file {} is a symbolic link; bay config update will not replace it",
+        path.display()
+    )]
+    ConfigIsSymbolicLink { path: PathBuf },
+
+    /// The directory an updated configuration was asked to write into is
+    /// missing.
+    #[error(
+        "config directory {} does not exist; create it before writing the configuration",
+        path.display()
+    )]
+    ConfigDirectoryMissing { path: PathBuf },
+
+    /// The updated configuration could not be rendered as TOML.
+    #[error("rendering updated config: {source}")]
+    RenderConfig {
+        #[source]
+        source: toml::ser::Error,
+    },
+
     /// A slug cannot be used as a bay directory name.
     #[error(
         "invalid slug \"{slug}\": use lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most {MAX_SLUG_LENGTH} characters"

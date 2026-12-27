@@ -95,3 +95,4 @@ record.
 | 2026-12-26 | [Record bay purpose as a summary and description](2026-12-26-record-bay-purpose-as-summary-and-description.md) | Accepted |
 | 2026-12-26 | [Serialize manifest writes with a sidecar lock](2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md) | Accepted |
 | 2026-12-27 | [Update project libraries in parallel with a failure threshold](2026-12-27-update-project-libraries-in-parallel-with-a-failure-threshold.md) | Accepted |
+| 2026-12-28 | [Update user configuration from the current template](2026-12-28-update-user-configuration-from-the-template.md) | Accepted |

@@ -21,9 +21,11 @@ which is a directory that later commands archive.
 ## Format
 
 TOML. Unknown settings are ignored, so a configuration file written for a
-newer `bay` still loads in an older one. Every setting is optional and every
-setting has a default, so an empty file and a missing file both load a usable
-configuration.
+newer `bay` still loads in an older one. `bay config update` keeps those
+unknown settings when it rewrites the file, re-serialised after the documented
+settings, so updating with an older `bay` does not drop a newer setting. Every
+setting is optional and every setting has a default, so an empty file and a
+missing file both load a usable configuration.
 
 ## Settings
 
@@ -335,6 +337,44 @@ that names the file.
 }
 ```
 
+### `bay config update`
+
+Rewrites the user configuration from the current template. Every setting the
+existing file names is written into its documented place as an active line,
+including a setting whose value equals its default, because writing a setting
+is what marks it as set. A path setting keeps the spelling the file used, such
+as a leading `~`, rather than the expanded path. `project_library` entries keep
+their order and any fields they carry. Settings the current version does not
+recognise are re-serialised and appended after the documented settings under a
+comment explaining that they are kept. Custom comments and formatting from the
+existing file are deliberately replaced by the template.
+
+The existing file is parsed and validated before anything is printed or
+written, so an invalid or missing file is never replaced; a missing file is an
+error pointing at `bay config init`. The new file is written to a temporary
+sibling and renamed into place, an existing target keeps its permissions, and a
+symbolic link is refused rather than replaced.
+
+`--print` prints the updated configuration instead of writing it. `--json` with
+`--print` reports the rendered text in a `config` field:
+
+```json
+{
+  "config": "# Workbay user configuration.\n..."
+}
+```
+
+`--output-file <path>` writes the updated configuration to that path instead of
+the user configuration file. Its parent directory must already exist. `--print`
+and `--output-file` cannot be combined. Without `--print`, `--json` reports
+the file that was written:
+
+```json
+{
+  "path": "/home/woba/.config/workbay/config.toml"
+}
+```
+
 ### `bay config show`
 
 Prints the effective path and settings. A configuration file that was not
@@ -443,8 +483,9 @@ would be a breaking change.
 
 These are deliberately absent until something needs them:
 
-- **`bay config set`.** A command that edits the file needs decisions about
-  preserving comments and formatting before it can be written.
+- **`bay config set`.** A command that edits the file in place needs decisions
+  about preserving comments and formatting before it can be written;
+  `bay config update` replaces comments with the current template.
 - **`bay config validate`.** Reporting unknown settings explicitly is not
   implemented; today they are ignored so a newer file still loads in an older
   binary.

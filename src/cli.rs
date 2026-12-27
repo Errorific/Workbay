@@ -238,6 +238,18 @@ pub enum ConfigCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Rewrite the configuration from the current template, keeping its settings
+    Update {
+        /// Print the updated configuration instead of writing it
+        #[arg(long)]
+        print: bool,
+        /// Write the updated configuration to this path instead of the config
+        #[arg(long, value_name = "PATH", conflicts_with = "print")]
+        output_file: Option<PathBuf>,
+        /// Render the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Report the configuration bay resolves and the file it came from
     Show {
         /// Render the configuration as JSON

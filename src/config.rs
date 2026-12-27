@@ -1,6 +1,8 @@
 //! The user configuration: where it lives, how it is loaded, and how a starter
 //! file is seeded.
 mod resolve;
+mod template;
+mod update;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -13,6 +15,7 @@ use crate::error::Error;
 
 pub(crate) use resolve::setting_path;
 use resolve::{load_from, path_from, seed_at};
+pub use update::{Rendered, Updated, render_update, update, update_to};
 
 /// Directory below the user's configuration directory that holds `bay`'s
 /// configuration.
@@ -78,75 +81,6 @@ const CHECK_INSTALLED_SKILLS_SETTING: &str = "check_installed_skills";
 
 /// Suffix `bay config show` adds to a path it could not expand.
 const UNEXPANDED: &str = " (unexpanded: HOME is not set to an absolute path)";
-
-/// The comment block written at the top of a seeded configuration file.
-const TEMPLATE: &str = "\
-# Workbay user configuration.
-#
-# bay reads this file from $XDG_CONFIG_HOME/workbay/config.toml, falling back
-# to ~/.config/workbay/config.toml when XDG_CONFIG_HOME is unset or is not an
-# absolute path.
-#
-# Every setting is optional. A missing file, or a missing setting within it,
-# means bay uses its default. Settings are added here as features land.
-#
-# The directory that holds bays. Defaults to ~/workbays. A leading ~ expands to
-# the home directory; relative paths are rejected.
-# workbays_root = \"~/workbays\"
-#
-# How many days bay prune keeps archived bays. Defaults to 30. It must be a
-# positive whole number; --days overrides it for one run.
-# archive_retention_days = 30
-#
-# How many projects bay libraries update refreshes at once. Defaults to 5. It
-# must be a positive whole number; --threads overrides it for one run.
-# library_update_threads = 5
-#
-# How many failed projects bay libraries update allows before it stops starting
-# new projects. Defaults to 4. It must be a positive whole number;
-# --continue-on-failure disables the abort for one run.
-# library_update_failure_threshold = 4
-#
-# Whether bay create moves the shell into the new bay, which needs the shell
-# integration. Defaults to false, so the shell stays where it is. --cd and
-# --no-cd override it for one run.
-# cd_after_create = true
-#
-# Whether bay restore moves the shell into the restored bay, which needs the
-# shell integration. Defaults to false, so a shell somewhere else stays where it
-# is. A shell whose working directory is inside the archive entry follows the
-# bay whether this is set or not, because the entry is renamed away. --cd and
-# --no-cd override it for one run.
-# cd_after_restore = true
-#
-# Whether bay close moves the shell out of a bay it archived from under the
-# shell, which needs the shell integration. Defaults to true, so a shell left
-# holding the archived bay is taken to cd_after_close_target. Setting it, rather
-# than leaving the default in place, also makes the command warn when the shell
-# cannot be moved. --cd and --no-cd override it for one run.
-# cd_after_close = false
-#
-# The directory bay close moves the shell into when the bay it archived held the
-# working directory. Defaults to ~, the home directory. A leading ~ expands to
-# the home directory; relative paths are rejected.
-# cd_after_close_target = \"~/scratch\"
-#
-# Whether bay create checks the skill stubs installed in ~/.agents and warns
-# about each one that is not the stub bay bundles. Defaults to true, so a
-# skill installed by another version is reported. It governs only that
-# automatic check: bay skills list, status, get, install, update, and remove
-# read and write the store whether it is set or not, because each of them was
-# asked for directly.
-# check_installed_skills = false
-#
-# Directories searched when bay add is given a project name instead of a URL,
-# listed by bay projects, and refreshed by bay libraries update. Entries are
-# searched in the order written and only their immediate children are
-# considered, so a project is found at <path>/<name>. A leading ~ expands to the
-# home directory; relative paths are rejected. Defaults to nowhere.
-# [[project_library]]
-# path = \"~/src\"
-";
 
 /// The user configuration with defaults applied.
 ///

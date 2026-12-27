@@ -505,6 +505,11 @@ fn remove_skills(dir: Option<PathBuf>, force: bool, json: bool) -> Result<(), Er
 pub(super) fn run_config(command: ConfigCommand) -> Result<(), Error> {
     match command {
         ConfigCommand::Init { json } => init_config(json),
+        ConfigCommand::Update {
+            print,
+            output_file,
+            json,
+        } => update_config(print, output_file, json),
         ConfigCommand::Show { json } => show_config(json),
     }
 }
@@ -516,6 +521,31 @@ fn init_config(json: bool) -> Result<(), Error> {
         println!("{}", seeded.to_json()?);
     } else {
         println!("{}", seeded.describe());
+    }
+
+    Ok(())
+}
+
+/// Runs `bay config update`.
+fn update_config(print: bool, output_file: Option<PathBuf>, json: bool) -> Result<(), Error> {
+    if print {
+        let rendered = config::render_update()?;
+        if json {
+            println!("{}", rendered.to_json()?);
+        } else {
+            print!("{}", rendered.config);
+        }
+        return Ok(());
+    }
+
+    let updated = match output_file {
+        Some(path) => config::update_to(&path)?,
+        None => config::update()?,
+    };
+    if json {
+        println!("{}", updated.to_json()?);
+    } else {
+        println!("{}", updated.describe());
     }
 
     Ok(())

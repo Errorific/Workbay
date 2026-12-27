@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `bay config update` rewrites the configuration from the current documented
+  template. Every setting the file names stays written as an active line in its
+  documented place, including a value that equals its default, while
+  `project_library` order and entry fields are kept. Custom comments are
+  replaced by the template; settings the running version does not recognise
+  are re-serialised and appended after the documented settings. The existing
+  file is parsed and validated before any output, and its permissions are kept
+  when it is replaced atomically. `--print` prints the updated configuration
+  instead of writing it, and with `--json` the rendered text is returned in a
+  `config` field. `--output-file <path>` writes to another file whose parent
+  directory must exist, and cannot be combined with `--print`. Writes refuse
+  symbolic links and a missing configuration file points at `bay config init`.
 - `bay libraries update` updates projects in parallel using at most
   `library_update_threads` worker threads (default 5), which `--threads <N>`
   overrides for one run. Project discovery stays sequential, a library

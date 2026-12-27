@@ -11,12 +11,12 @@ one of these commands.
 
 | Command | Purpose |
 |---|---|
-| `bay config init\|show` | Write or report the user configuration |
+| `bay config init\|update\|show` | Write, update, or report the user configuration |
 | `bay skills list\|status\|get\|install\|update\|remove` | Manage the bundled agent skills |
 | `bay shell init <shell>` | Print the shell integration for a person to install |
 | `bay cd <slug>` | Move the shell into a bay |
 
-### `bay config init|show`
+### `bay config init|update|show`
 
 The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 `~/.config/workbay/config.toml` when `XDG_CONFIG_HOME` is unset or not absolute.
@@ -71,6 +71,21 @@ path = "~/src"
   update` is the only command that writes to one, and only its immediate
   children are searched.
 - `init` writes a commented starter file and refuses when one already exists.
+- `update` rewrites the configuration from the current template. Every setting
+  the file names is written into its documented place as an active line,
+  including one whose value matches its default, and `project_library` entries
+  keep their order. Custom comments are replaced by the template's comments.
+  Settings this version does not recognise are re-serialised and appended after
+  the documented settings, so updating with an older `bay` does not drop a
+  newer setting. The existing file is parsed and validated first, and a missing
+  file is an error pointing at `bay config init`.
+- `update --print` prints the updated configuration instead of writing it.
+  `--print --json` reports an object whose `config` field is that text as a
+  string. `update --output-file <path>` writes to another file instead of the
+  configuration file; its parent directory must exist, and the two options
+  cannot be combined. Without `--print`, `--json` reports the written `path`.
+  `update` writes atomically, keeps an existing file's permissions, and refuses
+  to write through a symbolic link.
 - `show` reports the effective configuration and the file it came from, marking
   every setting `(set)` when the file named it and `(default)` when it did not.
   That marker is what tells a configured `cd_after_close` from the default one,
