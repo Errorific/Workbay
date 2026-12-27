@@ -314,20 +314,21 @@ fn seeded_file_loads_without_error() {
     let path = path_in(directory.path());
 
     seed_at(&path).expect("seeds");
+    let template = template::render(&mut toml::Table::new()).expect("renders the template");
     assert_eq!(
         fs::read_to_string(&path).expect("reads the seeded file"),
-        TEMPLATE
+        template
     );
-    assert!(TEMPLATE.contains("workbays_root"));
-    assert!(TEMPLATE.contains("archive_retention_days"));
-    assert!(TEMPLATE.contains("library_update_threads"));
-    assert!(TEMPLATE.contains("library_update_failure_threshold"));
-    assert!(TEMPLATE.contains("[[project_library]]"));
-    assert!(TEMPLATE.contains("cd_after_create"));
-    assert!(TEMPLATE.contains("cd_after_restore"));
-    assert!(TEMPLATE.contains("cd_after_close"));
-    assert!(TEMPLATE.contains("cd_after_close_target"));
-    assert!(TEMPLATE.contains("check_installed_skills"));
+    assert!(template.contains("workbays_root"));
+    assert!(template.contains("archive_retention_days"));
+    assert!(template.contains("library_update_threads"));
+    assert!(template.contains("library_update_failure_threshold"));
+    assert!(template.contains("[[project_library]]"));
+    assert!(template.contains("cd_after_create"));
+    assert!(template.contains("cd_after_restore"));
+    assert!(template.contains("cd_after_close"));
+    assert!(template.contains("cd_after_close_target"));
+    assert!(template.contains("check_installed_skills"));
 
     let resolved = load_from(path.clone(), home()).expect("loads");
 
@@ -1163,3 +1164,5 @@ fn negative_or_non_integer_library_update_counts_are_rejected_by_toml() {
         );
     }
 }
+
+mod config_update;

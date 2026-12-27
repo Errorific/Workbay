@@ -479,11 +479,18 @@ out of a bay it archived from under it, which defaults to `true`, and
 stubs and warns about them, which defaults to `true`, and governs nothing
 besides that check.
 `bay config show` marks every setting with whether the file set it or it came
-from the default.
+from the default. `bay config update` rewrites the file from the current
+template, keeping the settings the file names, library order, and settings this
+version does not recognise, while replacing custom comments with the template's
+comments. Unknown settings are kept before any `project_library` tables so they
+stay top-level. `--print` prints the result instead of writing it, `--output-file
+<path>` writes it to another path, and `--json` reports the result. `--print`
+with `--json` returns the rendered text in a `config` field.
 
 | Command | Purpose |
 |---|---|
 | `bay config init` | Write a starter configuration file |
+| `bay config update` | Rewrite the configuration from the current template, keeping its settings |
 | `bay config show` | Report the effective configuration and the file it came from |
 
 See [Configuration](docs/design/configuration.md) for the loading and path

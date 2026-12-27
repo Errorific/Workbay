@@ -3,6 +3,7 @@ mod add_by_name;
 mod add_source;
 mod close;
 mod config;
+mod config_update;
 mod create;
 mod libraries;
 mod library_update_parallel;

@@ -69,7 +69,7 @@ renamed or removed.
 | `bay close [--bay <slug>] [--force] [--cd\|--no-cd]` | Archive a bay |
 | `bay restore <name> [--cd\|--no-cd]` | Put an archived bay back |
 | `bay prune [--days <N>] [--dry-run]` | Permanently remove expired archived bays |
-| `bay config init\|show` | Write or report the user configuration (see `workbay-admin`) |
+| `bay config init\|update\|show` | Write, update, or report the user configuration (see `workbay-admin`) |
 | `bay skills list\|status\|get\|install\|update\|remove` | Manage the bundled agent skills (see `bay skills get` below) |
 | `bay shell init <shell>` | Print the shell integration for a person to install (see `workbay-admin`) |
 
