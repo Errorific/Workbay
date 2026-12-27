@@ -89,11 +89,15 @@ pristine by other tooling; both are read the same way. `bay add <name>` looks
 for `<path>/<name>` in each library in turn and takes the first that is a
 repository, so only one level below each library is considered. `bay projects`
 lists every checkout in those libraries, marking a later library's checkout of
-the same name as shadowed by the earlier one. `bay libraries update` fetches
-every checkout with an `origin` in those libraries and fast-forwards its
-default branch when that is safe, and accepts `--library <path>` to restrict
-the run to configured paths. A library that does not exist is skipped, which
-lets one configuration work on a machine where not every library is present.
+the same name as shadowed by the earlier one. A library directory configured
+more than once, including through a symlink alias to the same directory, is
+read once at its first configured path. `bay libraries update` fetches each
+checkout it attempts with an `origin` in those libraries, stopping fresh starts
+at `library_update_failure_threshold` unless `--continue-on-failure` is given,
+and fast-forwards its default branch when that is safe. It accepts
+`--library <path>` to restrict the run to configured paths. A library that does
+not exist is skipped, which lets one configuration work on a machine where not
+every library is present.
 
 An entry is a table rather than a bare path because each library gains
 properties of its own as features land. Today the only property is `path`, and
@@ -133,11 +137,14 @@ error naming the setting, and a negative or non-integer value is a TOML parse
 failure. The default is 4. Only touched projects whose status is `failed` count
 toward the threshold; `updated`, `up_to_date`, `fetched`, and `skipped` do not.
 When the cumulative failure count reaches the threshold, update stops scheduling
-fresh projects, lets in-flight projects finish and report, reports the untouched
-count on stderr, and exits nonzero. The same threshold behavior applies
-regardless of the configured thread count. `bay libraries update
---continue-on-failure` disables the abort for one run, attempting every project
-and keeping the existing failure exit behavior.
+fresh projects, lets in-flight projects finish and report, reports the
+threshold that triggered the abort and the number of projects not attempted on
+stderr, and exits nonzero. In-flight failures can raise the touched failed
+count above the threshold; the human summary and JSON `failed_count` keep the
+actual touched count. The same threshold behavior applies regardless of the
+configured thread count. `bay libraries update --continue-on-failure` disables
+the abort for one run, attempting every project and keeping the existing
+failure exit behavior.
 
 ### `cd_after_create`
 

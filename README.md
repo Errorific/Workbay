@@ -168,9 +168,10 @@ lists the checkouts in the configured project libraries, so a project name for
 `bay add` can be found without listing those directories by hand. `bay add`
 either clones from the URL it is given or copies a checkout from a project
 library, starting from the project's fetched remote default when one exists.
-`bay libraries update` refreshes those libraries by fetching every project and
-fast-forwarding its default branch when safe. Running a project's setup is not
-implemented yet. `bay status` reports the bay it targets, its manifest, and what
+`bay libraries update` refreshes those libraries in parallel by fetching each
+project it attempts and fast-forwarding its default branch when safe, stopping
+fresh starts at the failure threshold unless told to continue. Running a
+project's setup is not implemented yet. `bay status` reports the bay it targets, its manifest, and what
 each of its projects holds that exists nowhere else: uncommitted and untracked
 files, stashes, branches with commits on no remote, a detached `HEAD`, and a
 project with no remote to push to or one git cannot inspect. Files in the bay
@@ -234,7 +235,9 @@ library. Only the immediate children of each configured library are searched.
 lives. Rows are ordered by name and then by library order, so the row `bay add`
 uses comes first. A later library's checkout with the same name stays in the
 listing, marked as shadowed by the earlier path. Entries that are not checkouts
-of their own are left out, and missing libraries are skipped:
+of their own are left out, missing libraries are skipped, and a library
+directory configured more than once, including through a symlink alias, is
+read once at its first configured path:
 
 ```console
 $ bay projects
@@ -247,13 +250,15 @@ $ bay projects
 ```
 
 `bay libraries update` refreshes those checkouts in parallel, updating at most
-`library_update_threads` projects at once (5 by default). Each project with an
-`origin` is fetched, and its local default branch is fast-forwarded when safe,
-including checkouts shadowed by an earlier library. A checkout that is busy,
-dirty, ahead, or diverged is left on its branch after the fetch and reported
-with the reason. `--library <path>` restricts the run to one configured library
-and can be repeated; a leading `~` expands and an unconfigured path is an
-error. `--threads <N>` overrides the thread count for one run:
+`library_update_threads` projects at once (5 by default). Each started project
+with an `origin` is fetched, and its local default branch is fast-forwarded
+when safe, including checkouts shadowed by an earlier library. A checkout that
+is busy, dirty, ahead, or diverged is left on its branch after the fetch and
+reported with the reason. A library directory configured more than once,
+including through a symlink alias, is read once at its first configured path.
+`--library <path>` restricts the run to one configured library and can be
+repeated; a leading `~` expands and an unconfigured path is an error.
+`--threads <N>` overrides the thread count for one run:
 
 ```console
 $ bay libraries update
@@ -267,8 +272,10 @@ $ bay libraries update
 A project failure does not stop the rest by itself: the report is printed and
 the command exits nonzero after it. After `library_update_failure_threshold`
 failed projects (4 by default), update stops starting new projects, lets
-in-flight projects finish, reports the untouched count on stderr, and exits
-nonzero. `--continue-on-failure` attempts every project instead. `--json`
+in-flight projects finish, reports the threshold reached and the untouched
+count on stderr, and exits nonzero. The summary and JSON failure count keep the
+actual failed touched projects, which in-flight work can raise above the
+threshold. `--continue-on-failure` attempts every project instead. `--json`
 reports the touched projects in discovery order, the failure count and failure
 details, whether the run aborted, and how many projects were not attempted.
 Update is the only command that writes to a library.

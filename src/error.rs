@@ -547,8 +547,11 @@ pub enum Error {
 
     /// Updating the project libraries stopped starting new projects after
     /// reaching the failure threshold.
-    #[error("update aborted after {failed} failures; {not_attempted} projects not attempted")]
-    ProjectUpdateAborted { failed: usize, not_attempted: usize },
+    #[error("update aborted after {threshold} failures; {not_attempted} projects not attempted")]
+    ProjectUpdateAborted {
+        threshold: usize,
+        not_attempted: usize,
+    },
 
     /// The repository a project would be copied from is being modified.
     #[error(

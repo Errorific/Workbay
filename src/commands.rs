@@ -187,7 +187,7 @@ fn update_libraries(
 
     if report.aborted {
         return Err(Error::ProjectUpdateAborted {
-            failed: report.failed_count(),
+            threshold: options.failure_threshold,
             not_attempted: report.not_attempted,
         });
     }

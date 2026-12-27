@@ -175,12 +175,13 @@ checkout check `bay add` uses. A later duplicate is kept, marked
 
 ### `bay libraries update [--library <path>] [--threads <N>] [--continue-on-failure]`
 
-Refreshes every project in the configured libraries in parallel, updating at
-most `library_update_threads` projects at once (5 by default) and including
-shadowed checkouts. Discovery stays sequential, and each distinct checkout is
-touched once. Missing libraries are skipped; unreadable ones are errors.
-`--threads <N>` overrides the thread count for one run and must be a positive
-integer.
+Refreshes the projects it attempts in the configured libraries in parallel,
+updating at most `library_update_threads` projects at once (5 by default) and
+including shadowed checkouts. Discovery stays sequential, a library directory
+configured more than once, including through a symlink alias, is read once at
+its first configured path, and each distinct checkout is touched once. Missing
+libraries are skipped; unreadable ones are errors. `--threads <N>` overrides
+the thread count for one run and must be a positive integer.
 Each project with an `origin` is fetched first. Its local default branch is
 then fast-forwarded when safe: the ref moves alone when another branch or a
 detached `HEAD` is checked out, unless another worktree holds that branch, and
@@ -195,8 +196,10 @@ writes to a library.
 repeated; a leading `~` expands and an unconfigured path is an error. After
 `library_update_failure_threshold` failed projects (4 by default), update stops
 starting new projects, lets in-flight projects finish, and exits nonzero
-reporting how many projects were not attempted; `--continue-on-failure`
-attempts every project instead. One line reports each touched project as it
+reporting the threshold reached and how many projects were not attempted;
+`--continue-on-failure` attempts every project instead. The summary and JSON
+`failed_count` keep the actual failed touched count, which in-flight work can
+raise above the threshold. One line reports each touched project as it
 finishes in completion order, followed by a summary counting touched projects;
 `--json` collects touched `projects` in discovery order with `name`, `path`,
 `branch` when known, `status` (`updated`, `up_to_date`, `fetched`, `skipped`,

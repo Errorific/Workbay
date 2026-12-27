@@ -1,6 +1,10 @@
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -21,18 +25,65 @@ fn slow_upload_pack(directory: &Path) -> PathBuf {
 fn concurrent_upload_pack(directory: &Path) -> PathBuf {
     let script = directory.join("concurrent-upload-pack");
     let lock = directory.join("upload-pack.lock");
-    let ready = directory.join("upload-pack.ready");
+    let fifo = directory.join("upload-pack.fifo");
+    let status = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("runs mkfifo");
+    assert!(status.success(), "mkfifo failed");
     write_script(
         &script,
         &format!(
-            "#!/bin/sh\nif mkdir \"{}\" 2>/dev/null; then\n  i=0\n  while [ ! -e \"{}\" ] && [ \"$i\" -lt 300 ]; do\n    sleep 0.01\n    i=$((i + 1))\n  done\n  [ -e \"{}\" ] || exit 1\nelse\n  : > \"{}\"\nfi\nexec git-upload-pack \"$@\"\n",
+            "#!/bin/sh\nif mkdir \"{}\" 2>/dev/null; then\n  read _ready < \"{}\"\nelse\n  printf 'go\\n' > \"{}\"\nfi\nexec git-upload-pack \"$@\"\n",
             lock.display(),
-            ready.display(),
-            ready.display(),
-            ready.display()
+            fifo.display(),
+            fifo.display()
         ),
     );
     script
+}
+
+fn collect_output(child: &mut Child, status: ExitStatus) -> Output {
+    let mut stdout = Vec::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        pipe.read_to_end(&mut stdout).expect("reads stdout");
+    }
+    let mut stderr = Vec::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        pipe.read_to_end(&mut stderr).expect("reads stderr");
+    }
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
+}
+
+/// Runs `bay` with a watchdog, so a coordination bug fails instead of hanging.
+fn run_with_watchdog(directory: &Path, args: &[&str]) -> Output {
+    let mut command = bay_command(directory);
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().expect("runs bay");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().expect("checks bay") {
+            return collect_output(&mut child, status);
+        }
+        if Instant::now() >= deadline {
+            let group = format!("-{}", child.id());
+            let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+            let _ = child.kill();
+            let _ = child.wait();
+            child.stdout.take();
+            child.stderr.take();
+            panic!("bay did not finish before the concurrency watchdog");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn set_upload_pack(project: &Path, script: &Path) {
@@ -90,7 +141,7 @@ fn libraries_update_threads_flag_runs_more_projects_at_once_than_the_setting() {
         "library_update_threads = 1\n",
     );
 
-    let stdout = success(&run_in(
+    let stdout = success(&run_with_watchdog(
         directory.path(),
         &["libraries", "update", "--threads", "2"],
     ));
@@ -394,9 +445,220 @@ fn libraries_update_aborts_when_the_threshold_is_reached_after_all_projects_star
     assert_eq!(lines.len(), 2, "unexpected stdout: {stdout}");
     for name in ["a-fail", "b-fail"] {
         let prefix = format!("✗ {name} failed: ");
-        assert!(
-            lines.iter().any(|line| line.starts_with(&prefix)),
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.starts_with(&prefix))
+                .count(),
+            1,
             "unexpected stdout for {name}: {stdout}"
         );
     }
+}
+
+#[test]
+fn libraries_update_deduplicates_a_symlink_aliased_library() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    let alias = directory.path().join("src-alias");
+    let remote = add_project_to_library(directory.path(), &library, "alpha", "alpha");
+    advance_remote(
+        directory.path(),
+        &remote,
+        "alpha-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    std::os::unix::fs::symlink(&library, &alias).expect("creates the library alias");
+    write_library_settings(
+        directory.path(),
+        &[&library, &alias],
+        "library_update_threads = 2\n",
+    );
+
+    let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
+
+    assert_update_report(&stdout, &["✓ alpha updated (main)"], "1 project: 1 updated");
+    assert_eq!(
+        git_stdout(&library.join("alpha"), &["rev-parse", "main"]),
+        git_stdout(&remote, &["rev-parse", "refs/heads/main"])
+    );
+}
+
+#[test]
+fn libraries_update_abort_reports_the_threshold_with_in_flight_failures() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_failing_project(directory.path(), &library, "a-fail");
+    add_failing_project(directory.path(), &library, "b-fail");
+    add_failing_project(directory.path(), &library, "c-untouched");
+    write_library_settings(
+        directory.path(),
+        &[&library],
+        "library_update_threads = 2\nlibrary_update_failure_threshold = 1\n",
+    );
+
+    let output = run_in(directory.path(), &["libraries", "update"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+
+    assert_eq!(
+        stderr,
+        "bay: update aborted after 1 failures; 1 projects not attempted\n"
+    );
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.pop(), Some("2 projects: 2 failed"));
+    assert_eq!(lines.len(), 2, "unexpected stdout: {stdout}");
+    for name in ["a-fail", "b-fail"] {
+        let prefix = format!("✗ {name} failed: ");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.starts_with(&prefix))
+                .count(),
+            1,
+            "unexpected stdout for {name}: {stdout}"
+        );
+    }
+    assert!(
+        !stdout.contains("c-untouched"),
+        "untouched project reported: {stdout}"
+    );
+}
+
+#[test]
+fn libraries_update_json_abort_counts_in_flight_failures_after_the_threshold() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_failing_project(directory.path(), &library, "a-fail");
+    add_failing_project(directory.path(), &library, "b-fail");
+    add_failing_project(directory.path(), &library, "c-untouched");
+    write_library_settings(
+        directory.path(),
+        &[&library],
+        "library_update_threads = 2\nlibrary_update_failure_threshold = 1\n",
+    );
+
+    let output = run_in(directory.path(), &["libraries", "update", "--json"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+
+    assert_eq!(
+        stderr,
+        "bay: update aborted after 1 failures; 1 projects not attempted\n"
+    );
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(value["projects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["failed_count"], serde_json::json!(2));
+    assert_eq!(value["failed_projects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["aborted"], serde_json::json!(true));
+    assert_eq!(value["not_attempted"], serde_json::json!(1));
+}
+
+#[test]
+fn libraries_update_json_continue_on_failure_attempts_every_project() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_failing_project(directory.path(), &library, "a-fail");
+    add_failing_project(directory.path(), &library, "b-fail");
+    let ok_remote = add_project_to_library(directory.path(), &library, "c-ok", "c-ok");
+    advance_remote(
+        directory.path(),
+        &ok_remote,
+        "c-ok-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    write_library_settings(
+        directory.path(),
+        &[&library],
+        "library_update_failure_threshold = 1\n",
+    );
+
+    let output = run_in(
+        directory.path(),
+        &["libraries", "update", "--json", "--continue-on-failure"],
+    );
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+
+    assert_eq!(stderr, "bay: update failed for 2 of 3 projects\n");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    let names: Vec<&str> = value["projects"]
+        .as_array()
+        .expect("projects is an array")
+        .iter()
+        .map(|project| project["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["a-fail", "b-fail", "c-ok"]);
+    assert_eq!(value["projects"][0]["status"], "failed");
+    assert_eq!(value["projects"][1]["status"], "failed");
+    assert_eq!(value["projects"][2]["status"], "updated");
+    assert_eq!(value["failed_count"], serde_json::json!(2));
+    assert_eq!(value["failed_projects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(value["aborted"], serde_json::json!(false));
+    assert_eq!(value["not_attempted"], serde_json::json!(0));
+}
+
+#[test]
+fn libraries_update_non_failed_statuses_do_not_count_toward_the_threshold() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_failing_project(directory.path(), &library, "a-failed");
+
+    let updated_remote =
+        add_project_to_library(directory.path(), &library, "b-updated", "b-updated");
+    advance_remote(
+        directory.path(),
+        &updated_remote,
+        "b-updated-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    add_project_to_library(directory.path(), &library, "c-uptodate", "c-uptodate");
+
+    let fetched_remote =
+        add_project_to_library(directory.path(), &library, "d-fetched", "d-fetched");
+    advance_remote(
+        directory.path(),
+        &fetched_remote,
+        "d-fetched-pusher",
+        "remote.txt",
+        "updated\n",
+    );
+    fs::write(library.join("d-fetched/README.md"), "local changes\n")
+        .expect("writes local changes");
+
+    create_repo(&library.join("e-skipped"));
+    write_library_settings(
+        directory.path(),
+        &[&library],
+        "library_update_threads = 1\nlibrary_update_failure_threshold = 2\n",
+    );
+
+    let output = run_in(directory.path(), &["libraries", "update", "--json"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+
+    assert_eq!(stderr, "bay: update failed for 1 of 5 projects\n");
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    let statuses: Vec<&str> = value["projects"]
+        .as_array()
+        .expect("projects is an array")
+        .iter()
+        .map(|project| project["status"].as_str().expect("a status"))
+        .collect();
+    assert_eq!(
+        statuses,
+        ["failed", "updated", "up_to_date", "fetched", "skipped"]
+    );
+    assert_eq!(value["failed_count"], serde_json::json!(1));
+    assert_eq!(value["failed_projects"].as_array().map(Vec::len), Some(1));
+    assert_eq!(value["failed_projects"][0]["name"], "a-failed");
+    assert_eq!(value["aborted"], serde_json::json!(false));
+    assert_eq!(value["not_attempted"], serde_json::json!(0));
 }

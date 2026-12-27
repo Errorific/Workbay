@@ -631,9 +631,12 @@ library. It is the only command that writes to a library. It discovers
 projects the same way `bay projects` does: immediate children that pass the
 same checkout check, ordered by name and then library order, including
 checkouts shadowed by an earlier library. Missing libraries are skipped and an
-unreadable library is an error. Discovery is sequential. Updates run in
-parallel on a bounded worker pool of at most `library_update_threads` threads
-(default 5), touching each distinct checkout once.
+unreadable library is an error. A library directory configured more than once,
+including through a symlink alias to the same physical directory, is read once
+at its first configured path, so each checkout is listed and updated once.
+Discovery is sequential. Updates run in parallel on a bounded worker pool of at
+most `library_update_threads` threads (default 5), touching each distinct
+checkout once.
 
 `--library <path>` restricts the run to configured libraries. The value accepts
 the same path syntax as a configuration path, so a leading `~` expands, and may
@@ -690,9 +693,11 @@ regardless of thread count. `--continue-on-failure` disables the abort for one
 run, so every project is attempted and failures use the existing exit behavior.
 
 An aborted run prints the touched project lines and summary, exits nonzero, and
-reports on stderr how many failures triggered the abort and how many projects
-were not attempted, as in
-`bay: update aborted after 4 failures; 3 projects not attempted`. Untouched
+reports on stderr the threshold that triggered the abort and the number of
+projects not attempted, as in
+`bay: update aborted after 4 failures; 3 projects not attempted`.
+In-flight failures can raise the touched failed count above the threshold; the
+human summary and JSON `failed_count` keep the actual touched count. Untouched
 projects are not reported in `projects`. A run that is not aborted keeps the
 existing `bay: update failed for <failed> of <total> projects` error after a
 partial failure.
@@ -763,14 +768,16 @@ directory name. `path` is the absolute checkout path, rendered lossily when it
 is not valid UTF-8. `branch` is present when the default branch was resolved.
 `status` is one of `updated`, `up_to_date`, `fetched`, `skipped`, or `failed`.
 `reason` is present for fetched, skipped, and failed projects. `failed_count`
-is the number of failed projects among touched ones, and `failed_projects`
-lists each with `name`, `path`, and `reason` when present. `aborted` says
-whether the run reached the failure threshold and stopped scheduling, and
-`not_attempted` is how many discovered projects were never started. All five
-fields are present on every update report, including an empty one. Fields may be added, so consumers
-must ignore keys they do not recognise. A partial failure still prints this
-report before the nonzero exit. See
-[Update project libraries from their remotes](../decisions/2026-12-21-update-project-libraries-from-their-remotes.md).
+is the actual number of failed projects among touched ones, which in-flight
+workers can raise above the abort threshold, and `failed_projects` lists each
+with `name`, `path`, and `reason` when present. `aborted` says whether the run
+reached the failure threshold and stopped scheduling, and `not_attempted` is
+how many discovered projects were never started. All five fields are present
+on every update report, including an empty one. Fields may be added, so
+consumers must ignore keys they do not recognise. A partial failure still
+prints this report before the nonzero exit. See
+[Update project libraries from their remotes](../decisions/2026-12-21-update-project-libraries-from-their-remotes.md)
+and [Update project libraries in parallel with a failure threshold](../decisions/2026-12-27-update-project-libraries-in-parallel-with-a-failure-threshold.md).
 
 ## `bay list [--archived]`
 
