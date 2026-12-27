@@ -69,7 +69,7 @@ pub struct UpdateOptions {
 pub struct UpdateReport {
     /// Every touched project, in discovery order.
     pub projects: Vec<ProjectUpdate>,
-    /// Whether the run stopped starting projects before all were attempted.
+    /// Whether the run reached the failure threshold and stopped scheduling.
     pub aborted: bool,
     /// How many discovered projects were never started.
     pub not_attempted: usize,
@@ -256,7 +256,7 @@ where
 
     Ok(UpdateReport {
         projects,
-        aborted: outcome.stopped && not_attempted > 0,
+        aborted: outcome.stopped,
         not_attempted,
     })
 }

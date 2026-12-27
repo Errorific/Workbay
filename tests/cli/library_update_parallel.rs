@@ -367,3 +367,36 @@ fn libraries_update_continue_on_failure_attempts_every_project() {
         git_stdout(&ok_remote, &["rev-parse", "refs/heads/main"])
     );
 }
+
+#[test]
+fn libraries_update_aborts_when_the_threshold_is_reached_after_all_projects_start() {
+    let directory = TempDir::new().expect("temp dir");
+    let library = directory.path().join("src");
+    add_failing_project(directory.path(), &library, "a-fail");
+    add_failing_project(directory.path(), &library, "b-fail");
+    write_library_settings(
+        directory.path(),
+        &[&library],
+        "library_update_threads = 2\nlibrary_update_failure_threshold = 2\n",
+    );
+
+    let output = run_in(directory.path(), &["libraries", "update"]);
+    assert!(!output.status.success(), "bay unexpectedly succeeded");
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+
+    assert_eq!(
+        stderr,
+        "bay: update aborted after 2 failures; 0 projects not attempted\n"
+    );
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.pop(), Some("2 projects: 2 failed"));
+    assert_eq!(lines.len(), 2, "unexpected stdout: {stdout}");
+    for name in ["a-fail", "b-fail"] {
+        let prefix = format!("✗ {name} failed: ");
+        assert!(
+            lines.iter().any(|line| line.starts_with(&prefix)),
+            "unexpected stdout for {name}: {stdout}"
+        );
+    }
+}

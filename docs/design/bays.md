@@ -765,9 +765,9 @@ is not valid UTF-8. `branch` is present when the default branch was resolved.
 `reason` is present for fetched, skipped, and failed projects. `failed_count`
 is the number of failed projects among touched ones, and `failed_projects`
 lists each with `name`, `path`, and `reason` when present. `aborted` says
-whether the failure threshold stopped fresh starts, and `not_attempted` is how
-many discovered projects were never started. All five fields are present on
-every update report, including an empty one. Fields may be added, so consumers
+whether the run reached the failure threshold and stopped scheduling, and
+`not_attempted` is how many discovered projects were never started. All five
+fields are present on every update report, including an empty one. Fields may be added, so consumers
 must ignore keys they do not recognise. A partial failure still prints this
 report before the nonzero exit. See
 [Update project libraries from their remotes](../decisions/2026-12-21-update-project-libraries-from-their-remotes.md).
