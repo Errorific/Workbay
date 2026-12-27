@@ -32,6 +32,8 @@ configuration.
 | `workbays_root` | `~/workbays` | The directory that holds bays |
 | `archive_retention_days` | `30` | How many days `bay prune` keeps archived bays |
 | `project_library` | empty | Project libraries searched by `bay add`, listed by `bay projects`, and updated by `bay libraries update` |
+| `library_update_threads` | `5` | How many projects `bay libraries update` updates at once |
+| `library_update_failure_threshold` | `4` | How many failed projects stop `bay libraries update` starting new ones |
 | `cd_after_create` | `false` | Whether `bay create` moves the shell into the bay it created |
 | `cd_after_restore` | `false` | Whether `bay restore` moves a shell that is not inside the archive entry into the bay it restored |
 | `cd_after_close` | `true` | Whether `bay close` moves the shell out of a bay it archived from under it |
@@ -101,6 +103,41 @@ configured names yet, so `--library` selects them by path.
 The default is no libraries at all, so `bay add <name>` reports that none is
 configured rather than searching anywhere, and `bay projects` reports an empty
 listing.
+
+### `library_update_threads`
+
+How many projects `bay libraries update` updates at once:
+
+```toml
+library_update_threads = 5
+```
+
+The value must be a positive whole number of worker threads. Zero is rejected
+with an error naming the setting, and a negative or non-integer value is a TOML
+parse failure. The default is 5, and `bay libraries update --threads <N>`
+overrides it for one run. Updates run on a bounded worker pool of at most this
+many threads while project discovery remains sequential. Each distinct checkout
+is touched once.
+
+### `library_update_failure_threshold`
+
+How many failed projects `bay libraries update` allows before it stops starting
+new ones:
+
+```toml
+library_update_failure_threshold = 4
+```
+
+The value must be a positive whole number of projects. Zero is rejected with an
+error naming the setting, and a negative or non-integer value is a TOML parse
+failure. The default is 4. Only touched projects whose status is `failed` count
+toward the threshold; `updated`, `up_to_date`, `fetched`, and `skipped` do not.
+When the cumulative failure count reaches the threshold, update stops scheduling
+fresh projects, lets in-flight projects finish and report, reports the untouched
+count on stderr, and exits nonzero. The same threshold behavior applies
+regardless of the configured thread count. `bay libraries update
+--continue-on-failure` disables the abort for one run, attempting every project
+and keeping the existing failure exit behavior.
 
 ### `cd_after_create`
 
@@ -256,6 +293,7 @@ resolving against its working directory.
 | Path setting uses `~user` | Error explaining that only a leading `~` is supported |
 | Library entry without a path | Error naming the setting and the entry's position |
 | `archive_retention_days` is zero | Error naming the setting |
+| `library_update_threads` or `library_update_failure_threshold` is zero | Error naming the setting |
 | Path setting uses `~`, `HOME` unusable | Kept as written; commands that need a directory fail naming the setting |
 
 `bay` does not create the configuration file on first run. Reading a command
@@ -275,7 +313,8 @@ command whose output is long enough for it to matter.
 
 Writes a starter configuration file containing the comment block that explains
 the library and that every setting is optional, with a commented example of
-`workbays_root`, of `archive_retention_days`, of `cd_after_create`, of
+`workbays_root`, of `archive_retention_days`, of `library_update_threads`, of
+`library_update_failure_threshold`, of `cd_after_create`, of
 `cd_after_restore`, of `cd_after_close`, of `cd_after_close_target`, of
 `check_installed_skills`, and of a `project_library` entry. It creates missing
 directories. It refuses to overwrite an existing file and exits with an error
@@ -303,6 +342,8 @@ config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root (default): /home/woba/workbays
 archive_retention_days (default): 30
 project_library (default): (none)
+library_update_threads (default): 5
+library_update_failure_threshold (default): 4
 cd_after_create (default): false
 cd_after_restore (default): false
 cd_after_close (default): true
@@ -320,6 +361,8 @@ archive_retention_days (default): 30
 project_library (set):
   - /home/woba/src
   - /home/woba/src/z
+library_update_threads (default): 5
+library_update_failure_threshold (default): 4
 cd_after_create (default): false
 cd_after_restore (default): false
 cd_after_close (default): true
@@ -335,6 +378,8 @@ config file: /home/woba/.config/workbay/config.toml (not found, using defaults)
 workbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)
 archive_retention_days (default): 30
 project_library (default): (none)
+library_update_threads (default): 5
+library_update_failure_threshold (default): 4
 cd_after_create (default): false
 cd_after_restore (default): false
 cd_after_close (default): true
@@ -357,6 +402,8 @@ check_installed_skills (default): true
     "project_library": [
       "/home/woba/src"
     ],
+    "library_update_threads": 5,
+    "library_update_failure_threshold": 4,
     "cd_after_create": false,
     "cd_after_restore": false,
     "cd_after_close": true,

@@ -24,6 +24,8 @@ The configuration is `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 ```toml
 workbays_root = "~/workbays"
 archive_retention_days = 30
+library_update_threads = 5
+library_update_failure_threshold = 4
 cd_after_create = false
 cd_after_restore = false
 cd_after_close = false
@@ -39,6 +41,15 @@ path = "~/src"
   keeps archived bays. `--days <N>` overrides it for one run. It must be a
   positive whole number; zero is rejected with an error naming the setting. No
   other command prunes automatically.
+- `library_update_threads` defaults to `5`, and sets how many projects
+  `bay libraries update` updates at once. `--threads <N>` overrides it for one
+  run. It must be a positive whole number; zero is rejected with an error
+  naming the setting.
+- `library_update_failure_threshold` defaults to `4`, and sets how many failed
+  projects `bay libraries update` allows before it stops starting new ones.
+  `--continue-on-failure` disables the abort for one run and attempts every
+  project. It must be a positive whole number; zero is rejected with an error
+  naming the setting.
 - `cd_after_create` defaults to `false`, and makes `bay create` move the shell
   into the new bay. `--cd` asks for the move for one run and `--no-cd` declines
   it, whatever the setting says.

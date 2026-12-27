@@ -158,9 +158,10 @@ fn libraries_update_fast_forwards_clean_checkouts_and_reports() {
 
     let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
 
-    assert_eq!(
-        stdout,
-        "✓ alpha updated (main)\n✓ beta already up to date (main)\n2 projects: 1 updated, 1 up to date\n"
+    assert_update_report(
+        &stdout,
+        &["✓ alpha updated (main)", "✓ beta already up to date (main)"],
+        "2 projects: 1 updated, 1 up to date",
     );
     let remote_tip = git_stdout(&alpha, &["rev-parse", "refs/heads/main"]);
     assert_eq!(

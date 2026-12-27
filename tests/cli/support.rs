@@ -213,6 +213,21 @@ pub(crate) fn failure(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).expect("stderr is not UTF-8")
 }
 
+/// Asserts that an update report has one line for each expected project in
+/// any completion order, followed by the expected summary line.
+pub(crate) fn assert_update_report(stdout: &str, expected_lines: &[&str], summary: &str) {
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.pop(),
+        Some(summary),
+        "unexpected update summary: {stdout}"
+    );
+    let mut expected = expected_lines.to_vec();
+    expected.sort_unstable();
+    lines.sort_unstable();
+    assert_eq!(lines, expected, "unexpected update lines: {stdout}");
+}
+
 /// Asserts the command succeeded and returns its stdout and stderr.
 ///
 /// Used where a command reports something on stderr, such as a warning about

@@ -273,6 +273,20 @@ fn positive_days(value: &str) -> Result<u64, String> {
     }
 }
 
+/// Parses a positive whole number of threads for `bay libraries update
+/// --threads`.
+fn positive_threads(value: &str) -> Result<usize, String> {
+    let threads: usize = value
+        .parse()
+        .map_err(|_| "not a whole number of threads".to_owned())?;
+
+    if threads == 0 {
+        Err("number of threads must be greater than zero".to_owned())
+    } else {
+        Ok(threads)
+    }
+}
+
 /// Resolves the bay a command targets, along with the root it lives under and
 /// the configuration it was resolved with.
 ///

@@ -21,7 +21,7 @@ use crate::git;
 
 pub use checkout::find;
 pub(crate) use checkout::{check_source, copy};
-pub use update::{ProjectUpdate, UpdateReport, UpdateStatus, update};
+pub use update::{ProjectUpdate, UpdateOptions, UpdateReport, UpdateStatus, update};
 
 /// Markers that mean a repository is in the middle of an operation.
 ///

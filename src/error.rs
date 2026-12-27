@@ -54,6 +54,10 @@ pub enum Error {
     #[error("{setting} must be a positive number of days")]
     SettingDaysNotPositive { setting: &'static str },
 
+    /// A setting that counts projects, threads, or failures is zero.
+    #[error("{setting} must be a positive integer")]
+    SettingNotPositive { setting: &'static str },
+
     /// A path setting starts with `~` but the home directory cannot be
     /// resolved, so the path cannot be used.
     #[error("{setting} uses ~ but HOME is not set to an absolute path")]
@@ -540,6 +544,11 @@ pub enum Error {
     /// One or more projects failed while updating the project libraries.
     #[error("update failed for {failed} of {total} projects")]
     ProjectUpdateFailed { failed: usize, total: usize },
+
+    /// Updating the project libraries stopped starting new projects after
+    /// reaching the failure threshold.
+    #[error("update aborted after {failed} failures; {not_attempted} projects not attempted")]
+    ProjectUpdateAborted { failed: usize, not_attempted: usize },
 
     /// The repository a project would be copied from is being modified.
     #[error(

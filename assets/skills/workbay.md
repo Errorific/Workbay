@@ -62,7 +62,7 @@ renamed or removed.
 | `bay description [set\|clear] [--bay <slug>]` | Read or update a bay's longer description |
 | `bay add <url\|name> [--bay <slug>]` | Add a project to a bay |
 | `bay projects` | List the projects in the configured project libraries |
-| `bay libraries update [--library <path>]` | Refresh projects in the configured project libraries |
+| `bay libraries update [--library <path>] [--threads <N>] [--continue-on-failure]` | Refresh projects in the configured project libraries |
 | `bay list [--archived]` | List live or archived bays |
 | `bay cd <slug>` | Move the shell into a bay (see `workbay-admin`) |
 | `bay status [--bay <slug>]` | Report what a bay holds that exists nowhere else |
@@ -173,10 +173,14 @@ checkout check `bay add` uses. A later duplicate is kept, marked
 `(shadowed by <path>)` with the path `bay add` copies. `--json` reports
 `projects` entries with `name`, `path`, and `shadowed_by` when shadowed.
 
-### `bay libraries update [--library <path>]`
+### `bay libraries update [--library <path>] [--threads <N>] [--continue-on-failure]`
 
-Refreshes every project in the configured libraries, sequentially and including
-shadowed checkouts. Missing libraries are skipped; unreadable ones are errors.
+Refreshes every project in the configured libraries in parallel, updating at
+most `library_update_threads` projects at once (5 by default) and including
+shadowed checkouts. Discovery stays sequential, and each distinct checkout is
+touched once. Missing libraries are skipped; unreadable ones are errors.
+`--threads <N>` overrides the thread count for one run and must be a positive
+integer.
 Each project with an `origin` is fetched first. Its local default branch is
 then fast-forwarded when safe: the ref moves alone when another branch or a
 detached `HEAD` is checked out, unless another worktree holds that branch, and
@@ -188,11 +192,17 @@ stashes, cleans, rebases, or updates submodules. It is the only command that
 writes to a library.
 
 `--library <path>` restricts the run to configured libraries and may be
-repeated; a leading `~` expands and an unconfigured path is an error. One line
-reports each project as it finishes, followed by a summary; `--json` collects
-`projects` with `name`, `path`, `branch` when known, `status` (`updated`,
-`up_to_date`, `fetched`, `skipped`, or `failed`), and `reason` when applicable.
-Failures print the full report and then exit nonzero.
+repeated; a leading `~` expands and an unconfigured path is an error. After
+`library_update_failure_threshold` failed projects (4 by default), update stops
+starting new projects, lets in-flight projects finish, and exits nonzero
+reporting how many projects were not attempted; `--continue-on-failure`
+attempts every project instead. One line reports each touched project as it
+finishes in completion order, followed by a summary counting touched projects;
+`--json` collects touched `projects` in discovery order with `name`, `path`,
+`branch` when known, `status` (`updated`, `up_to_date`, `fetched`, `skipped`,
+or `failed`), and `reason` when applicable, plus `failed_count`,
+`failed_projects` (`name`, `path`, and `reason` when present), `aborted`, and
+`not_attempted`. Failures print the full report and then exit nonzero.
 
 ### `bay list [--archived]`
 
