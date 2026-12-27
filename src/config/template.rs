@@ -136,15 +136,33 @@ const SECTIONS: [Section; 10] = [
 ///
 /// Every setting present in `configured` is written as an active line in its
 /// documented place, replacing the commented example. Settings the template
-/// does not know are appended after the documented settings. When
-/// `configured` is empty the result is the starter file `bay config init`
+/// does not know are kept after the documented scalar settings and before any
+/// `project_library` tables, so top-level unknown settings stay top-level.
+/// When `configured` is empty the result is the starter file `bay config init`
 /// writes.
 pub(super) fn render(configured: &mut Table) -> Result<String, Error> {
+    let mut values: Vec<Option<toml::Value>> = SECTIONS
+        .iter()
+        .map(|section| configured.remove(section.setting.name()))
+        .collect();
+    let libraries_have_entries = SECTIONS
+        .iter()
+        .position(|section| section.setting == Setting::ProjectLibrary)
+        .and_then(|index| values[index].as_ref())
+        .and_then(toml::Value::as_array)
+        .is_some_and(|entries| !entries.is_empty());
+
     let mut out = String::from(HEADER);
+    let mut unknown_written = false;
 
     for (index, section) in SECTIONS.iter().enumerate() {
+        if libraries_have_entries && section.setting == Setting::ProjectLibrary {
+            write_unknown(&mut out, configured, false)?;
+            unknown_written = true;
+        }
+
         out.push_str(section.doc);
-        match configured.remove(section.setting.name()) {
+        match values[index].take() {
             Some(value) => out.push_str(&render_setting(section.setting.name(), value)?),
             None => out.push_str(section.example),
         }
@@ -153,15 +171,41 @@ pub(super) fn render(configured: &mut Table) -> Result<String, Error> {
         }
     }
 
-    if !configured.is_empty() {
-        let unknown =
-            toml::to_string(&*configured).map_err(|source| Error::RenderConfig { source })?;
-        out.push('\n');
-        out.push_str(UNKNOWN_HEADER);
-        out.push_str(&unknown);
+    if !unknown_written {
+        write_unknown(&mut out, configured, true)?;
     }
 
+    toml::from_str::<Table>(&out).map_err(|source| Error::RenderedConfigInvalid { source })?;
     Ok(out)
+}
+
+/// Writes the unknown settings block.
+///
+/// `at_end` places it after the last section, with a blank line before it.
+/// Before `project_library` tables it follows the preceding section separator
+/// and leaves a blank line before the next section.
+fn write_unknown(out: &mut String, configured: &Table, at_end: bool) -> Result<(), Error> {
+    if configured.is_empty() {
+        return Ok(());
+    }
+
+    if at_end {
+        out.push('\n');
+    }
+    out.push_str(UNKNOWN_HEADER);
+    let unknown = toml::to_string(configured).map_err(|source| Error::RenderConfig { source })?;
+    out.push_str(&unknown);
+    if !at_end {
+        out.push('\n');
+    }
+
+    Ok(())
+}
+
+/// Every setting the template documents, in template order.
+#[cfg(test)]
+pub(super) fn documented_settings() -> impl Iterator<Item = Setting> {
+    SECTIONS.iter().map(|section| section.setting)
 }
 
 /// Renders one setting in the syntax a configuration file uses for it.

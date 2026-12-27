@@ -108,6 +108,26 @@ pub enum Error {
         source: toml::ser::Error,
     },
 
+    /// The rendered configuration failed to parse back as TOML.
+    #[error("rendered config is not valid TOML: {source}")]
+    RenderedConfigInvalid {
+        #[source]
+        source: toml::de::Error,
+    },
+
+    /// The config file was replaced, but syncing its directory failed.
+    #[error(
+        "config file {} was written, but syncing directory {}: {source}",
+        path.display(),
+        directory.display()
+    )]
+    SyncConfigDirectory {
+        path: PathBuf,
+        directory: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
     /// A slug cannot be used as a bay directory name.
     #[error(
         "invalid slug \"{slug}\": use lowercase letters, digits and hyphens, starting and ending with a letter or digit, at most {MAX_SLUG_LENGTH} characters"

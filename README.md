@@ -482,7 +482,8 @@ besides that check.
 from the default. `bay config update` rewrites the file from the current
 template, keeping the settings the file names, library order, and settings this
 version does not recognise, while replacing custom comments with the template's
-comments. `--print` prints the result instead of writing it, `--output-file
+comments. Unknown settings are kept before any `project_library` tables so they
+stay top-level. `--print` prints the result instead of writing it, `--output-file
 <path>` writes it to another path, and `--json` reports the result. `--print`
 with `--json` returns the rendered text in a `config` field.
 

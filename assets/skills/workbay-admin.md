@@ -75,9 +75,10 @@ path = "~/src"
   the file names is written into its documented place as an active line,
   including one whose value matches its default, and `project_library` entries
   keep their order. Custom comments are replaced by the template's comments.
-  Settings this version does not recognise are re-serialised and appended after
-  the documented settings, so updating with an older `bay` does not drop a
-  newer setting. The existing file is parsed and validated first, and a missing
+  Settings this version does not recognise are re-serialised after the
+  documented scalar settings and before any `project_library` tables, so they
+  stay top-level and updating with an older `bay` does not drop a newer
+  setting. The existing file is parsed and validated first, and a missing
   file is an error pointing at `bay config init`.
 - `update --print` prints the updated configuration instead of writing it.
   `--print --json` reports an object whose `config` field is that text as a

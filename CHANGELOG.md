@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented place, including a value that equals its default, while
   `project_library` order and entry fields are kept. Custom comments are
   replaced by the template; settings the running version does not recognise
-  are re-serialised and appended after the documented settings. The existing
+  are re-serialised after the documented scalar settings and before any
+  `project_library` tables so they remain top-level. The existing
   file is parsed and validated before any output, and its permissions are kept
   when it is replaced atomically. `--print` prints the updated configuration
   instead of writing it, and with `--json` the rendered text is returned in a

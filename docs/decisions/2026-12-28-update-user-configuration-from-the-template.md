@@ -57,8 +57,9 @@ parses the existing file, validates it through the normal loading rules, and
 writes every named setting into its documented place as an active line,
 including values equal to defaults. Path settings keep their written form so a
 leading `~` is preserved, and `project_library` entries keep their order and
-fields. Settings the template does not recognise are re-serialised and appended
-after the documented settings under a comment. Custom comments are replaced.
+fields. Settings the template does not recognise are re-serialised after the
+documented scalar settings and before any `project_library` tables, so they
+stay top-level, under a comment. Custom comments are replaced.
 
 The existing file must exist and be valid; a missing file points at
 `bay config init`, and validation completes before any output or write. A
@@ -74,7 +75,7 @@ Without `--print`, `--json` reports the written `path`.
 - Updating brings a file's documentation up to the current template without
   touching the values a person configured or the library search order.
 - A newer setting survives an update run by an older `bay`, because unknown
-  settings are appended rather than dropped.
+  settings are kept rather than dropped.
 - Custom comments are lost on update, and unknown settings are rendered rather
   than preserved byte for byte. `--print` and `--output-file` give a way to
   inspect or redirect the result, including for a symlinked configuration.

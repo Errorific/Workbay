@@ -23,7 +23,8 @@ which is a directory that later commands archive.
 TOML. Unknown settings are ignored, so a configuration file written for a
 newer `bay` still loads in an older one. `bay config update` keeps those
 unknown settings when it rewrites the file, re-serialised after the documented
-settings, so updating with an older `bay` does not drop a newer setting. Every
+scalar settings and before any `project_library` tables, so updating with an
+older `bay` does not drop a newer setting. Every
 setting is optional and every setting has a default, so an empty file and a
 missing file both load a usable configuration.
 
@@ -345,8 +346,9 @@ including a setting whose value equals its default, because writing a setting
 is what marks it as set. A path setting keeps the spelling the file used, such
 as a leading `~`, rather than the expanded path. `project_library` entries keep
 their order and any fields they carry. Settings the current version does not
-recognise are re-serialised and appended after the documented settings under a
-comment explaining that they are kept. Custom comments and formatting from the
+recognise are re-serialised after the documented scalar settings and before
+any `project_library` tables, so they stay top-level, under a comment explaining
+that they are kept. Custom comments and formatting from the
 existing file are deliberately replaced by the template.
 
 The existing file is parsed and validated before anything is printed or

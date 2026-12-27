@@ -1164,3 +1164,5 @@ fn negative_or_non_integer_library_update_counts_are_rejected_by_toml() {
         );
     }
 }
+
+mod config_update;

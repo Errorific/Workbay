@@ -1,6 +1,6 @@
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -140,9 +140,9 @@ fn write_config(path: &Path, text: &str) -> Result<(), Error> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let temp = temp_path(path);
+    let (temp, file) = create_temp(path)?;
 
-    let result = replace_file(path, &temp, text, permissions, parent);
+    let result = replace_file(path, &temp, file, text, permissions, parent);
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -178,16 +178,45 @@ fn existing_permissions(path: &Path) -> Result<Option<fs::Permissions>, Error> {
     }
 }
 
-fn temp_path(path: &Path) -> PathBuf {
+/// A candidate temporary path for `path`. It includes the process id and an
+/// attempt number so concurrent updates do not share a file.
+pub(super) fn temp_path(path: &Path, attempt: u32) -> PathBuf {
     let mut name = OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
-    name.push(".tmp");
+    name.push(format!(".{}.{}.tmp", std::process::id(), attempt));
     path.with_file_name(name)
+}
+
+/// Creates a new temporary sibling without following an existing symlink or
+/// sharing an existing file.
+pub(super) fn create_temp(path: &Path) -> Result<(PathBuf, File), Error> {
+    for attempt in 0..100 {
+        let temp = temp_path(path, attempt);
+        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(source) => {
+                return Err(Error::WriteConfig {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        }
+    }
+
+    Err(Error::WriteConfig {
+        path: path.to_path_buf(),
+        source: io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not create a unique temporary file",
+        ),
+    })
 }
 
 fn replace_file(
     path: &Path,
     temp: &Path,
+    mut file: File,
     text: &str,
     permissions: Option<fs::Permissions>,
     parent: &Path,
@@ -197,7 +226,6 @@ fn replace_file(
         source,
     };
 
-    let mut file = File::create(temp).map_err(write_error)?;
     if let Some(permissions) = permissions {
         file.set_permissions(permissions).map_err(write_error)?;
     }
@@ -208,5 +236,9 @@ fn replace_file(
 
     File::open(parent)
         .and_then(|directory| directory.sync_all())
-        .map_err(write_error)
+        .map_err(|source| Error::SyncConfigDirectory {
+            path: path.to_path_buf(),
+            directory: parent.to_path_buf(),
+            source,
+        })
 }

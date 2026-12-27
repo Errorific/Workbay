@@ -415,3 +415,42 @@ fn config_update_reports_a_missing_configuration_directory() {
         "bay: cannot locate the configuration file: set HOME or an absolute XDG_CONFIG_HOME\n"
     );
 }
+
+#[test]
+fn config_update_keeps_unknown_top_level_settings_out_of_library_tables() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(
+        directory.path(),
+        "future_setting = true\nextra = 1\n[future]\nlevel = 2\n[[project_library]]\npath = \"~/src\"\nextra = 7\n",
+    );
+
+    success(&run_in(directory.path(), &["config", "update"]));
+
+    let updated = fs::read_to_string(config_path(directory.path())).expect("reads config");
+    let table: toml::Table =
+        toml::from_str(&updated).expect("the updated config is not valid TOML");
+    assert_eq!(
+        table.get("future_setting"),
+        Some(&toml::Value::Boolean(true))
+    );
+    assert_eq!(table.get("extra"), Some(&toml::Value::Integer(1)));
+    assert_eq!(
+        table
+            .get("future")
+            .and_then(toml::Value::as_table)
+            .and_then(|future| future.get("level")),
+        Some(&toml::Value::Integer(2))
+    );
+
+    let libraries = table
+        .get("project_library")
+        .and_then(toml::Value::as_array)
+        .expect("project_library is an array");
+    assert_eq!(libraries.len(), 1);
+    let library = libraries[0].as_table().expect("a library entry is a table");
+    assert_eq!(
+        library.get("path").and_then(toml::Value::as_str),
+        Some("~/src")
+    );
+    assert_eq!(library.get("extra"), Some(&toml::Value::Integer(7)));
+}
