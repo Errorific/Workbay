@@ -90,7 +90,8 @@ record.
 | 2026-12-20 | [Split setup and maintenance guidance into a guide-only skill](2026-12-20-split-setup-and-maintenance-guidance-into-a-guide-only-skill.md) | Accepted |
 | 2026-12-20 | [Prune archived bays by the manifest archive date](2026-12-20-prune-archived-bays-by-the-manifest-archive-date.md) | Accepted |
 | 2026-12-21 | [Copy added projects from the remote default branch](2026-12-21-copy-added-projects-from-the-remote-default-branch.md) | Accepted |
-| 2026-12-21 | [Update project libraries from their remotes](2026-12-21-update-project-libraries-from-their-remotes.md) | Accepted |
+| 2026-12-21 | [Update project libraries from their remotes](2026-12-21-update-project-libraries-from-their-remotes.md) | Accepted, narrowed by [Update project libraries in parallel with a failure threshold](2026-12-27-update-project-libraries-in-parallel-with-a-failure-threshold.md) |
 | 2026-12-26 | [Target a defaulted bay with an option](2026-12-26-target-a-defaulted-bay-with-an-option.md) | Accepted |
 | 2026-12-26 | [Record bay purpose as a summary and description](2026-12-26-record-bay-purpose-as-summary-and-description.md) | Accepted |
 | 2026-12-26 | [Serialize manifest writes with a sidecar lock](2026-12-26-serialize-manifest-writes-with-a-sidecar-lock.md) | Accepted |
+| 2026-12-27 | [Update project libraries in parallel with a failure threshold](2026-12-27-update-project-libraries-in-parallel-with-a-failure-threshold.md) | Accepted |

@@ -28,7 +28,7 @@ fn config_show_reports_an_absent_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             path.display(),
             workbays_root(directory.path()).display(),
             directory.path().display()
@@ -92,6 +92,8 @@ fn config_show_reports_the_resolved_file_as_json() {
                 "workbays_root": workbays_root(directory.path()),
                 "archive_retention_days": 30,
                 "project_library": [],
+                "library_update_threads": 5,
+                "library_update_failure_threshold": 4,
                 "cd_after_create": false,
                 "cd_after_restore": false,
                 "cd_after_close": true,
@@ -112,7 +114,7 @@ fn config_show_reports_a_present_file() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {}\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "config file: {}\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             path.display(),
             workbays_root(directory.path()).display(),
             directory.path().display()
@@ -131,6 +133,8 @@ fn config_show_reports_a_present_file() {
                 "workbays_root": workbays_root(directory.path()),
                 "archive_retention_days": 30,
                 "project_library": [],
+                "library_update_threads": 5,
+                "library_update_failure_threshold": 4,
                 "cd_after_create": false,
                 "cd_after_restore": false,
                 "cd_after_close": true,
@@ -150,7 +154,7 @@ fn config_show_reports_a_configured_root() {
 
     assert!(
         stdout.ends_with(&format!(
-            "workbays_root (set): /mnt/workbays\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "workbays_root (set): /mnt/workbays\narchive_retention_days (default): 30\nproject_library (default): (none)\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             directory.path().display()
         )),
         "unexpected stdout: {stdout}"
@@ -167,7 +171,7 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
     assert_eq!(
         stdout,
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\ncheck_installed_skills (default): true\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): ~/workbays (unexpanded: HOME is not set to an absolute path)\narchive_retention_days (default): 30\nproject_library (default): (none)\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): ~ (unexpanded: HOME is not set to an absolute path)\ncheck_installed_skills (default): true\n",
             path.display()
         )
     );
@@ -187,6 +191,8 @@ fn config_show_without_home_reports_the_default_root_unexpanded() {
                 "workbays_root": "~/workbays",
                 "archive_retention_days": 30,
                 "project_library": [],
+                "library_update_threads": 5,
+                "library_update_failure_threshold": 4,
                 "cd_after_create": false,
                 "cd_after_restore": false,
                 "cd_after_close": true,
@@ -211,7 +217,7 @@ fn config_show_falls_back_to_the_home_directory() {
     assert_eq!(
         success(&output),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): {}\narchive_retention_days (default): 30\nproject_library (default): (none)\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): {}\ncheck_installed_skills (default): true\n",
             directory
                 .path()
                 .join(".config")
@@ -375,5 +381,84 @@ fn config_init_documents_archive_retention() {
     assert!(
         seeded.contains("How many days bay prune keeps archived bays"),
         "the seeded file does not explain the setting: {seeded}"
+    );
+}
+
+#[test]
+fn config_show_reports_library_update_settings_in_both_forms() {
+    let directory = TempDir::new().expect("temp dir");
+    write_config(
+        directory.path(),
+        "library_update_threads = 2\nlibrary_update_failure_threshold = 3\n",
+    );
+
+    let stdout = success(&run_in(directory.path(), &["config", "show"]));
+    assert!(
+        stdout.contains(
+            "library_update_threads (set): 2\nlibrary_update_failure_threshold (set): 3\n"
+        ),
+        "unexpected stdout: {stdout}"
+    );
+
+    let stdout = success(&run_in(directory.path(), &["config", "show", "--json"]));
+    let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
+    assert_eq!(
+        value["set"],
+        serde_json::json!(["library_update_threads", "library_update_failure_threshold"])
+    );
+    assert_eq!(
+        value["config"]["library_update_threads"],
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        value["config"]["library_update_failure_threshold"],
+        serde_json::json!(3)
+    );
+}
+
+#[test]
+fn config_show_rejects_invalid_library_update_counts() {
+    for (setting, message) in [
+        (
+            "library_update_threads",
+            "bay: library_update_threads must be a positive integer\n",
+        ),
+        (
+            "library_update_failure_threshold",
+            "bay: library_update_failure_threshold must be a positive integer\n",
+        ),
+    ] {
+        let directory = TempDir::new().expect("temp dir");
+        write_config(directory.path(), &format!("{setting} = 0\n"));
+
+        let stderr = failure(&run_in(directory.path(), &["config", "show"]));
+
+        assert_eq!(stderr, message);
+    }
+}
+
+#[test]
+fn config_init_documents_library_update_settings() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = config_path(directory.path());
+
+    success(&run_in(directory.path(), &["config", "init"]));
+
+    let seeded = fs::read_to_string(&path).expect("config file was not created");
+    assert!(
+        seeded.contains("# library_update_threads = 5\n"),
+        "unexpected seeded content: {seeded}"
+    );
+    assert!(
+        seeded.contains("# library_update_failure_threshold = 4\n"),
+        "unexpected seeded content: {seeded}"
+    );
+    assert!(
+        seeded.contains("--threads overrides it for one run"),
+        "the seeded file does not explain the threads override: {seeded}"
+    );
+    assert!(
+        seeded.contains("--continue-on-failure disables the abort for one run"),
+        "the seeded file does not explain continue-on-failure: {seeded}"
     );
 }

@@ -8,6 +8,9 @@ use crate::git;
 use super::checkout::{default_branch, has_branch, run_hookless};
 use super::{HOOKS_DISABLED, busy_marker, list};
 
+mod pool;
+use pool::collect_updates;
+
 /// How a project ended up when updating the project libraries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateStatus {
@@ -50,11 +53,26 @@ pub struct ProjectUpdate {
     pub reason: Option<String>,
 }
 
-/// The results of updating every project in the selected libraries.
+/// Limits on how a library update runs.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateOptions {
+    /// How many projects to update at once.
+    pub threads: usize,
+    /// How many failed projects trigger stopping fresh starts.
+    pub failure_threshold: usize,
+    /// Whether to keep starting projects after the failure threshold.
+    pub continue_on_failure: bool,
+}
+
+/// The results of updating every touched project in the selected libraries.
 #[derive(Debug)]
 pub struct UpdateReport {
-    /// Every project found, in the order it was updated.
+    /// Every touched project, in discovery order.
     pub projects: Vec<ProjectUpdate>,
+    /// Whether the run reached the failure threshold and stopped scheduling.
+    pub aborted: bool,
+    /// How many discovered projects were never started.
+    pub not_attempted: usize,
 }
 
 impl ProjectUpdate {
@@ -143,8 +161,20 @@ impl UpdateReport {
         }
 
         #[derive(Serialize)]
+        struct FailedProjectView<'a> {
+            name: &'a str,
+            path: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            reason: Option<&'a str>,
+        }
+
+        #[derive(Serialize)]
         struct View<'a> {
             projects: Vec<ProjectView<'a>>,
+            failed_count: usize,
+            failed_projects: Vec<FailedProjectView<'a>>,
+            aborted: bool,
+            not_attempted: usize,
         }
 
         let projects = self
@@ -159,7 +189,26 @@ impl UpdateReport {
             })
             .collect();
 
-        Ok(serde_json::to_string_pretty(&View { projects })?)
+        let failed_projects: Vec<FailedProjectView<'_>> = self
+            .projects
+            .iter()
+            .filter(|project| project.status == UpdateStatus::Failed)
+            .map(|project| FailedProjectView {
+                name: &project.name,
+                path: project.path.to_string_lossy().into_owned(),
+                reason: project.reason.as_deref(),
+            })
+            .collect();
+
+        let view = View {
+            projects,
+            failed_count: failed_projects.len(),
+            failed_projects,
+            aborted: self.aborted,
+            not_attempted: self.not_attempted,
+        };
+
+        Ok(serde_json::to_string_pretty(&view)?)
     }
 }
 
@@ -174,19 +223,42 @@ impl UpdateReport {
 /// it is not checked out, or when it is checked out, clean, and on that branch.
 /// A checkout that is busy, dirty, ahead, or diverged keeps its branch and the
 /// fetch stands.
-pub fn update<F>(libraries: &[PathBuf], mut on_result: F) -> Result<UpdateReport, Error>
+///
+/// Up to `options.threads` projects are updated at once. `on_result` is called
+/// on the calling thread as each project finishes. Once the cumulative failure
+/// count reaches `options.failure_threshold`, no fresh projects start unless
+/// `options.continue_on_failure` is set; in-flight projects finish and report.
+pub fn update<F>(
+    libraries: &[PathBuf],
+    options: UpdateOptions,
+    mut on_result: F,
+) -> Result<UpdateReport, Error>
 where
     F: FnMut(&ProjectUpdate),
 {
     let listing = list(libraries)?;
-    let mut projects = Vec::with_capacity(listing.projects.len());
-    for discovered in &listing.projects {
-        let result = update_project(&discovered.name, &discovered.path);
-        on_result(&result);
-        projects.push(result);
+    let discovered = listing.projects;
+    if discovered.is_empty() {
+        return Ok(UpdateReport {
+            projects: Vec::new(),
+            aborted: false,
+            not_attempted: 0,
+        });
     }
 
-    Ok(UpdateReport { projects })
+    let outcome = collect_updates(&discovered, options, &mut on_result);
+    let not_attempted = outcome
+        .results
+        .iter()
+        .filter(|result| result.is_none())
+        .count();
+    let projects = outcome.results.into_iter().flatten().collect();
+
+    Ok(UpdateReport {
+        projects,
+        aborted: outcome.stopped,
+        not_attempted,
+    })
 }
 
 /// Updates one project, reporting what happened instead of failing the run.

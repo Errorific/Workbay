@@ -140,7 +140,7 @@ The initial command set:
 | `bay create [slug] [--summary <text>] [--description <text>] [--cd\|--no-cd]` | Create a bay, its manifest, and its agent instructions |
 | `bay add <url\|name> [--bay <slug>]` | Add a project to a bay, by URL or from a project library |
 | `bay projects` | List the projects in the configured project libraries |
-| `bay libraries update [--library <path>]` | Fetch and fast-forward projects in the configured project libraries |
+| `bay libraries update [--library <path>] [--threads <N>] [--continue-on-failure]` | Fetch and fast-forward projects in the configured project libraries |
 | `bay list [--archived]` | List the bays in the workbays root, or the archived bays |
 | `bay summary [set\|clear] [--bay <slug>]` | Read or update a bay's short single-line summary |
 | `bay description [set\|clear] [--bay <slug>]` | Read or update a bay's longer description |
@@ -168,9 +168,10 @@ lists the checkouts in the configured project libraries, so a project name for
 `bay add` can be found without listing those directories by hand. `bay add`
 either clones from the URL it is given or copies a checkout from a project
 library, starting from the project's fetched remote default when one exists.
-`bay libraries update` refreshes those libraries by fetching every project and
-fast-forwarding its default branch when safe. Running a project's setup is not
-implemented yet. `bay status` reports the bay it targets, its manifest, and what
+`bay libraries update` refreshes those libraries in parallel by fetching each
+project it attempts and fast-forwarding its default branch when safe, stopping
+fresh starts at the failure threshold unless told to continue. Running a
+project's setup is not implemented yet. `bay status` reports the bay it targets, its manifest, and what
 each of its projects holds that exists nowhere else: uncommitted and untracked
 files, stashes, branches with commits on no remote, a detached `HEAD`, and a
 project with no remote to push to or one git cannot inspect. Files in the bay
@@ -234,7 +235,9 @@ library. Only the immediate children of each configured library are searched.
 lives. Rows are ordered by name and then by library order, so the row `bay add`
 uses comes first. A later library's checkout with the same name stays in the
 listing, marked as shadowed by the earlier path. Entries that are not checkouts
-of their own are left out, and missing libraries are skipped:
+of their own are left out, missing libraries are skipped, and a library
+directory configured more than once, including through a symlink alias, is
+read once at its first configured path:
 
 ```console
 $ bay projects
@@ -246,12 +249,16 @@ $ bay projects
 3 projects
 ```
 
-`bay libraries update` refreshes those checkouts. Each project with an `origin`
-is fetched, and its local default branch is fast-forwarded when safe, including
-checkouts shadowed by an earlier library. A checkout that is busy, dirty, ahead,
-or diverged is left on its branch after the fetch and reported with the reason.
+`bay libraries update` refreshes those checkouts in parallel, updating at most
+`library_update_threads` projects at once (5 by default). Each started project
+with an `origin` is fetched, and its local default branch is fast-forwarded
+when safe, including checkouts shadowed by an earlier library. A checkout that
+is busy, dirty, ahead, or diverged is left on its branch after the fetch and
+reported with the reason. A library directory configured more than once,
+including through a symlink alias, is read once at its first configured path.
 `--library <path>` restricts the run to one configured library and can be
-repeated; a leading `~` expands and an unconfigured path is an error:
+repeated; a leading `~` expands and an unconfigured path is an error.
+`--threads <N>` overrides the thread count for one run:
 
 ```console
 $ bay libraries update
@@ -262,9 +269,16 @@ $ bay libraries update
 4 projects: 1 updated, 1 up to date, 1 fetched only, 1 skipped
 ```
 
-A project failure does not stop the run: the report is printed and the command
-exits nonzero after it. `--json` reports the same results for tools. Update is
-the only command that writes to a library.
+A project failure does not stop the rest by itself: the report is printed and
+the command exits nonzero after it. After `library_update_failure_threshold`
+failed projects (4 by default), update stops starting new projects, lets
+in-flight projects finish, reports the threshold reached and the untouched
+count on stderr, and exits nonzero. The summary and JSON failure count keep the
+actual failed touched projects, which in-flight work can raise above the
+threshold. `--continue-on-failure` attempts every project instead. `--json`
+reports the touched projects in discovery order, the failure count and failure
+details, whether the run aborted, and how many projects were not attempted.
+Update is the only command that writes to a library.
 
 Listing the bays takes no name. The `@` marks the bay the working directory is
 in, the date is when the bay was created, and Summary shows the bay's summary
@@ -448,9 +462,14 @@ User settings live in `$XDG_CONFIG_HOME/workbay/config.toml`, falling back to
 `~/.config/workbay/config.toml` when it is unset or not an absolute path.
 `workbays_root` sets the directory that holds bays and defaults to
 `~/workbays`, and `archive_retention_days` sets how many days `bay prune` keeps
-archived bays, defaulting to 30. `cd_after_create` makes `bay create` move the
-shell into the new bay and `cd_after_restore` makes `bay restore` do the same
-for the restored bay; both default to `false`. `cd_after_close` makes `bay close` move the shell
+archived bays, defaulting to 30. `library_update_threads` sets how many projects
+`bay libraries update` works on at once and defaults to 5, while
+`library_update_failure_threshold` sets how many failed projects stop new
+projects from starting and defaults to 4; both must be positive integers, and
+`--threads` and `--continue-on-failure` override their behavior for one run.
+`cd_after_create` makes `bay create` move the shell into the new bay and
+`cd_after_restore` makes `bay restore` do the same for the restored bay; both
+default to `false`. `cd_after_close` makes `bay close` move the shell
 out of a bay it archived from under it, which defaults to `true`, and
 `cd_after_close_target` names the directory it moves to, which defaults to `~`.
 `check_installed_skills` decides whether `bay create` checks the installed skill

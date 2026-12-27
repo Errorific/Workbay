@@ -265,7 +265,7 @@ fn describe_names_the_resolved_root_and_an_empty_library() {
     assert_eq!(
         resolved.describe(),
         format!(
-            "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\narchive_retention_days (default): 30\nproject_library (default): (none)\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
+            "config file: {} (not found, using defaults)\nworkbays_root (default): /home/woba/workbays\narchive_retention_days (default): 30\nproject_library (default): (none)\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
             path.display()
         )
     );
@@ -320,6 +320,8 @@ fn seeded_file_loads_without_error() {
     );
     assert!(TEMPLATE.contains("workbays_root"));
     assert!(TEMPLATE.contains("archive_retention_days"));
+    assert!(TEMPLATE.contains("library_update_threads"));
+    assert!(TEMPLATE.contains("library_update_failure_threshold"));
     assert!(TEMPLATE.contains("[[project_library]]"));
     assert!(TEMPLATE.contains("cd_after_create"));
     assert!(TEMPLATE.contains("cd_after_restore"));
@@ -333,7 +335,7 @@ fn seeded_file_loads_without_error() {
     assert_eq!(
         resolved.to_json().expect("renders"),
         format!(
-            "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"archive_retention_days\": 30,\n    \"project_library\": [],\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\",\n    \"check_installed_skills\": true\n  }}\n}}",
+            "{{\n  \"path\": \"{}\",\n  \"present\": true,\n  \"set\": [],\n  \"config\": {{\n    \"workbays_root\": \"/home/woba/workbays\",\n    \"archive_retention_days\": 30,\n    \"project_library\": [],\n    \"library_update_threads\": 5,\n    \"library_update_failure_threshold\": 4,\n    \"cd_after_create\": false,\n    \"cd_after_restore\": false,\n    \"cd_after_close\": true,\n    \"cd_after_close_target\": \"/home/woba\",\n    \"check_installed_skills\": true\n  }}\n}}",
             path.display()
         )
     );
@@ -381,6 +383,8 @@ fn every_example_in_the_seeded_file_is_read_as_the_setting_it_documents() {
     for example in [
         "workbays_root = \"~/workbays\"",
         "archive_retention_days = 30",
+        "library_update_threads = 5",
+        "library_update_failure_threshold = 4",
         "cd_after_create = true",
         "cd_after_restore = true",
         "cd_after_close = false",
@@ -404,6 +408,14 @@ fn every_example_in_the_seeded_file_is_read_as_the_setting_it_documents() {
     // rather than fallen back to from a key in the wrong table.
     assert!(resolved.config.is_set(Setting::ArchiveRetentionDays));
     assert_eq!(resolved.config.archive_retention_days(), 30);
+    assert!(resolved.config.is_set(Setting::LibraryUpdateThreads));
+    assert_eq!(resolved.config.library_update_threads(), 5);
+    assert!(
+        resolved
+            .config
+            .is_set(Setting::LibraryUpdateFailureThreshold)
+    );
+    assert_eq!(resolved.config.library_update_failure_threshold(), 4);
     assert!(resolved.config.cd_after_create());
     assert!(resolved.config.cd_after_restore());
     assert_eq!(
@@ -434,6 +446,8 @@ fn json_output_replaces_paths_that_are_not_text() {
             workbays_root: PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bays")),
             archive_retention_days: 30,
             project_library: vec![PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff/src"))],
+            library_update_threads: 5,
+            library_update_failure_threshold: 4,
             cd_after_create: false,
             cd_after_restore: false,
             cd_after_close: true,
@@ -570,7 +584,7 @@ fn describe_lists_the_library_in_order() {
     assert_eq!(
         resolved.describe(),
         format!(
-            "config file: {}\nworkbays_root (default): /home/woba/workbays\narchive_retention_days (default): 30\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
+            "config file: {}\nworkbays_root (default): /home/woba/workbays\narchive_retention_days (default): 30\nproject_library (set):\n  - /mnt/first\n  - /home/woba/second\nlibrary_update_threads (default): 5\nlibrary_update_failure_threshold (default): 4\ncd_after_create (default): false\ncd_after_restore (default): false\ncd_after_close (default): true\ncd_after_close_target (default): /home/woba\ncheck_installed_skills (default): true",
             path.display()
         )
     );
@@ -1038,4 +1052,114 @@ fn an_emptied_library_is_reported_as_set() {
             .describe()
             .contains("\nproject_library (set): (none)\n")
     );
+}
+
+#[test]
+fn library_update_settings_default_to_five_threads_and_four_failures() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = path_in(directory.path());
+
+    let resolved = load_from(path, home()).expect("loads");
+
+    assert_eq!(resolved.config.library_update_threads(), 5);
+    assert!(!resolved.config.is_set(Setting::LibraryUpdateThreads));
+    assert_eq!(resolved.config.library_update_failure_threshold(), 4);
+    assert!(
+        !resolved
+            .config
+            .is_set(Setting::LibraryUpdateFailureThreshold)
+    );
+}
+
+#[test]
+fn configured_library_update_settings_are_reported_by_both_forms() {
+    let directory = TempDir::new().expect("temp dir");
+    let path = path_in(directory.path());
+    write_config(
+        &path,
+        "library_update_threads = 2\nlibrary_update_failure_threshold = 3\n",
+    );
+
+    let resolved = load_from(path, home()).expect("loads");
+
+    assert_eq!(resolved.config.library_update_threads(), 2);
+    assert_eq!(resolved.config.library_update_failure_threshold(), 3);
+    assert!(resolved.config.is_set(Setting::LibraryUpdateThreads));
+    assert!(
+        resolved
+            .config
+            .is_set(Setting::LibraryUpdateFailureThreshold)
+    );
+    let described = resolved.describe();
+    assert!(
+        described.contains("\nlibrary_update_threads (set): 2\n"),
+        "{described}"
+    );
+    assert!(
+        described.contains("\nlibrary_update_failure_threshold (set): 3\n"),
+        "{described}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&resolved.to_json().expect("renders")).expect("parses");
+    assert_eq!(
+        value["set"],
+        serde_json::json!(["library_update_threads", "library_update_failure_threshold"])
+    );
+    assert_eq!(
+        value["config"]["library_update_threads"],
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        value["config"]["library_update_failure_threshold"],
+        serde_json::json!(3)
+    );
+}
+
+#[test]
+fn zero_library_update_counts_are_rejected_naming_the_setting() {
+    for (setting, name) in [
+        ("library_update_threads", LIBRARY_UPDATE_THREADS_SETTING),
+        (
+            "library_update_failure_threshold",
+            LIBRARY_UPDATE_FAILURE_THRESHOLD_SETTING,
+        ),
+    ] {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, &format!("{setting} = 0\n"));
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(matches!(
+            error,
+            Error::SettingNotPositive { setting: reported } if reported == name
+        ));
+        assert_eq!(
+            error.to_string(),
+            format!("{name} must be a positive integer")
+        );
+    }
+}
+
+#[test]
+fn negative_or_non_integer_library_update_counts_are_rejected_by_toml() {
+    for text in [
+        "library_update_threads = -1\n",
+        "library_update_threads = \"two\"\n",
+        "library_update_threads = 1.5\n",
+        "library_update_failure_threshold = -1\n",
+        "library_update_failure_threshold = \"four\"\n",
+        "library_update_failure_threshold = 1.5\n",
+    ] {
+        let directory = TempDir::new().expect("temp dir");
+        let path = path_in(directory.path());
+        write_config(&path, text);
+
+        let error = load_from(path, home()).expect_err("fails");
+
+        assert!(
+            matches!(error, Error::ParseConfig { .. }),
+            "{text:?} did not fail TOML parsing: {error}"
+        );
+    }
 }

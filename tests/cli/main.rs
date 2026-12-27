@@ -5,6 +5,7 @@ mod close;
 mod config;
 mod create;
 mod libraries;
+mod library_update_parallel;
 mod list;
 mod projects;
 mod prune;

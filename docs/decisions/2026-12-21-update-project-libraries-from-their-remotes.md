@@ -5,6 +5,7 @@ status: accepted
 references:
   - 2026-11-25-add-projects-by-name-from-project-libraries.md
   - 2026-12-21-copy-added-projects-from-the-remote-default-branch.md
+  - 2026-12-27-update-project-libraries-in-parallel-with-a-failure-threshold.md
   - ../design/bays.md
 superseded_by: null
 ---
@@ -81,7 +82,7 @@ along with all other projects before the command exits nonzero. Fetched-only,
 up-to-date, and skipped results are reported but do not fail the run. The
 command syntax, per-project conditions, statuses, output, and JSON fields are
 specified in
-[the bay design](../design/bays.md#bay-libraries-update---library-path).
+[the bay design](../design/bays.md#bay-libraries-update---library-path---threads-n---continue-on-failure).
 
 ## Consequences
 

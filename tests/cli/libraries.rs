@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use tempfile::TempDir;
 
@@ -41,7 +42,11 @@ fn libraries_update_json_reports_each_project() {
                     "branch": "main",
                     "status": "up_to_date",
                 },
-            ]
+            ],
+            "failed_count": 0,
+            "failed_projects": [],
+            "aborted": false,
+            "not_attempted": 0,
         })
     );
 }
@@ -93,7 +98,11 @@ fn libraries_update_fetches_but_leaves_a_dirty_default_branch() {
                 "branch": "main",
                 "status": "fetched",
                 "reason": "the working tree has changes",
-            }]
+            }],
+            "failed_count": 0,
+            "failed_projects": [],
+            "aborted": false,
+            "not_attempted": 0,
         })
     );
 }
@@ -449,9 +458,10 @@ fn libraries_update_ignores_hooks_that_would_abort_git_operations() {
 
     let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
 
-    assert_eq!(
-        stdout,
-        "✓ alpha updated (main)\n✓ beta updated (main)\n2 projects: 2 updated\n"
+    assert_update_report(
+        &stdout,
+        &["✓ alpha updated (main)", "✓ beta updated (main)"],
+        "2 projects: 2 updated",
     );
     for (repository, remote) in [(&source, &remote), (&beta, &beta_remote)] {
         assert_eq!(
@@ -531,9 +541,14 @@ fn libraries_update_reports_ahead_busy_and_diverged_branches() {
 
     let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
 
-    assert_eq!(
-        stdout,
-        "- ahead fetched; main not updated: local main is ahead of origin/main\n- busy fetched; main not updated: the checkout is in the middle of an operation (index.lock)\n- diverged fetched; main not updated: local main has diverged from origin/main\n3 projects: 3 fetched only\n"
+    assert_update_report(
+        &stdout,
+        &[
+            "- ahead fetched; main not updated: local main is ahead of origin/main",
+            "- busy fetched; main not updated: the checkout is in the middle of an operation (index.lock)",
+            "- diverged fetched; main not updated: local main has diverged from origin/main",
+        ],
+        "3 projects: 3 fetched only",
     );
     assert_eq!(git_stdout(&busy, &["rev-parse", "main"]), busy_before);
     assert_eq!(
@@ -561,6 +576,35 @@ fn libraries_update_skips_a_project_without_an_origin() {
     );
 }
 
+fn assert_partial_failure_report(stdout: &str) {
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.pop(), Some("2 projects: 1 updated, 1 failed"));
+    assert_eq!(lines.len(), 2, "unexpected stdout: {stdout}");
+    assert!(lines.contains(&"✓ beta updated (main)"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("✗ alpha failed: ")),
+        "unexpected stdout: {stdout}"
+    );
+}
+
+fn assert_partial_failure_json(value: &serde_json::Value, alpha: &Path) {
+    assert_eq!(value["projects"][0]["status"], "failed");
+    assert_eq!(value["projects"][1]["status"], "up_to_date");
+    assert_eq!(value["failed_count"], serde_json::json!(1));
+    assert_eq!(
+        value["failed_projects"],
+        serde_json::json!([{
+            "name": "alpha",
+            "path": alpha,
+            "reason": value["projects"][0]["reason"],
+        }])
+    );
+    assert_eq!(value["aborted"], serde_json::json!(false));
+    assert_eq!(value["not_attempted"], serde_json::json!(0));
+}
+
 #[test]
 fn libraries_update_continues_after_a_fetch_failure_and_exits_nonzero() {
     let directory = TempDir::new().expect("temp dir");
@@ -583,11 +627,7 @@ fn libraries_update_continues_after_a_fetch_failure_and_exits_nonzero() {
     let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
     let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
     assert_eq!(stderr, "bay: update failed for 1 of 2 projects\n");
-    assert!(
-        stdout.starts_with("✗ alpha failed: "),
-        "unexpected stdout: {stdout}"
-    );
-    assert!(stdout.ends_with("✓ beta updated (main)\n2 projects: 1 updated, 1 failed\n"));
+    assert_partial_failure_report(&stdout);
     assert_eq!(
         git_stdout(&library.join("beta"), &["rev-parse", "main"]),
         git_stdout(&beta_remote, &["rev-parse", "refs/heads/main"])
@@ -599,8 +639,7 @@ fn libraries_update_continues_after_a_fetch_failure_and_exits_nonzero() {
     let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
     assert_eq!(stderr, "bay: update failed for 1 of 2 projects\n");
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(value["projects"][0]["status"], "failed");
-    assert_eq!(value["projects"][1]["status"], "up_to_date");
+    assert_partial_failure_json(&value, &alpha);
 }
 
 #[test]
@@ -615,7 +654,16 @@ fn libraries_update_reports_nothing_when_no_projects_are_configured() {
         &["libraries", "update", "--json"],
     ));
     let value: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is not JSON");
-    assert_eq!(value, serde_json::json!({"projects": []}));
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "projects": [],
+            "failed_count": 0,
+            "failed_projects": [],
+            "aborted": false,
+            "not_attempted": 0,
+        })
+    );
 }
 
 #[test]
@@ -714,9 +762,10 @@ fn libraries_update_filters_and_accepts_repeated_library_paths() {
             first_arg,
         ],
     ));
-    assert_eq!(
-        stdout,
-        "✓ alpha updated (main)\n✓ beta already up to date (main)\n2 projects: 1 updated, 1 up to date\n"
+    assert_update_report(
+        &stdout,
+        &["✓ alpha updated (main)", "✓ beta already up to date (main)"],
+        "2 projects: 1 updated, 1 up to date",
     );
 
     let stderr = failure(&run_in(
@@ -800,9 +849,10 @@ fn libraries_update_includes_shadowed_checkouts() {
 
     let stdout = success(&run_in(directory.path(), &["libraries", "update"]));
 
-    assert_eq!(
-        stdout,
-        "✓ alpha updated (main)\n✓ alpha updated (main)\n2 projects: 2 updated\n"
+    assert_update_report(
+        &stdout,
+        &["✓ alpha updated (main)", "✓ alpha updated (main)"],
+        "2 projects: 2 updated",
     );
     for (library, remote) in [(&first, &first_remote), (&second, &second_remote)] {
         assert_eq!(

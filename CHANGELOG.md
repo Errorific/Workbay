@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `bay libraries update` updates projects in parallel using at most
+  `library_update_threads` worker threads (default 5), which `--threads <N>`
+  overrides for one run. Project discovery stays sequential, a library
+  directory configured more than once, including through a symlink alias, is
+  read once at its first configured path, each distinct checkout is touched
+  once, human lines print as projects finish, and `--json` keeps `projects` in
+  discovery order. Both settings are reported by `bay config show` and
+  documented in the seeded configuration file; zero is rejected with an error
+  naming the setting.
+- `library_update_failure_threshold` (default 4) stops `bay libraries update`
+  from starting new projects once that many touched projects fail, while
+  in-flight projects finish and report. Touched results and the summary still
+  print, untouched projects are omitted, and the command exits nonzero with an
+  abort message naming the threshold reached and the number of projects not
+  attempted. In-flight failures can raise the actual failed touched count above
+  the threshold; the human summary and JSON keep that actual count.
+  `--continue-on-failure` disables the abort for one run. Every update report,
+  including `--json`, now carries `failed_count`, `failed_projects` (`name`,
+  `path`, and `reason` when present), `aborted`, and `not_attempted` alongside
+  the touched `projects`.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

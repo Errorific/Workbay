@@ -10,7 +10,7 @@ use super::commands::{
     add_project, change_directory, close_bay, create_bay, list_bays, prune_bays, restore_bay,
     run_config, run_libraries, run_shell, run_skills, show_projects, show_status,
 };
-use super::{TextField, handle_text_field, positive_days};
+use super::{TextField, handle_text_field, positive_days, positive_threads};
 
 /// The `bay` command line.
 #[derive(Debug, Parser)]
@@ -216,6 +216,14 @@ pub enum LibrariesCommand {
         /// Update only this configured project library, repeating for more
         #[arg(long, value_name = "PATH")]
         library: Vec<PathBuf>,
+        /// Update up to this many projects at once
+        ///
+        /// Overrides library_update_threads for this run.
+        #[arg(long, value_name = "N", value_parser = positive_threads)]
+        threads: Option<usize>,
+        /// Keep updating projects after reaching the failure threshold
+        #[arg(long)]
+        continue_on_failure: bool,
         /// Render the update report as JSON
         #[arg(long)]
         json: bool,

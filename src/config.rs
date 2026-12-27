@@ -39,6 +39,22 @@ const DEFAULT_ARCHIVE_RETENTION_DAYS: u64 = 30;
 /// written in errors.
 const PROJECT_LIBRARY_SETTING: &str = "project_library";
 
+/// Name of the setting that holds how many projects `bay libraries update`
+/// works on at once.
+const LIBRARY_UPDATE_THREADS_SETTING: &str = "library_update_threads";
+
+/// How many projects `bay libraries update` works on at once when
+/// `library_update_threads` is not set.
+const DEFAULT_LIBRARY_UPDATE_THREADS: usize = 5;
+
+/// Name of the setting that holds how many failed projects `bay libraries
+/// update` allows before it stops starting new ones.
+const LIBRARY_UPDATE_FAILURE_THRESHOLD_SETTING: &str = "library_update_failure_threshold";
+
+/// How many failed projects `bay libraries update` allows before stopping
+/// when `library_update_failure_threshold` is not set.
+const DEFAULT_LIBRARY_UPDATE_FAILURE_THRESHOLD: usize = 4;
+
 /// Name of the setting that moves the shell after `bay create`.
 const CD_AFTER_CREATE_SETTING: &str = "cd_after_create";
 
@@ -81,6 +97,15 @@ const TEMPLATE: &str = "\
 # How many days bay prune keeps archived bays. Defaults to 30. It must be a
 # positive whole number; --days overrides it for one run.
 # archive_retention_days = 30
+#
+# How many projects bay libraries update refreshes at once. Defaults to 5. It
+# must be a positive whole number; --threads overrides it for one run.
+# library_update_threads = 5
+#
+# How many failed projects bay libraries update allows before it stops starting
+# new projects. Defaults to 4. It must be a positive whole number;
+# --continue-on-failure disables the abort for one run.
+# library_update_failure_threshold = 4
 #
 # Whether bay create moves the shell into the new bay, which needs the shell
 # integration. Defaults to false, so the shell stays where it is. --cd and
@@ -139,6 +164,8 @@ pub struct Config {
     workbays_root: PathBuf,
     archive_retention_days: u64,
     project_library: Vec<PathBuf>,
+    library_update_threads: usize,
+    library_update_failure_threshold: usize,
     cd_after_create: bool,
     cd_after_restore: bool,
     cd_after_close: bool,
@@ -170,6 +197,21 @@ impl Config {
     /// A `--days` flag overrides it for one run.
     pub fn archive_retention_days(&self) -> u64 {
         self.archive_retention_days
+    }
+
+    /// How many projects `bay libraries update` works on at once.
+    ///
+    /// A `--threads` flag overrides it for one run.
+    pub fn library_update_threads(&self) -> usize {
+        self.library_update_threads
+    }
+
+    /// How many failed projects `bay libraries update` allows before it stops
+    /// starting new ones.
+    ///
+    /// A `--continue-on-failure` flag disables the abort for one run.
+    pub fn library_update_failure_threshold(&self) -> usize {
+        self.library_update_failure_threshold
     }
 
     /// Whether `bay create` moves the shell into the bay it created.
@@ -288,6 +330,8 @@ pub enum Setting {
     WorkbaysRoot,
     ArchiveRetentionDays,
     ProjectLibrary,
+    LibraryUpdateThreads,
+    LibraryUpdateFailureThreshold,
     CdAfterCreate,
     CdAfterRestore,
     CdAfterClose,
@@ -302,6 +346,8 @@ impl Setting {
             Self::WorkbaysRoot => WORKBAYS_ROOT_SETTING,
             Self::ArchiveRetentionDays => ARCHIVE_RETENTION_DAYS_SETTING,
             Self::ProjectLibrary => PROJECT_LIBRARY_SETTING,
+            Self::LibraryUpdateThreads => LIBRARY_UPDATE_THREADS_SETTING,
+            Self::LibraryUpdateFailureThreshold => LIBRARY_UPDATE_FAILURE_THRESHOLD_SETTING,
             Self::CdAfterCreate => CD_AFTER_CREATE_SETTING,
             Self::CdAfterRestore => CD_AFTER_RESTORE_SETTING,
             Self::CdAfterClose => CD_AFTER_CLOSE_SETTING,
@@ -312,10 +358,12 @@ impl Setting {
 }
 
 /// Every setting, in the order `bay config show` reports them.
-const SETTINGS: [Setting; 8] = [
+const SETTINGS: [Setting; 10] = [
     Setting::WorkbaysRoot,
     Setting::ArchiveRetentionDays,
     Setting::ProjectLibrary,
+    Setting::LibraryUpdateThreads,
+    Setting::LibraryUpdateFailureThreshold,
     Setting::CdAfterCreate,
     Setting::CdAfterRestore,
     Setting::CdAfterClose,
@@ -330,6 +378,8 @@ struct FileConfig {
     workbays_root: Option<PathBuf>,
     archive_retention_days: Option<u64>,
     project_library: Option<Vec<FileSource>>,
+    library_update_threads: Option<usize>,
+    library_update_failure_threshold: Option<usize>,
     cd_after_create: Option<bool>,
     cd_after_restore: Option<bool>,
     cd_after_close: Option<bool>,
@@ -374,6 +424,8 @@ impl Resolved {
             workbays_root: Cow<'a, str>,
             archive_retention_days: u64,
             project_library: Vec<Cow<'a, str>>,
+            library_update_threads: usize,
+            library_update_failure_threshold: usize,
             cd_after_create: bool,
             cd_after_restore: bool,
             cd_after_close: bool,
@@ -398,6 +450,8 @@ impl Resolved {
                     .iter()
                     .map(|path| path.to_string_lossy())
                     .collect(),
+                library_update_threads: self.config.library_update_threads,
+                library_update_failure_threshold: self.config.library_update_failure_threshold,
                 cd_after_create: self.config.cd_after_create,
                 cd_after_restore: self.config.cd_after_restore,
                 cd_after_close: self.config.cd_after_close,
@@ -441,6 +495,18 @@ impl Resolved {
                 Setting::ProjectLibrary => {
                     out.push_str(&format!("\n{label}:"));
                     self.describe_project_library(&mut out);
+                }
+                Setting::LibraryUpdateThreads => {
+                    out.push_str(&format!(
+                        "\n{label}: {}",
+                        self.config.library_update_threads
+                    ));
+                }
+                Setting::LibraryUpdateFailureThreshold => {
+                    out.push_str(&format!(
+                        "\n{label}: {}",
+                        self.config.library_update_failure_threshold
+                    ));
                 }
                 Setting::CdAfterCreate => {
                     out.push_str(&format!("\n{label}: {}", self.config.cd_after_create));

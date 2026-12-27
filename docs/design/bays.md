@@ -623,7 +623,7 @@ present only on a shadowed entry and holds the path of the earlier library's
 checkout that `bay add` uses. An empty listing is `{"projects": []}`. Fields may
 be added, so consumers must ignore keys they do not recognise.
 
-## `bay libraries update [--library <path>]`
+## `bay libraries update [--library <path>] [--threads <N>] [--continue-on-failure]`
 
 `bay libraries update` refreshes the projects in the configured project
 libraries. The name is plural because its default covers every configured
@@ -631,8 +631,12 @@ library. It is the only command that writes to a library. It discovers
 projects the same way `bay projects` does: immediate children that pass the
 same checkout check, ordered by name and then library order, including
 checkouts shadowed by an earlier library. Missing libraries are skipped and an
-unreadable library is an error. Projects are processed sequentially, in that
-order.
+unreadable library is an error. A library directory configured more than once,
+including through a symlink alias to the same physical directory, is read once
+at its first configured path, so each checkout is listed and updated once.
+Discovery is sequential. Updates run in parallel on a bounded worker pool of at
+most `library_update_threads` threads (default 5), touching each distinct
+checkout once.
 
 `--library <path>` restricts the run to configured libraries. The value accepts
 the same path syntax as a configuration path, so a leading `~` expands, and may
@@ -641,12 +645,17 @@ them in. A path that is not configured is an error rather than an empty run. No
 libraries configured, or none holding a project, reports
 `No projects in the configured project libraries`.
 
+`--threads <N>` overrides `library_update_threads` for one run and must be a
+positive integer. `--continue-on-failure` disables the failure threshold abort
+for one run.
+
 Each project is updated independently and contributes one result:
 
 - A project with no `origin` remote is skipped, because there is nothing to
   fetch from.
 - `origin` is always fetched first, before any branch is considered. A fetch
-  failure fails that project and the run continues with the rest.
+  failure fails that project and the run continues with the rest until the
+  failure threshold is reached.
 - The default branch is resolved the same way the copy for `bay add` resolves
   it. If `origin` has no ref for that branch, or the checkout has no local
   branch of that name, the fetch stands and the project is reported as fetched
@@ -672,9 +681,31 @@ not overwritten; a fast-forward that would collide with one is skipped as
 fetched only. A library whose projects carry local commits or a dirty default
 branch is therefore fetched without those local branches moving.
 
+### Failure threshold and abort
+
+A run counts cumulative touched projects whose status is `failed`.
+`updated`, `up_to_date`, `fetched`, and `skipped` are normal results and do not
+count. `library_update_failure_threshold` defaults to 4 and must be a positive
+whole number. When the failure count reaches the threshold, no fresh projects
+start, in-flight workers finish and report their results, and untouched
+projects are left out of `projects`. The same threshold behavior applies
+regardless of thread count. `--continue-on-failure` disables the abort for one
+run, so every project is attempted and failures use the existing exit behavior.
+
+An aborted run prints the touched project lines and summary, exits nonzero, and
+reports on stderr the threshold that triggered the abort and the number of
+projects not attempted, as in
+`bay: update aborted after 4 failures; 3 projects not attempted`.
+In-flight failures can raise the touched failed count above the threshold; the
+human summary and JSON `failed_count` keep the actual touched count. Untouched
+projects are not reported in `projects`. A run that is not aborted keeps the
+existing `bay: update failed for <failed> of <total> projects` error after a
+partial failure.
+
 ### Output
 
-One line reports each project as it finishes, followed by a summary:
+One line reports each touched project as it finishes, in completion order,
+followed by a summary whose counts cover touched projects:
 
 ```console
 $ bay libraries update
@@ -689,11 +720,13 @@ A skipped project names the reason (`no origin remote`), and a failed project
 names git's explanation. The summary counts projects in each result, omitting
 zero counts.
 
-A fetch or update failure does not stop the run: every project is reported,
-the report and summary are printed, and the command then exits nonzero with
-`bay: update failed for <failed> of <total> projects` on stderr. Updated, up to
-date, fetched-only, and skipped projects all exit 0. Configuration and argument
-errors, such as an unconfigured `--library` path, print nothing to stdout.
+A fetch or update failure does not stop the run by itself: touched projects are
+reported and the report and summary are printed before the command exits
+nonzero with `bay: update failed for <failed> of <total> projects` on stderr, or
+with the abort message above when the failure threshold stopped fresh starts.
+Updated, up to date, fetched-only, and skipped projects all exit 0.
+Configuration and argument errors, such as an unconfigured `--library` path,
+print nothing to stdout.
 
 ### JSON
 
@@ -721,18 +754,30 @@ errors, such as an unconfigured `--library` path, print nothing to stdout.
       "status": "skipped",
       "reason": "no origin remote"
     }
-  ]
+  ],
+  "failed_count": 0,
+  "failed_projects": [],
+  "aborted": false,
+  "not_attempted": 0
 }
 ```
 
-`name` is the project's directory name. `path` is the absolute checkout path,
-rendered lossily when it is not valid UTF-8. `branch` is present when the
-default branch was resolved. `status` is one of `updated`, `up_to_date`,
-`fetched`, `skipped`, or `failed`. `reason` is present for fetched, skipped,
-and failed projects. Fields may be added, so consumers must ignore keys they do
-not recognise. A partial failure still prints this report before the nonzero
-exit. See
-[Update project libraries from their remotes](../decisions/2026-12-21-update-project-libraries-from-their-remotes.md).
+`projects` holds touched projects in discovery order, name and then library
+order, even when human lines finish in another order. `name` is the project's
+directory name. `path` is the absolute checkout path, rendered lossily when it
+is not valid UTF-8. `branch` is present when the default branch was resolved.
+`status` is one of `updated`, `up_to_date`, `fetched`, `skipped`, or `failed`.
+`reason` is present for fetched, skipped, and failed projects. `failed_count`
+is the actual number of failed projects among touched ones, which in-flight
+workers can raise above the abort threshold, and `failed_projects` lists each
+with `name`, `path`, and `reason` when present. `aborted` says whether the run
+reached the failure threshold and stopped scheduling, and `not_attempted` is
+how many discovered projects were never started. All five fields are present
+on every update report, including an empty one. Fields may be added, so
+consumers must ignore keys they do not recognise. A partial failure still
+prints this report before the nonzero exit. See
+[Update project libraries from their remotes](../decisions/2026-12-21-update-project-libraries-from-their-remotes.md)
+and [Update project libraries in parallel with a failure threshold](../decisions/2026-12-27-update-project-libraries-in-parallel-with-a-failure-threshold.md).
 
 ## `bay list [--archived]`
 
@@ -1455,13 +1500,12 @@ These are deliberately absent until something needs them:
   have no names, and a shadowed checkout cannot be targeted for `bay add`.
 - **Project setup, and configured follow-up actions.** `bay add` copies from a
   project library, or clones from the URL it is given, and runs no setup.
-  `bay libraries update` refreshes library checkouts sequentially and runs no
+  `bay libraries update` refreshes library checkouts in parallel and runs no
   configured follow-up commands for projects that received an update, such as
-  a build or setup; that flow is deferred, as is updating libraries in
-  parallel. Libraries can still be maintained by other tooling, `bay add` reads
-  a library whether it is a working area kept by hand or a pristine one, and
-  running a project's setup is not implemented. Nothing about the project list
-  is stored in the manifest.
+  a build or setup; that flow is deferred. Libraries can still be maintained by
+  other tooling, `bay add` reads a library whether it is a working area kept by
+  hand or a pristine one, and running a project's setup is not implemented.
+  Nothing about the project list is stored in the manifest.
 - **Status scanning beyond projects.** `bay status` inspects the projects in a
   bay and nothing else, so it says nothing about files in the bay root or in a
   directory that holds no git checkout. Those are scratch space by assumption

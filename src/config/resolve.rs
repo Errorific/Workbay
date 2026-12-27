@@ -8,9 +8,10 @@ use crate::error::Error;
 
 use super::{
     APP_DIRECTORY, ARCHIVE_RETENTION_DAYS_SETTING, CD_AFTER_CLOSE_TARGET_SETTING, Config,
-    DEFAULT_ARCHIVE_RETENTION_DAYS, DEFAULT_CD_AFTER_CLOSE_TARGET, DEFAULT_WORKBAYS_ROOT,
-    FILE_NAME, FileConfig, PROJECT_LIBRARY_SETTING, Resolved, Setting, TEMPLATE,
-    WORKBAYS_ROOT_SETTING,
+    DEFAULT_ARCHIVE_RETENTION_DAYS, DEFAULT_CD_AFTER_CLOSE_TARGET,
+    DEFAULT_LIBRARY_UPDATE_FAILURE_THRESHOLD, DEFAULT_LIBRARY_UPDATE_THREADS,
+    DEFAULT_WORKBAYS_ROOT, FILE_NAME, FileConfig, PROJECT_LIBRARY_SETTING, Resolved, Setting,
+    TEMPLATE, WORKBAYS_ROOT_SETTING,
 };
 
 /// Interprets an environment variable as a directory.
@@ -82,10 +83,25 @@ fn resolve(file: FileConfig, home: Option<OsString>) -> Result<Config, Error> {
     };
     let cd_after_close_target = setting_path(target, CD_AFTER_CLOSE_TARGET_SETTING, home)?;
 
+    let library_update_threads = positive(
+        &mut set,
+        Setting::LibraryUpdateThreads,
+        file.library_update_threads,
+        DEFAULT_LIBRARY_UPDATE_THREADS,
+    )?;
+    let library_update_failure_threshold = positive(
+        &mut set,
+        Setting::LibraryUpdateFailureThreshold,
+        file.library_update_failure_threshold,
+        DEFAULT_LIBRARY_UPDATE_FAILURE_THRESHOLD,
+    )?;
+
     Ok(Config {
         workbays_root,
         archive_retention_days,
         project_library,
+        library_update_threads,
+        library_update_failure_threshold,
         cd_after_create: flag(
             &mut set,
             Setting::CdAfterCreate,
@@ -117,6 +133,26 @@ fn flag(set: &mut BTreeSet<Setting>, setting: Setting, value: Option<bool>, defa
     }
 
     value.unwrap_or(default)
+}
+
+/// Records a positive whole-number setting the file named, and returns its
+/// value. Zero is rejected, naming the setting.
+fn positive(
+    set: &mut BTreeSet<Setting>,
+    setting: Setting,
+    value: Option<usize>,
+    default: usize,
+) -> Result<usize, Error> {
+    match value {
+        Some(0) => Err(Error::SettingNotPositive {
+            setting: setting.name(),
+        }),
+        Some(value) => {
+            set.insert(setting);
+            Ok(value)
+        }
+        None => Ok(default),
+    }
 }
 
 /// Validates a path setting, expanding a leading `~` when the home directory

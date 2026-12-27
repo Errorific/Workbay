@@ -146,18 +146,33 @@ pub(super) fn show_projects(json: bool) -> Result<(), Error> {
 /// Runs `bay libraries`.
 pub(super) fn run_libraries(command: LibrariesCommand) -> Result<(), Error> {
     match command {
-        LibrariesCommand::Update { library, json } => update_libraries(library, json),
+        LibrariesCommand::Update {
+            library,
+            threads,
+            continue_on_failure,
+            json,
+        } => update_libraries(library, threads, continue_on_failure, json),
     }
 }
 
 /// Runs `bay libraries update`.
-fn update_libraries(library: Vec<PathBuf>, json: bool) -> Result<(), Error> {
+fn update_libraries(
+    library: Vec<PathBuf>,
+    threads: Option<usize>,
+    continue_on_failure: bool,
+    json: bool,
+) -> Result<(), Error> {
     let resolved = config::load()?;
     let configured = resolved.config.absolute_project_library()?;
     let libraries = select_libraries(configured, &library, env::var_os("HOME"))?;
+    let options = library::UpdateOptions {
+        threads: threads.unwrap_or_else(|| resolved.config.library_update_threads()),
+        failure_threshold: resolved.config.library_update_failure_threshold(),
+        continue_on_failure,
+    };
     let mut stdout = std::io::stdout().lock();
     let mut output_open = true;
-    let report = library::update(&libraries, |project| {
+    let report = library::update(&libraries, options, |project| {
         if !json && output_open && writeln!(stdout, "{}", project.describe()).is_err() {
             output_open = false;
         }
@@ -168,6 +183,13 @@ fn update_libraries(library: Vec<PathBuf>, json: bool) -> Result<(), Error> {
         let _ = writeln!(stdout, "{text}");
     } else if output_open {
         let _ = writeln!(stdout, "{}", report.describe());
+    }
+
+    if report.aborted {
+        return Err(Error::ProjectUpdateAborted {
+            threshold: options.failure_threshold,
+            not_attempted: report.not_attempted,
+        });
     }
 
     let failed = report.failed_count();
