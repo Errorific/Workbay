@@ -7,6 +7,9 @@ isolated directory that holds as many project checkouts as the task turns out
 to need. Agents work inside the bay, across all of its projects, without
 colliding with agents working on other tasks.
 
+> [!CAUTION]
+> This project is completely AI slop and only developed with my usage in mind. It's tested and I daily drive it, but I've never read the code and don't intend to.
+
 ## The Problem
 
 Tasks regularly don't belong to one obvious repository, and they often need to
