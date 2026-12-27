@@ -29,8 +29,8 @@ Start with these documents, each of which has a distinct responsibility:
 | `Cargo.toml`          | Package manifest and release profile     |
 | `rust-toolchain.toml` | Pinned Rust toolchain and components     |
 | `justfile`            | Project task recipes                     |
-| `mise.toml`           | Pinned `just` version                    |
-| `mise.lock`           | Locked `just` downloads and checksums    |
+| `mise.toml`           | Pinned `just` and `tokei` versions       |
+| `mise.lock`           | Locked tool downloads and checksums      |
 | `src/lib.rs`          | Library holding all `bay` logic          |
 | `src/main.rs`         | Thin entry point for the `bay` binary    |
 | `skills/`             | Stubs for the bundled agent skills       |
@@ -54,10 +54,10 @@ Start with these documents, each of which has a distinct responsibility:
 - [rustup](https://rustup.rs/). The toolchain version and the `rustfmt` and
   `clippy` components are pinned in `rust-toolchain.toml`, and rustup installs
   them automatically the first time you run `cargo` in the repository.
-- [mise](https://mise.jdx.dev/) to install the pinned `just` version. Run
-  `mise install` once in the repository; with mise's shell integration enabled,
-  `just` is then on your `PATH`. Without shell integration, run recipes from
-  the repository root through `mise exec -- just`.
+- [mise](https://mise.jdx.dev/) to install the pinned tools (`just` and
+  `tokei`). Run `mise install` once in the repository; with mise's shell
+  integration enabled, `just` is then on your `PATH`. Without shell integration,
+  run recipes from the repository root through `mise exec -- just`.
 - `git`
 
 ### Common Tasks

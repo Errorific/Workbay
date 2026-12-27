@@ -22,11 +22,18 @@ report="$(
 	awk -v production_limit="$production_limit" -v test_limit="$test_limit" '
 		NR <= 2 { next }
 		$1 == "Rust" {
-			path = $2
-			lines = $3
-			code = $4
-			comments = $5
-			blanks = $6
+			line = $0
+			sub(/^[ \t]*Rust[ \t]+/, "", line)
+			if (!match(line, /[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+[0-9]+[ \t]*$/)) next
+			path = substr(line, 1, RSTART - 1)
+			counts = substr(line, RSTART)
+			sub(/^[ \t]+/, "", counts)
+			sub(/[ \t]+$/, "", counts)
+			split(counts, columns, /[ \t]+/)
+			lines = columns[1]
+			code = columns[2]
+			comments = columns[3]
+			blanks = columns[4]
 			is_test = (path ~ /(^|\/)tests(\/|\.rs$)/)
 			limit = is_test ? test_limit : production_limit
 			if (code > limit) {
