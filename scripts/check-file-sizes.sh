@@ -14,7 +14,7 @@ production_limit=500
 test_limit=1000
 
 raw="$(mktemp)"
-trap 'rm -f "$raw"' EXIT
+trap 'rm -f "$raw"' 0
 
 tokei --streaming simple --types Rust src tests >"$raw"
 
